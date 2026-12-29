@@ -187,6 +187,10 @@ public enum UILayout {
     public static let railTile: Double = 32
     public static let dockButtonNarrow: Double = Metrics.buttonHeightSmall
     public static let exportMenuWidth: Double = 264
+    public static let viewMenuWidth: Double = 284
+    public static let viewMenuCell2: Double = 128
+    public static let viewMenuCell3: Double = 84
+    public static let viewMenuCell4: Double = 62
     public static let codeHeaderHeight: Double = 32
     public static let runningCardHeight: Double = 44
     public static let elapsedWidth: Double = 34

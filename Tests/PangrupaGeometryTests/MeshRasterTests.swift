@@ -268,4 +268,261 @@ final class MeshRasterTests: XCTestCase {
         XCTAssertGreaterThan(nonWhiteCount(frontVisible), 100)
         XCTAssertEqual(nonWhiteCount(frontHidden), 0, "backfaces must be culled")
     }
+
+    // MARK: Face styles, X-Ray, back edges, projections & standard views
+
+    func testWireframeLeavesFaceInteriorBackgroundAndDrawsEdgesEvenWhenShowEdgesIsFalse() {
+        let cube = GeoImagingFixtures.centredCube(size: 20)
+        let camera = OrbitCamera(
+            azimuthDegrees: StandardView.front.azimuthDegrees,
+            elevationDegrees: StandardView.front.elevationDegrees,
+            projection: .parallel)
+        let bg = Vec3(0.9, 0.9, 0.9)
+        let edge = Vec3(0.05, 0.05, 0.05)
+        let style = RenderStyle(
+            background: bg,
+            showEdges: false,
+            edgeColor: edge,
+            supersample: 1,
+            faceStyle: .wireframe)
+        let image = MeshRaster.render(mesh: cube, camera: camera, width: 120, height: 120, style: style)
+        let bgBytes = backgroundBytes(style)
+        let centre = image.pixel(x: 60, y: 60)!
+        XCTAssertEqual(centre.r, bgBytes.0)
+        XCTAssertEqual(centre.g, bgBytes.1)
+        XCTAssertEqual(centre.b, bgBytes.2)
+
+        let nonBG = (0..<(120 * 120)).filter { i in
+            image.pixels[i * 4] != bgBytes.0 || image.pixels[i * 4 + 1] != bgBytes.1 || image.pixels[i * 4 + 2] != bgBytes.2
+        }.count
+        XCTAssertGreaterThan(nonBG, 50, "wireframe must draw cube edges even when showEdges is false")
+
+        let sphere = GeoImagingFixtures.sphere(radius: 10, rings: 12, segments: 16)
+        let sphereWire = MeshRaster.render(
+            mesh: sphere,
+            camera: OrbitCamera(),
+            width: 120,
+            height: 120,
+            style: style)
+        let sphereNonBG = (0..<(120 * 120)).filter { i in
+            sphereWire.pixels[i * 4] != bgBytes.0 || sphereWire.pixels[i * 4 + 1] != bgBytes.1 || sphereWire.pixels[i * 4 + 2] != bgBytes.2
+        }.count
+        XCTAssertGreaterThan(sphereNonBG, 50, "wireframe must fall back to unique edges for smooth meshes")
+    }
+
+    func testHiddenLineRendersFlatColorAndDrawsEdgesEvenWhenShowEdgesIsFalse() {
+        let cube = GeoImagingFixtures.centredCube(size: 20)
+        let camera = OrbitCamera(
+            azimuthDegrees: StandardView.front.azimuthDegrees,
+            elevationDegrees: StandardView.front.elevationDegrees,
+            projection: .parallel)
+        let bg = Vec3(0.2, 0.2, 0.2)
+        let hidden = Vec3(0.985, 0.985, 0.985)
+        let edge = Vec3(0.05, 0.05, 0.05)
+        let style = RenderStyle(
+            background: bg,
+            showEdges: false,
+            edgeColor: edge,
+            supersample: 1,
+            faceStyle: .hiddenLine,
+            hiddenLineColor: hidden)
+        let image = MeshRaster.render(mesh: cube, camera: camera, width: 120, height: 120, style: style)
+        let expected = (
+            UInt8((hidden.x * 255).rounded()),
+            UInt8((hidden.y * 255).rounded()),
+            UInt8((hidden.z * 255).rounded())
+        )
+        let centre = image.pixel(x: 60, y: 60)!
+        XCTAssertEqual(centre.r, expected.0)
+        XCTAssertEqual(centre.g, expected.1)
+        XCTAssertEqual(centre.b, expected.2)
+
+        let darkEdgePixels = (0..<(120 * 120)).filter { i in
+            Int(image.pixels[i * 4]) < 40 && Int(image.pixels[i * 4 + 1]) < 40 && Int(image.pixels[i * 4 + 2]) < 40
+        }.count
+        XCTAssertGreaterThan(darkEdgePixels, 50, "hidden line must draw edges even when showEdges is false")
+    }
+
+    func testMonochromeDistinguishesFrontAndBackFaces() {
+        let a = Vec3(-10, 0, -10)
+        let b = Vec3(10, 0, -10)
+        let c = Vec3(0, 0, 10)
+        let front = Mesh(triangles: [Tri(a, b, c)]) // normal -Y (faces front camera)
+        let back = front.flipped() // normal +Y (faces away)
+        let camera = OrbitCamera(
+            azimuthDegrees: StandardView.front.azimuthDegrees,
+            elevationDegrees: StandardView.front.elevationDegrees,
+            projection: .parallel)
+        let style = RenderStyle(
+            background: Vec3(0.1, 0.1, 0.1),
+            showEdges: false,
+            supersample: 1,
+            faceStyle: .monochrome)
+
+        let frontImg = MeshRaster.render(mesh: front, camera: camera, width: 120, height: 120, style: style)
+        let backImg = MeshRaster.render(mesh: back, camera: camera, width: 120, height: 120, style: style)
+
+        let frontPx = frontImg.pixel(x: 60, y: 60)!
+        let backPx = backImg.pixel(x: 60, y: 60)!
+        XCTAssertLessThan(abs(Int(frontPx.r) - Int(frontPx.b)), 15, "front face should be neutral")
+        XCTAssertGreaterThan(Int(frontPx.r), 120, "front face should be bright")
+        XCTAssertGreaterThan(Int(backPx.b), Int(backPx.r) + 20, "reversed face should show blue-grey tint")
+    }
+
+    func testXRayRevealsInteriorCube() {
+        let outer = GeoImagingFixtures.centredCube(size: 30)
+        let inner = GeoImagingFixtures.centredCube(size: 10)
+        let nested = outer.merged(with: inner)
+        let camera = OrbitCamera(azimuthDegrees: 35, elevationDegrees: 25)
+        let opaque = MeshRaster.render(
+            mesh: outer, camera: camera, width: 120, height: 120,
+            style: RenderStyle(showEdges: true, supersample: 1, faceStyle: .shaded, xRay: false))
+        let outerXRay = MeshRaster.render(
+            mesh: outer, camera: camera, width: 120, height: 120,
+            style: RenderStyle(showEdges: true, supersample: 1, faceStyle: .shaded, xRay: true))
+        let nestedXRay = MeshRaster.render(
+            mesh: nested, camera: camera, width: 120, height: 120,
+            style: RenderStyle(showEdges: true, supersample: 1, faceStyle: .shaded, xRay: true))
+        XCTAssertNotEqual(opaque.pixels, outerXRay.pixels)
+        XCTAssertNotEqual(outerXRay.pixels, nestedXRay.pixels)
+    }
+
+    func testShowBackEdgesDrawsDashedOccludedLinesOverOpaqueFaces() {
+        let cube = GeoImagingFixtures.centredCube(size: 20)
+        let camera = OrbitCamera(azimuthDegrees: 35, elevationDegrees: 25)
+        let withoutBack = MeshRaster.render(
+            mesh: cube, camera: camera, width: 160, height: 120,
+            style: RenderStyle(
+                background: Vec3(0.9, 0.9, 0.9),
+                baseColor: Vec3(0.8, 0.8, 0.8),
+                showEdges: true,
+                edgeColor: Vec3(0.05, 0.05, 0.05),
+                supersample: 1,
+                faceStyle: .shaded,
+                showBackEdges: false))
+        let withBack = MeshRaster.render(
+            mesh: cube, camera: camera, width: 160, height: 120,
+            style: RenderStyle(
+                background: Vec3(0.9, 0.9, 0.9),
+                baseColor: Vec3(0.8, 0.8, 0.8),
+                showEdges: true,
+                edgeColor: Vec3(0.05, 0.05, 0.05),
+                supersample: 1,
+                faceStyle: .shaded,
+                showBackEdges: true))
+        XCTAssertNotEqual(withoutBack.pixels, withBack.pixels)
+
+        // Check that along the hidden back corner vertical edge, some pixels
+        // changed (dashes) and some stayed untouched (gaps).
+        let proj = ProjectionCamera(camera: camera, box: cube.bbox, width: 160, height: 120)
+        let p0 = proj.project(Vec3(-10, -10, -10))!
+        let p1 = proj.project(Vec3(-10, -10, 10))!
+        var changed = 0
+        var unchanged = 0
+        for step in 2...18 {
+            let t = Double(step) / 20.0
+            let x = Int((p0.x + (p1.x - p0.x) * t).rounded())
+            let y = Int((p0.y + (p1.y - p0.y) * t).rounded())
+            guard x >= 0, x < 160, y >= 0, y < 120 else { continue }
+            if let a = withoutBack.pixel(x: x, y: y), let b = withBack.pixel(x: x, y: y) {
+                if a.r != b.r || a.g != b.g || a.b != b.b || a.a != b.a {
+                    changed += 1
+                } else {
+                    unchanged += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(changed, 0, "hidden back edge should contain visible dashes")
+        XCTAssertGreaterThan(unchanged, 0, "hidden back edge should contain gaps between dashes")
+    }
+
+    func testParallelProjectionEliminatesForeshortening() {
+        let box = BBox(min: Vec3(-10, -10, -10), max: Vec3(10, 10, 10))
+        let frontCam = OrbitCamera(
+            azimuthDegrees: StandardView.front.azimuthDegrees,
+            elevationDegrees: StandardView.front.elevationDegrees,
+            projection: .parallel)
+        let perspCam = OrbitCamera(
+            azimuthDegrees: StandardView.front.azimuthDegrees,
+            elevationDegrees: StandardView.front.elevationDegrees,
+            projection: .perspective)
+
+        let ortho = ProjectionCamera(camera: frontCam, box: box, width: 200, height: 200)
+        let orthoFrontWidth = ortho.project(Vec3(10, -10, 0))!.x - ortho.project(Vec3(-10, -10, 0))!.x
+        let orthoBackWidth = ortho.project(Vec3(10, 10, 0))!.x - ortho.project(Vec3(-10, 10, 0))!.x
+        XCTAssertEqual(orthoFrontWidth, orthoBackWidth, accuracy: 1e-9)
+
+        let persp = ProjectionCamera(camera: perspCam, box: box, width: 200, height: 200)
+        let perspFrontWidth = persp.project(Vec3(10, -10, 0))!.x - persp.project(Vec3(-10, -10, 0))!.x
+        let perspBackWidth = persp.project(Vec3(10, 10, 0))!.x - persp.project(Vec3(-10, 10, 0))!.x
+        XCTAssertGreaterThan(perspFrontWidth, perspBackWidth + 1.0)
+    }
+
+    func testTwoPointPerspectiveKeepsVerticalEdgesStrictlyVertical() {
+        let box = BBox(min: Vec3(-10, -10, -10), max: Vec3(10, 10, 10))
+        let obliqueCam = OrbitCamera(
+            azimuthDegrees: 35, elevationDegrees: 25, projection: .twoPointPerspective)
+        let oblique = ProjectionCamera(camera: obliqueCam, box: box, width: 200, height: 200)
+        let pBottom = oblique.project(Vec3(10, -10, -10))!
+        let pTop = oblique.project(Vec3(10, -10, 10))!
+        XCTAssertEqual(pTop.x, pBottom.x, accuracy: 1e-9)
+
+        let frontCam = OrbitCamera(
+            azimuthDegrees: -90, elevationDegrees: 20, projection: .twoPointPerspective)
+        let front = ProjectionCamera(camera: frontCam, box: box, width: 200, height: 200)
+        let frontWidth = front.project(Vec3(10, -10, 0))!.x - front.project(Vec3(-10, -10, 0))!.x
+        let backWidth = front.project(Vec3(10, 10, 0))!.x - front.project(Vec3(-10, 10, 0))!.x
+        XCTAssertGreaterThan(frontWidth, backWidth + 1.0)
+    }
+
+    func testStandardViewBasisAndRendering() {
+        let cube = GeoImagingFixtures.centredCube(size: 20)
+        let box = cube.bbox
+
+        func basis(_ view: StandardView) -> ProjectionCamera {
+            let cam = OrbitCamera(
+                azimuthDegrees: view.azimuthDegrees,
+                elevationDegrees: view.elevationDegrees,
+                projection: view.prefersParallelProjection ? .parallel : .perspective)
+            return ProjectionCamera(camera: cam, box: box, width: 100, height: 100)
+        }
+
+        let top = basis(.top)
+        XCTAssertGreaterThan(top.right.dot(.unitX), 0.999)
+        XCTAssertGreaterThan(top.up.dot(.unitY), 0.999)
+
+        let front = basis(.front)
+        XCTAssertGreaterThan(front.right.dot(.unitX), 0.999)
+        XCTAssertGreaterThan(front.up.dot(.unitZ), 0.999)
+
+        let back = basis(.back)
+        XCTAssertLessThan(back.right.dot(.unitX), -0.999)
+        XCTAssertGreaterThan(back.up.dot(.unitZ), 0.999)
+
+        let left = basis(.left)
+        XCTAssertLessThan(left.right.dot(.unitY), -0.999)
+        XCTAssertGreaterThan(left.up.dot(.unitZ), 0.999)
+
+        let right = basis(.right)
+        XCTAssertGreaterThan(right.right.dot(.unitY), 0.999)
+        XCTAssertGreaterThan(right.up.dot(.unitZ), 0.999)
+
+        let bottom = basis(.bottom)
+        XCTAssertGreaterThan(bottom.right.dot(.unitX), 0.999)
+        XCTAssertLessThan(bottom.up.dot(.unitY), -0.999)
+
+        XCTAssertFalse(StandardView.iso.prefersParallelProjection)
+
+        for view in StandardView.allCases {
+            let cam = OrbitCamera(
+                azimuthDegrees: view.azimuthDegrees,
+                elevationDegrees: view.elevationDegrees,
+                projection: view.prefersParallelProjection ? .parallel : .perspective)
+            let img = MeshRaster.render(
+                mesh: cube, camera: cam, width: 64, height: 64,
+                style: RenderStyle(supersample: 1))
+            XCTAssertEqual(img.pixels.count, 64 * 64 * 4, "\(view)")
+            XCTAssertNotNil(img.pixel(x: 32, y: 32), "\(view)")
+        }
+    }
 }

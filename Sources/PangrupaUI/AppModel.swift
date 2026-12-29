@@ -160,6 +160,12 @@ final class InteractionState {
         var showGrid = true
         var showGuides = true
         var autoRotate = false
+        var faceStyle: FaceStyle = .shaded
+        var xRay = false
+        var showBackEdges = false
+        var projection: CameraProjection = .perspective
+        var activeStandardView: StandardView? = nil
+        var viewMenuOpen = false
     }
     let settingsDraft: Published<SettingsDraft>
 
@@ -183,6 +189,16 @@ public final class AppModel: ObservableObject {
     public let icons = IconCache()
     private var mesh: Mesh?
     private var meshModelID: String?
+    #if canImport(Gtk)
+    weak var glViewport: GLViewport?
+    @Published private(set) var glFailed = false
+    var usesGL: Bool { workspace.settings.useGPU && !glFailed && mesh != nil }
+
+    func fallbackToCPU() {
+        glFailed = true
+        refreshPreview(crisp: true)
+    }
+    #endif
 
     // MARK: Theme
 
@@ -250,6 +266,30 @@ public final class AppModel: ObservableObject {
     public var autoRotate: Bool {
         get { interaction.dock.wrappedValue.autoRotate }
         set { interaction.dock.wrappedValue.autoRotate = newValue }
+    }
+    public var faceStyle: FaceStyle {
+        get { interaction.dock.wrappedValue.faceStyle }
+        set { interaction.dock.wrappedValue.faceStyle = newValue }
+    }
+    public var xRay: Bool {
+        get { interaction.dock.wrappedValue.xRay }
+        set { interaction.dock.wrappedValue.xRay = newValue }
+    }
+    public var showBackEdges: Bool {
+        get { interaction.dock.wrappedValue.showBackEdges }
+        set { interaction.dock.wrappedValue.showBackEdges = newValue }
+    }
+    public var projection: CameraProjection {
+        get { interaction.dock.wrappedValue.projection }
+        set { interaction.dock.wrappedValue.projection = newValue }
+    }
+    public var activeStandardView: StandardView? {
+        get { interaction.dock.wrappedValue.activeStandardView }
+        set { interaction.dock.wrappedValue.activeStandardView = newValue }
+    }
+    public var viewMenuOpen: Bool {
+        get { interaction.dock.wrappedValue.viewMenuOpen }
+        set { interaction.dock.wrappedValue.viewMenuOpen = newValue }
     }
 
     /// True when the current model carries display-only precision guides.
@@ -463,6 +503,9 @@ public final class AppModel: ObservableObject {
             mesh = nil
             meshModelID = nil
             camera = OrbitCamera()
+            projection = .perspective
+            activeStandardView = nil
+            viewMenuOpen = false
             refreshPreview(crisp: true)
             return
         }
@@ -495,6 +538,9 @@ public final class AppModel: ObservableObject {
         stashDraft()
         currentSessionID = id
         camera = OrbitCamera()
+        projection = .perspective
+        activeStandardView = nil
+        viewMenuOpen = false
         autoRotate = false
         tab = .chat
         closeOverlay()
@@ -507,6 +553,9 @@ public final class AppModel: ObservableObject {
         let session = workspace.newSession()
         reloadSessions(selecting: session.id)
         camera = OrbitCamera()
+        projection = .perspective
+        activeStandardView = nil
+        viewMenuOpen = false
         tab = .chat
         closeOverlay()
         loadCurrentSession()
@@ -986,11 +1035,30 @@ public final class AppModel: ObservableObject {
         var next = camera
         next.azimuthDegrees = (camera.azimuthDegrees + deltaAzimuth).truncatingRemainder(dividingBy: 360)
         if next.azimuthDegrees < 0 { next.azimuthDegrees += 360 }
-        next.elevationDegrees = min(max(camera.elevationDegrees + deltaElevation, 5), 85)
+        let limits: ClosedRange<Double> = switch camera.projection {
+        case .twoPointPerspective: -60.0...60.0
+        case .parallel: -90.0...90.0
+        case .perspective: -89.9...89.9
+        }
+        next.elevationDegrees = min(max(camera.elevationDegrees + deltaElevation, limits.lowerBound), limits.upperBound)
         camera = next
+        if activeStandardView != nil { activeStandardView = nil }
         scheduleRender()
     }
 
+    /// Deltas are in logical pixels, relative to the actual widget, not the render budget.
+    func dragView(dx: Double, dy: Double, width: Double, height: Double, pan: Bool) {
+        guard width > 0, height > 0 else { return }
+        if autoRotate { autoRotate = false; stopAutoRotate() }
+        if pan {
+            camera.panX += dx / width
+            camera.panY += dy / height
+            scheduleRender()
+        } else {
+            let degrees = 180 / min(width, height)
+            orbit(azimuth: -dx * degrees, elevation: dy * degrees)
+        }
+    }
     public func zoom(by factor: Double) {
         var next = camera
         next.zoom = min(max(camera.zoom * factor, 0.4), 4)
@@ -999,10 +1067,76 @@ public final class AppModel: ObservableObject {
     }
 
     public func resetView() {
-        camera = OrbitCamera()
+        camera = OrbitCamera(target: mesh?.bbox.center ?? .zero)
+        projection = .perspective
+        activeStandardView = nil
         autoRotate = false
         stopAutoRotate()
         refreshPreview(crisp: true)
+    }
+
+    public func setFaceStyle(_ style: FaceStyle) {
+        guard faceStyle != style else { return }
+        faceStyle = style
+        refreshPreview(crisp: true)
+    }
+
+    public func toggleXRay() {
+        xRay.toggle()
+        refreshPreview(crisp: true)
+    }
+
+    public func toggleBackEdges() {
+        showBackEdges.toggle()
+        refreshPreview(crisp: true)
+    }
+
+    public func setProjection(_ nextProjection: CameraProjection) {
+        var next = camera
+        next.projection = nextProjection
+        switch nextProjection {
+        case .twoPointPerspective:
+            next.elevationDegrees = min(max(next.elevationDegrees, -60.0), 60.0)
+            if activeStandardView == .top || activeStandardView == .bottom {
+                activeStandardView = nil
+            }
+        case .perspective:
+            next.elevationDegrees = min(max(next.elevationDegrees, -89.9), 89.9)
+            if activeStandardView == .top || activeStandardView == .bottom {
+                activeStandardView = nil
+            }
+        case .parallel:
+            break
+        }
+        camera = next
+        projection = nextProjection
+        refreshPreview(crisp: true)
+    }
+
+    public func applyStandardView(_ view: StandardView) {
+        if autoRotate { autoRotate = false; stopAutoRotate() }
+        var next = camera
+        next.azimuthDegrees = view.azimuthDegrees
+        next.elevationDegrees = view.elevationDegrees
+        next.panX = 0
+        next.panY = 0
+        if view.prefersParallelProjection {
+            next.projection = .parallel
+        } else if next.projection == .twoPointPerspective {
+            next.elevationDegrees = min(max(next.elevationDegrees, -60.0), 60.0)
+        }
+        camera = next
+        projection = next.projection
+        activeStandardView = view
+        refreshPreview(crisp: true)
+    }
+
+    public func toggleViewMenu() {
+        let opening = !viewMenuOpen
+        viewMenuOpen = opening
+        if opening, exportOpen {
+            exportOpen = false
+        }
     }
 
     public func toggleEdges() {
@@ -1033,11 +1167,12 @@ public final class AppModel: ObservableObject {
     private func startAutoRotate() {
         stopAutoRotate()
         guard !reduceMotion else { return }
-        let timer = Timer(timeInterval: UILayout.autoRotateStep, repeats: true) { [weak self] _ in
+        // Keep the same angular speed at display cadence instead of stepping 12 times/s.
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.autoRotate, !self.rendering else { return }
                 self.camera.azimuthDegrees =
-                    (self.camera.azimuthDegrees + UILayout.autoRotateDegrees)
+                    (self.camera.azimuthDegrees + UILayout.autoRotateDegrees / (60 * UILayout.autoRotateStep))
                     .truncatingRemainder(dividingBy: 360)
                 self.refreshPreview(crisp: false)
             }
@@ -1055,6 +1190,9 @@ public final class AppModel: ObservableObject {
     /// crisp pass once the camera settles.
     private func scheduleRender() {
         renderTimer?.invalidate()
+        #if canImport(Gtk)
+        if usesGL { refreshPreview(crisp: false); return }
+        #endif
         // One-shot timers are built with `fire:`, never with
         // `Timer(timeInterval:repeats:block:)`: that initialiser sets
         // `fireDate` to *now* for a non-repeating timer in this toolchain, so
@@ -1069,7 +1207,7 @@ public final class AppModel: ObservableObject {
         }
         RunLoop.main.add(timer, forMode: .common)
         renderTimer = timer
-        if !reduceMotion { refreshPreview(crisp: false) }
+        refreshPreview(crisp: false)
     }
 
     /// The shell tells the model how big the window is; the layout decision and
@@ -1103,6 +1241,13 @@ public final class AppModel: ObservableObject {
     /// Only one raster job and one replaceable request. Never block input on
     /// the CPU renderer, or build up a backlog during resize and camera motion.
     private func refreshPreview(crisp: Bool) {
+        #if canImport(Gtk)
+        if usesGL {
+            pendingFrame = nil
+            glViewport?.invalidate()
+            return
+        }
+        #endif
         pendingFrame = viewportRequest(crisp: crisp)
         startNextFrame()
     }
@@ -1118,7 +1263,8 @@ public final class AppModel: ObservableObject {
             }.value
             guard let self else { return }
             self.rendering = false
-            if self.renderGeneration == generation, self.pendingFrame == nil {
+            // Keep motion visible even if a newer pose is already waiting.
+            if self.renderGeneration == generation, self.pendingFrame == nil || request.quality == .preview {
                 self.preview = frame
             }
             self.startNextFrame()
@@ -1126,6 +1272,7 @@ public final class AppModel: ObservableObject {
     }
 
     private func loadMesh(for model: BuiltModel?) {
+        renderGeneration &+= 1
         guard let model else {
             mesh = nil
             meshModelID = nil
@@ -1159,22 +1306,22 @@ public final class AppModel: ObservableObject {
         preview = Self.renderFrame(viewportRequest(crisp: crisp))
     }
 
-    private func viewportRequest(crisp: Bool) -> ViewportRequest {
+    func viewportRequest(crisp: Bool) -> ViewportRequest {
         let solid: Mesh? = {
             guard let mesh, !mesh.isEmpty else { return nil }
             return mesh
         }()
-        // Cap the pixel budget only during motion. Keep the canvas aspect
-        // ratio and restore the exact device dimensions on the settled pass.
-        let scale = crisp ? 1 : min(1, 420 / max(canvasSize.width, canvasSize.height))
         return ViewportRequest(
             mesh: solid,
             camera: camera,
-            width: Int((canvasSize.width * scale).rounded()),
-            height: Int((canvasSize.height * scale).rounded()),
+            width: Int(canvasSize.width.rounded()),
+            height: Int(canvasSize.height.rounded()),
             isDark: isDark,
             showEdges: showEdges,
             showGrid: showGrid,
+            faceStyle: faceStyle,
+            xRay: xRay,
+            showBackEdges: showBackEdges,
             guides: model?.guides ?? [],
             showGuides: showGuides,
             quality: crisp ? .crisp : .preview
@@ -1262,7 +1409,15 @@ public final class AppModel: ObservableObject {
         let next = settingsDraft.applied(to: workspace.settings)
         settingsErrors = settingsDraft.errors(on: workspace.settings)
         guard settingsErrors.isEmpty else { return }
+        let rendererChanged = next.useGPU != workspace.settings.useGPU
         workspace.settings = next
+        if rendererChanged {
+            renderGeneration &+= 1
+            #if canImport(Gtk)
+            glFailed = false
+            #endif
+            refreshPreview(crisp: true)
+        }
         hasAPIKey = AppModel.keyAvailable(next)
         // The saved configuration is what the vision record describes: re-read
         // the cache for it. No request is made from a save — the metadata check

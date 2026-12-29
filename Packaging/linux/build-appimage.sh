@@ -265,7 +265,7 @@ Version: $version
 Section: graphics
 Priority: optional
 Architecture: $debarch
-Depends: libgtk-4-1, libcurl4 | libcurl4t64, libxml2
+Depends: libgtk-4-1, libgl1, libcurl4 | libcurl4t64, libxml2
 Installed-Size: $installed_kb
 Maintainer: Pangrupa contributors <pangrupa@localhost>
 Description: Chat to CAD — describe a part, get a 3D model

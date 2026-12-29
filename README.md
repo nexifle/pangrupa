@@ -60,6 +60,11 @@ All twelve are real captures of the built app taken by
   scale, mirror, centre. Millimetres, Z up, parametric variables and functions.
 - **Built-in verification.** Static check before execution, mesh statistics
   after it: bounding box, volume, area, surface area, body count, watertightness.
+- **Mouse navigation (Linux).** Drag with the left or middle button to orbit,
+  right-drag or Shift-drag to pan, and scroll to zoom. Fit resets the camera.
+  Settings → 3D renderer defaults to GPU (OpenGL 3.3 with up to 4× MSAA).
+  Turn it off for CPU rendering. If OpenGL fails to initialise the viewer
+  switches to CPU automatically. This setting does not affect exports.
 - **Precision guides in the viewer.** `ruler(...)`, `guideBox(...)`,
   `guideLine(...)` and `dimensions()` draw SketchUp-style dimension lines
   (extension lines, 45° ticks, a centred label) over the part so you can check
@@ -129,7 +134,7 @@ backend compiles against:
 
 ```sh
 # Debian / Ubuntu
-sudo apt install libgtk-4-dev clang
+sudo apt install libgtk-4-dev libgl-dev clang
 
 git clone <this repository> pangrupa && cd pangrupa
 swift build -c release --product pangrupa        # the desktop app

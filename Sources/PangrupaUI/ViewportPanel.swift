@@ -3,6 +3,7 @@
 
 import PangrupaCore
 import PangrupaDesign
+import PangrupaGeometry
 import SwiftCrossUI
 
 struct ViewportPanel: View {
@@ -14,7 +15,7 @@ struct ViewportPanel: View {
             canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
             .overlay { if model.model == nil { emptyState } }
-            .overlay(alignment: .topLeading) { statsPill }
+            .overlay(alignment: .topLeading) { topLeadingArea }
             .overlay(alignment: .topTrailing) { exportArea }
             .overlay(alignment: .bottom) {
                 LocalRegion(source: model.interaction.dock) { dock }
@@ -36,9 +37,23 @@ struct ViewportPanel: View {
 
     @ViewBuilder
     private var canvas: some View {
+        #if canImport(Gtk)
+        if model.usesGL {
+            GLCanvas(model: model).opacity(model.fade)
+        } else {
+            rasterCanvas
+        }
+        #else
+        rasterCanvas
+        #endif
+    }
+
+    @ViewBuilder
+    private var rasterCanvas: some View {
         if let preview = model.preview {
             Image(preview.image)
                 .resizable()
+                .viewportInput(model)
                 .aspectRatio(contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(model.fade)
@@ -76,20 +91,188 @@ struct ViewportPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: Stats
+    // MARK: Stats & View menu
 
-    @ViewBuilder
-    private var statsPill: some View {
-        if let figures = model.model?.mesh, figures.isComplete {
-            StatPill(
-                model: model,
-                icon: .cube,
-                text: Display.bbox(figures),
-                wash: true,
-                maxWidth: UILayout.statsPillBudget(windowWidth: model.windowWidth)
-            )
-            .padding(UILayout.pad12)
+    private var topLeadingArea: some View {
+        VStack(alignment: .leading, spacing: UILayout.pad8) {
+            if let figures = model.model?.mesh, figures.isComplete {
+                StatPill(
+                    model: model,
+                    icon: .cube,
+                    text: Display.bbox(figures),
+                    wash: true,
+                    maxWidth: UILayout.statsPillBudget(windowWidth: model.windowWidth)
+                )
+            }
+            if model.model != nil {
+                LocalRegion(source: model.interaction.dock) { viewArea }
+            }
         }
+        .padding(UILayout.pad12)
+    }
+
+    private var hasCustomViewMode: Bool {
+        model.faceStyle != .shaded || model.xRay || model.showBackEdges || model.projection != .perspective
+    }
+
+    private var viewArea: some View {
+        VStack(alignment: .leading, spacing: UILayout.pad8) {
+            Button(action: { model.toggleViewMenu() }) {
+                HStack(spacing: UILayout.pad6) {
+                    if hasCustomViewMode {
+                        PanelFill(fill: model.surface.accent, radius: 3)
+                            .frame(width: 6, height: 6)
+                    }
+                    Text(
+                        Display.viewSummary(
+                            faceStyle: model.faceStyle,
+                            xRay: model.xRay,
+                            showBackEdges: model.showBackEdges,
+                            projection: model.projection
+                        )
+                    )
+                    .textStyle(Typography.buttonSmall, model.surface.text)
+                    .lineLimit(1)
+                    Glyph(
+                        model: model,
+                        icon: model.viewMenuOpen ? .chevronUp : .chevronDown,
+                        points: 13,
+                        role: .muted
+                    )
+                }
+                .padding(.horizontal, UILayout.pad12)
+                .frame(
+                    maxWidth: UILayout.statsPillBudget(windowWidth: model.windowWidth),
+                    minHeight: Metrics.buttonHeightSmall,
+                    maxHeight: Metrics.buttonHeightSmall
+                )
+                .background(
+                    PanelFill(
+                        fill: model.surface.tray,
+                        ring: model.surface.edgeTray,
+                        radius: UILayout.controlRadius
+                    )
+                )
+            }
+            .buttonStyle(.plain)
+            .help(UIText.viewMenu)
+
+            if model.viewMenuOpen {
+                viewMenu
+            }
+        }
+    }
+
+    private var viewMenu: some View {
+        VStack(alignment: .leading, spacing: UILayout.pad12) {
+            VStack(alignment: .leading, spacing: UILayout.pad6) {
+                Text(UIText.faceStyleCaps).sectionLabel(model.surface).lineLimit(1)
+                HStack(spacing: UILayout.pad4) {
+                    viewCell(UIText.faceWireframe, width: UILayout.viewMenuCell2, active: model.faceStyle == .wireframe) {
+                        model.setFaceStyle(.wireframe)
+                    }
+                    viewCell(UIText.faceHiddenLine, width: UILayout.viewMenuCell2, active: model.faceStyle == .hiddenLine) {
+                        model.setFaceStyle(.hiddenLine)
+                    }
+                }
+                HStack(spacing: UILayout.pad4) {
+                    viewCell(UIText.faceShaded, width: UILayout.viewMenuCell2, active: model.faceStyle == .shaded) {
+                        model.setFaceStyle(.shaded)
+                    }
+                    viewCell(UIText.faceMonochrome, width: UILayout.viewMenuCell2, active: model.faceStyle == .monochrome) {
+                        model.setFaceStyle(.monochrome)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: UILayout.pad6) {
+                Text(UIText.edgeStyleCaps).sectionLabel(model.surface).lineLimit(1)
+                HStack(spacing: UILayout.pad4) {
+                    viewCell(UIText.xRay, width: UILayout.viewMenuCell2, active: model.xRay) {
+                        model.toggleXRay()
+                    }
+                    viewCell(UIText.backEdges, width: UILayout.viewMenuCell2, active: model.showBackEdges) {
+                        model.toggleBackEdges()
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: UILayout.pad6) {
+                Text(UIText.cameraCaps).sectionLabel(model.surface).lineLimit(1)
+                HStack(spacing: UILayout.pad4) {
+                    viewCell(UIText.projPerspective, width: UILayout.viewMenuCell3, active: model.projection == .perspective) {
+                        model.setProjection(.perspective)
+                    }
+                    viewCell(UIText.projParallel, width: UILayout.viewMenuCell3, active: model.projection == .parallel) {
+                        model.setProjection(.parallel)
+                    }
+                    viewCell(UIText.projTwoPoint, width: UILayout.viewMenuCell3, active: model.projection == .twoPointPerspective) {
+                        model.setProjection(.twoPointPerspective)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: UILayout.pad6) {
+                Text(UIText.standardViewsCaps).sectionLabel(model.surface).lineLimit(1)
+                HStack(spacing: UILayout.pad4) {
+                    viewCell(UIText.viewIso, width: UILayout.viewMenuCell3, active: model.activeStandardView == .iso) {
+                        model.applyStandardView(.iso)
+                    }
+                    viewCell(UIText.viewTop, width: UILayout.viewMenuCell3, active: model.activeStandardView == .top) {
+                        model.applyStandardView(.top)
+                    }
+                    viewCell(UIText.viewBottom, width: UILayout.viewMenuCell3, active: model.activeStandardView == .bottom) {
+                        model.applyStandardView(.bottom)
+                    }
+                }
+                HStack(spacing: UILayout.pad4) {
+                    viewCell(UIText.viewFront, width: UILayout.viewMenuCell4, active: model.activeStandardView == .front) {
+                        model.applyStandardView(.front)
+                    }
+                    viewCell(UIText.viewBack, width: UILayout.viewMenuCell4, active: model.activeStandardView == .back) {
+                        model.applyStandardView(.back)
+                    }
+                    viewCell(UIText.viewLeft, width: UILayout.viewMenuCell4, active: model.activeStandardView == .left) {
+                        model.applyStandardView(.left)
+                    }
+                    viewCell(UIText.viewRight, width: UILayout.viewMenuCell4, active: model.activeStandardView == .right) {
+                        model.applyStandardView(.right)
+                    }
+                }
+            }
+        }
+        .padding(UILayout.pad12)
+        .frame(width: UILayout.viewMenuWidth, alignment: .leading)
+        .background(
+            PanelFill(fill: model.surface.raised, ring: model.surface.edgeSurface, radius: UILayout.panelRadius)
+        )
+    }
+
+    private func viewCell(
+        _ title: String,
+        width: Double,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .textStyle(
+                    Typography.buttonSmall,
+                    active ? model.surface.onAccent : model.surface.text
+                )
+                .lineLimit(1)
+                .frame(width: width, height: Metrics.buttonHeightSmall)
+                .background(
+                    PanelFill(
+                        fill: active ? model.surface.accentFill : model.surface.secondary,
+                        ring: active ? model.surface.edgeSurface : model.surface.edgeChip,
+                        radius: UILayout.controlRadius
+                    )
+                )
+        }
+        .buttonStyle(.plain)
+        .inkFillFocusRing(when: active)
+        .help(title)
     }
 
     // MARK: Export
@@ -115,7 +298,11 @@ struct ViewportPanel: View {
                         title: model.exportOpen ? UIText.close : UIText.export,
                         kind: .primary,
                         size: .medium,
-                        action: { model.exportOpen.toggle() }
+                        action: {
+                            let opening = !model.exportOpen
+                            model.exportOpen = opening
+                            if opening, model.viewMenuOpen { model.viewMenuOpen = false }
+                        }
                     )
                 }
                 if model.exportOpen { exportMenu }

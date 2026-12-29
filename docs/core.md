@@ -95,6 +95,7 @@ redacted from every error string that leaves the engine.
 | `llm.repair_max_rounds` | `3` | automatic fix rounds per turn |
 | `llm.acp_agents` | one seeded profile | The ACP agent profiles: `[{id, name, command, args, model}]` (see the ACP provider section) |
 | `llm.acp_agent_id` | the seeded profile's id | Which profile `acp` runs; must name a profile in `llm.acp_agents` |
+| `use_gpu` | `true` | prefer OpenGL for the Linux 3D viewport; `false` forces CPU rendering |
 | `turn_budget_seconds` | `900` | no repair round or no-op re-ask starts past it |
 | `exec_timeout_seconds` | `60` | script wall clock |
 | `max_stl_mb` | `20` | uploaded STL size limit |

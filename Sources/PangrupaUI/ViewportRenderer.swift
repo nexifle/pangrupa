@@ -30,12 +30,19 @@ public struct ViewportRequest: Equatable, Sendable {
     public var isDark: Bool
     public var showEdges: Bool
     public var showGrid: Bool
+    /// Face display mode (materials/textures deferred).
+    public var faceStyle: FaceStyle
+    /// Make faces semi-transparent so inner geometry and back edges show through.
+    public var xRay: Bool
+    /// Draw occluded edges as dashed lines.
+    public var showBackEdges: Bool
     /// Display-only precision guides (rulers, guide lines, guide boxes) drawn
     /// as an annotation layer over the solid. Never part of the mesh.
     public var guides: [Guide]
     /// The guide toggle: when false the guides draw no pixels at all.
     public var showGuides: Bool
     public var quality: ViewportQuality
+    var displayScale = 1.0
 
     public init(
         mesh: Mesh?,
@@ -45,6 +52,9 @@ public struct ViewportRequest: Equatable, Sendable {
         isDark: Bool,
         showEdges: Bool = true,
         showGrid: Bool = true,
+        faceStyle: FaceStyle = .shaded,
+        xRay: Bool = false,
+        showBackEdges: Bool = false,
         guides: [Guide] = [],
         showGuides: Bool = true,
         quality: ViewportQuality = .crisp
@@ -56,6 +66,9 @@ public struct ViewportRequest: Equatable, Sendable {
         self.isDark = isDark
         self.showEdges = showEdges
         self.showGrid = showGrid
+        self.faceStyle = faceStyle
+        self.xRay = xRay
+        self.showBackEdges = showBackEdges
         self.guides = guides
         self.showGuides = showGuides
         self.quality = quality
@@ -77,12 +90,27 @@ public enum ViewportRenderer {
         colors.solidLit.mix(colors.raised, amount: 0.55)
     }
 
+    static func hiddenLineColour(_ colors: ThemeColors, isDark: Bool) -> RGBA {
+        isDark ? colors.raised : RGBA(r: 0.985, g: 0.985, b: 0.985)
+    }
+
+    static func monochromeFrontColour(_ colors: ThemeColors, isDark: Bool) -> RGBA {
+        isDark ? RGBA(r: 0.88, g: 0.88, b: 0.87) : RGBA(r: 0.95, g: 0.95, b: 0.94)
+    }
+
+    static func monochromeBackColour() -> RGBA {
+        RGBA(r: 0.45, g: 0.54, b: 0.67)
+    }
+
     public static func render(_ request: ViewportRequest) -> RGBAImage {
         let colors = Theme.of(isDark: request.isDark).colors
         let width = max(8, request.width)
         let height = max(8, request.height)
 
         let background = colors.viewerBackground
+        let hiddenLine = hiddenLineColour(colors, isDark: request.isDark)
+        let monoFront = monochromeFrontColour(colors, isDark: request.isDark)
+        let monoBack = monochromeBackColour()
         let style = RenderStyle(
             background: Vec3(background.r, background.g, background.b),
             baseColor: {
@@ -96,7 +124,13 @@ public enum ViewportRenderer {
                 let edge = colors.solidEdge
                 return Vec3(edge.r, edge.g, edge.b)
             }(),
-            supersample: request.quality == .crisp ? 2 : 1
+            supersample: request.quality == .crisp ? 2 : 1,
+            faceStyle: request.faceStyle,
+            xRay: request.xRay,
+            showBackEdges: request.showBackEdges,
+            hiddenLineColor: Vec3(hiddenLine.r, hiddenLine.g, hiddenLine.b),
+            frontFaceColor: Vec3(monoFront.r, monoFront.g, monoFront.b),
+            backFaceColor: Vec3(monoBack.r, monoBack.g, monoBack.b)
         )
         let requestMesh = request.mesh.flatMap { $0.isEmpty ? nil : $0 }
         let raster: RGBAImage? = requestMesh.map { mesh in
@@ -121,7 +155,7 @@ public enum ViewportRenderer {
 
         // Ground pass: grid lines and the contact shadow share one coverage buffer.
         var ground = Coverage(width: width, height: height)
-        if request.showGrid {
+        if request.showGrid && abs(camera.forward.z) >= 1e-3 {
             drawGrid(on: &ground, camera: camera, cameraSpec: request.camera, box: box)
         }
         let shadow = requestMesh.flatMap { mesh in
@@ -192,6 +226,19 @@ public enum ViewportRenderer {
             }
         }
 
+        paintGuides(request, camera: camera, box: box, pixels: &pixels)
+        return RGBAImage(width: width, height: height, rgba: pixels)
+    }
+
+    static func paintGuides(_ request: ViewportRequest, camera: CameraModel, box: BBox, pixels: inout [UInt8]) {
+        #if canImport(Gtk)
+        if request.showGuides && !request.guides.isEmpty {
+            DimensionOverlay.paint(request, camera: camera, box: box, pixels: &pixels)
+        }
+        #else
+        let colors = Theme.of(isDark: request.isDark).colors
+        let background = colors.viewerBackground
+        let width = max(8, request.width), height = max(8, request.height)
         // Annotation layer: guides are painted last, on top of the solid and the
         // studio decoration, and only while the guide toggle is on.
         if request.showGuides, !request.guides.isEmpty {
@@ -200,8 +247,7 @@ public enum ViewportRenderer {
             // The solid's screen centre: a dimension label goes on the far
             // side of its line from it, so the text never crosses the part.
             var silhouette: [(x: Double, y: Double)] = []
-            if let mesh = request.mesh {
-                let box = mesh.bbox
+            if request.mesh != nil {
                 // The part's screen outline: labels pick the clear side of
                 // their line and stay off it.
                 for corner in 0..<8 {
@@ -227,8 +273,7 @@ public enum ViewportRenderer {
                 pixels: &pixels
             )
         }
-
-        return RGBAImage(width: width, height: height, rgba: pixels)
+        #endif
     }
 
     /// The footprint of the empty studio's floor grid, centred on `target`.
@@ -348,73 +393,34 @@ public enum ViewportRenderer {
 
 // MARK: - Camera projection
 
-/// The rasteriser's own camera, reconstructed so the ground pass lands exactly
-/// where the solid does.
+/// The rasteriser's own camera, wrapped so the ground pass, guides, and OpenGL
+/// share the exact same projection as the solid.
 struct CameraModel {
-    let eye: Vec3
-    let right: Vec3
-    let up: Vec3
-    let forward: Vec3
-    let focal: Double
-    let centreX: Double
-    let centreY: Double
-    let near: Double
+    let raw: ProjectionCamera
+
+    var eye: Vec3 { raw.eye }
+    var right: Vec3 { raw.right }
+    var up: Vec3 { raw.up }
+    var forward: Vec3 { raw.forward }
+    var focal: Double { raw.focal }
+    var orthoScale: Double { raw.orthoScale }
+    var lensShiftY: Double { raw.lensShiftY }
+    var centreX: Double { raw.centreX }
+    var centreY: Double { raw.centreY }
+    var near: Double { raw.near }
+    var far: Double { raw.far }
+    var projection: CameraProjection { raw.projection }
 
     init(camera: OrbitCamera, mesh: Mesh, width: Int, height: Int) {
         self.init(camera: camera, box: mesh.bbox, width: width, height: height)
     }
 
     init(camera: OrbitCamera, box: BBox, width: Int, height: Int) {
-        let target = camera.target
-        var radius = 0.0
-        for corner in 0..<8 {
-            let point = Vec3(
-                corner & 1 == 0 ? box.min.x : box.max.x,
-                corner & 2 == 0 ? box.min.y : box.max.y,
-                corner & 4 == 0 ? box.min.z : box.max.z
-            )
-            radius = max(radius, (point - target).length)
-        }
-        if radius < 1e-9 { radius = 1e-9 }
-
-        let fov = min(max(camera.fieldOfViewDegrees, 1), 170) * .pi / 180
-        let tanHalf = tan(fov / 2)
-        let tanHalfH = tanHalf * Double(width) / Double(height)
-        let fitTan = max(min(tanHalf, tanHalfH), 1e-6)
-        let zoom = max(camera.zoom, 0.01)
-        let distance = max(radius / fitTan * 1.08 / zoom, radius * 0.02 + 1e-9)
-
-        let az = camera.azimuthDegrees * .pi / 180
-        let el = min(max(camera.elevationDegrees, -89.9), 89.9) * .pi / 180
-        let direction = Vec3(cos(el) * cos(az), cos(el) * sin(az), sin(el))
-        let eye = target + direction * distance
-        let forward = (target - eye).normalized
-        var upRef = Vec3.unitZ
-        if abs(forward.dot(upRef)) > 0.999 { upRef = Vec3.unitY }
-        let right = forward.cross(upRef).normalized
-        let up = right.cross(forward)
-
-        self.eye = eye
-        self.forward = forward
-        self.right = right
-        self.up = up
-        self.focal = (Double(height) / 2) / tanHalf
-        self.centreX = Double(width) / 2
-        self.centreY = Double(height) / 2
-        self.near = max(1e-6, distance * 1e-4)
+        self.raw = ProjectionCamera(camera: camera, box: box, width: width, height: height)
     }
 
-    /// Perspective projection in pixels; `z` is the view depth.
+    /// Screen projection in pixels; `z` is the view depth.
     func project(_ point: Vec3) -> (x: Double, y: Double, z: Double)? {
-        let relative = point - eye
-        let vx = relative.dot(right)
-        let vy = relative.dot(up)
-        let vz = relative.dot(forward)
-        guard vz > near else { return nil }
-        return (
-            x: centreX + (vx / vz) * focal,
-            y: centreY - (vy / vz) * focal,
-            z: vz
-        )
+        raw.project(point)
     }
 }

@@ -5,6 +5,7 @@
 
 import Foundation
 import PangrupaCore
+import PangrupaGeometry
 
 public enum Display {
     // MARK: Turn stage
@@ -118,6 +119,30 @@ public enum Display {
     /// `model.stl` from a path, for a file caption.
     public static func fileName(_ path: String) -> String {
         (path as NSString).lastPathComponent
+    }
+
+    /// Compact label for the viewport's View popover trigger.
+    public static func viewSummary(
+        faceStyle: FaceStyle,
+        xRay: Bool,
+        showBackEdges: Bool,
+        projection: CameraProjection
+    ) -> String {
+        var tags: [String] = []
+        switch faceStyle {
+        case .wireframe: tags.append(UIText.faceWireframe)
+        case .hiddenLine: tags.append(UIText.faceHiddenLine)
+        case .monochrome: tags.append(UIText.faceMonochrome)
+        case .shaded: break
+        }
+        if xRay { tags.append(UIText.xRay) }
+        if showBackEdges { tags.append(UIText.backEdges) }
+        switch projection {
+        case .parallel: tags.append(UIText.projParallel)
+        case .twoPointPerspective: tags.append(UIText.projTwoPoint)
+        case .perspective: break
+        }
+        return tags.isEmpty ? UIText.viewMenu : tags.joined(separator: " · ")
     }
 
     // MARK: Time

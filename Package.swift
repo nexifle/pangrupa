@@ -48,11 +48,14 @@ let package = Package(
             path: "Sources/PangrupaDesign",
             resources: [.copy("Resources")]
         ),
+        .systemLibrary(name: "COpenGL", pkgConfig: "gl"),
         .target(
             name: "PangrupaUI",
             dependencies: [
                 "PangrupaCore",
                 "PangrupaDesign",
+                .target(name: "COpenGL", condition: .when(platforms: [.linux])),
+                .product(name: "GtkBackend", package: "swift-cross-ui", condition: .when(platforms: [.linux])),
                 .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
                 .product(name: "DefaultBackend", package: "swift-cross-ui"),
                 .product(name: "ImageFormats", package: "swift-image-formats"),
@@ -64,7 +67,8 @@ let package = Package(
                     condition: .when(platforms: [.linux])
                 ),
             ],
-            path: "Sources/PangrupaUI"
+            path: "Sources/PangrupaUI",
+            linkerSettings: [.linkedLibrary("cairo", .when(platforms: [.linux]))]
         ),
         .executableTarget(
             name: "pangrupa",

@@ -272,6 +272,7 @@ public struct LLMSettings: Codable, Equatable, Sendable {
 /// Everything the app can configure at runtime.
 public struct AppSettings: Codable, Equatable, Sendable {
     public var llm: LLMSettings
+    public var useGPU = true
     /// Whole-turn budget for repairs and rechecks, in seconds (default 900).
     public var turnBudgetSeconds: Double
     /// Engine wall-clock timeout per execution, in seconds (default 60).
@@ -293,6 +294,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case llm
+        case useGPU = "use_gpu"
         case turnBudgetSeconds = "turn_budget_seconds"
         case execTimeoutSeconds = "exec_timeout_seconds"
         case maxSTLMB = "max_stl_mb"
@@ -302,6 +304,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = AppSettings()
         llm = try c.decodeIfPresent(LLMSettings.self, forKey: .llm) ?? defaults.llm
+        useGPU = try c.decodeIfPresent(Bool.self, forKey: .useGPU) ?? defaults.useGPU
         turnBudgetSeconds =
             try c.decodeIfPresent(Double.self, forKey: .turnBudgetSeconds)
             ?? defaults.turnBudgetSeconds

@@ -640,6 +640,46 @@ final class ViewportRenderTests: XCTestCase {
         XCTAssertEqual(ViewportRenderer.niceStep(0.9), 1)
         XCTAssertEqual(ViewportRenderer.niceStep(150), 200)
     }
+
+    func testDisplayViewSummary() {
+        XCTAssertEqual(
+            Display.viewSummary(faceStyle: .shaded, xRay: false, showBackEdges: false, projection: .perspective),
+            UIText.viewMenu)
+        XCTAssertEqual(
+            Display.viewSummary(faceStyle: .wireframe, xRay: false, showBackEdges: false, projection: .parallel),
+            "Wireframe · Parallel")
+        XCTAssertEqual(
+            Display.viewSummary(faceStyle: .monochrome, xRay: true, showBackEdges: false, projection: .perspective),
+            "Monochrome · X-Ray")
+        XCTAssertEqual(
+            Display.viewSummary(faceStyle: .shaded, xRay: false, showBackEdges: true, projection: .twoPointPerspective),
+            "Back Edges · 2-Point")
+    }
+
+    func testViewportRendererSupportsAllDisplayModesInBothThemes() {
+        for isDark in [false, true] {
+            for faceStyle in FaceStyle.allCases {
+                for projection in CameraProjection.allCases {
+                    let cam = OrbitCamera(projection: projection)
+                    let req = ViewportRequest(
+                        mesh: cube(),
+                        camera: cam,
+                        width: 64,
+                        height: 48,
+                        isDark: isDark,
+                        showEdges: true,
+                        showGrid: true,
+                        faceStyle: faceStyle,
+                        xRay: faceStyle == .shaded,
+                        showBackEdges: faceStyle == .hiddenLine,
+                        quality: .preview
+                    )
+                    let img = ViewportRenderer.render(req)
+                    XCTAssertEqual(img.pixels.count, 64 * 48 * 4)
+                }
+            }
+        }
+    }
 }
 
 final class GlyphTests: XCTestCase {

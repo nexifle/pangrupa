@@ -1,0 +1,5 @@
+module COpenGL [system] {
+    header "OpenGL.h"
+    link "GL"
+    export *
+}

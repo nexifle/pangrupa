@@ -5,6 +5,60 @@ import Foundation
 
 // MARK: - Camera & style
 
+/// How the viewport camera projects 3D points onto the screen.
+public enum CameraProjection: String, CaseIterable, Equatable, Sendable {
+    case perspective
+    case parallel
+    case twoPointPerspective
+}
+
+/// Canonical architectural and CAD camera viewpoints.
+public enum StandardView: String, CaseIterable, Equatable, Sendable {
+    case iso
+    case top
+    case bottom
+    case front
+    case back
+    case left
+    case right
+
+    public var azimuthDegrees: Double {
+        switch self {
+        case .iso: return 45
+        case .top: return -90
+        case .bottom: return -90
+        case .front: return -90
+        case .back: return 90
+        case .left: return 180
+        case .right: return 0
+        }
+    }
+
+    public var elevationDegrees: Double {
+        switch self {
+        case .iso: return 35.264389682754654
+        case .top: return 90
+        case .bottom: return -90
+        case .front: return 0
+        case .back: return 0
+        case .left: return 0
+        case .right: return 0
+        }
+    }
+
+    public var prefersParallelProjection: Bool {
+        self != .iso
+    }
+}
+
+/// Surface display modes (geometry-based; materials/textures deferred).
+public enum FaceStyle: String, CaseIterable, Equatable, Sendable {
+    case wireframe
+    case hiddenLine
+    case shaded
+    case monochrome
+}
+
 /// Orbit camera around `target` (Z-up world).
 public struct OrbitCamera: Equatable, Sendable {
     public var azimuthDegrees: Double
@@ -12,19 +66,149 @@ public struct OrbitCamera: Equatable, Sendable {
     public var zoom: Double
     public var target: Vec3
     public var fieldOfViewDegrees: Double
+    /// Screen-space translation as fractions of viewport width and height.
+    public var panX = 0.0
+    public var panY = 0.0
+    public var projection: CameraProjection
 
     public init(
         azimuthDegrees: Double = 35,
         elevationDegrees: Double = 25,
         zoom: Double = 1,
         target: Vec3 = .zero,
-        fieldOfViewDegrees: Double = 35
+        fieldOfViewDegrees: Double = 35,
+        projection: CameraProjection = .perspective
     ) {
         self.azimuthDegrees = azimuthDegrees
         self.elevationDegrees = elevationDegrees
         self.zoom = zoom
         self.target = target
         self.fieldOfViewDegrees = fieldOfViewDegrees
+        self.projection = projection
+    }
+}
+
+/// Shared camera basis and projection math for CPU raster, studio overlays, and OpenGL.
+public struct ProjectionCamera: Equatable, Sendable {
+    public let eye: Vec3
+    public let right: Vec3
+    public let up: Vec3
+    public let forward: Vec3
+    public let focal: Double
+    public let orthoScale: Double
+    public let lensShiftY: Double
+    public let centreX: Double
+    public let centreY: Double
+    public let near: Double
+    public let far: Double
+    public let radius: Double
+    public let projection: CameraProjection
+
+    public init(camera: OrbitCamera, box: BBox, width: Int, height: Int) {
+        let target = camera.target
+        var radius = 0.0
+        for corner in 0..<8 {
+            let point = Vec3(
+                corner & 1 == 0 ? box.min.x : box.max.x,
+                corner & 2 == 0 ? box.min.y : box.max.y,
+                corner & 4 == 0 ? box.min.z : box.max.z
+            )
+            radius = max(radius, (point - target).length)
+        }
+        if radius < 1e-9 { radius = 1e-9 }
+
+        let safeWidth = Double(max(1, width))
+        let safeHeight = Double(max(1, height))
+        let fov = min(max(camera.fieldOfViewDegrees, 1), 170) * .pi / 180
+        let tanHalf = tan(fov / 2)
+        let tanHalfH = tanHalf * safeWidth / safeHeight
+        let fitTan = max(min(tanHalf, tanHalfH), 1e-6)
+        let zoom = max(camera.zoom, 0.01)
+        let baseDistance = max(radius / fitTan * 1.08 / zoom, radius * 0.02 + 1e-9)
+
+        let az = camera.azimuthDegrees * .pi / 180
+        let focal = (safeHeight / 2) / tanHalf
+        let centreX = safeWidth * (0.5 + camera.panX)
+        let centreY = safeHeight * (0.5 + camera.panY)
+
+        self.radius = radius
+        self.focal = focal
+        self.centreX = centreX
+        self.centreY = centreY
+        self.projection = camera.projection
+
+        switch camera.projection {
+        case .perspective:
+            let el = min(max(camera.elevationDegrees, -89.9), 89.9) * .pi / 180
+            let direction = Vec3(cos(el) * cos(az), cos(el) * sin(az), sin(el))
+            let eye = target + direction * baseDistance
+            let forward = (target - eye).normalized
+            let right = Vec3(-sin(az), cos(az), 0)
+            let up = right.cross(forward)
+            self.eye = eye
+            self.forward = forward
+            self.right = right
+            self.up = up
+            self.orthoScale = 0
+            self.lensShiftY = 0
+            self.near = max(1e-6, baseDistance * 1e-4)
+            self.far = baseDistance + radius * 3.0 + box.size.length
+
+        case .parallel:
+            let el = min(max(camera.elevationDegrees, -90.0), 90.0) * .pi / 180
+            let direction = Vec3(cos(el) * cos(az), cos(el) * sin(az), sin(el))
+            let orthoScale = focal / baseDistance
+            let eyeDistance = max(baseDistance, radius * 3.0 + box.size.length * 2.0 + 1.0)
+            let eye = target + direction * eyeDistance
+            let forward = -direction
+            let right = Vec3(-sin(az), cos(az), 0)
+            let up = right.cross(forward)
+            self.eye = eye
+            self.forward = forward
+            self.right = right
+            self.up = up
+            self.orthoScale = orthoScale
+            self.lensShiftY = 0
+            self.near = max(1e-4, eyeDistance - radius * 2.5 - box.size.length * 2.0)
+            self.far = eyeDistance + radius * 2.5 + box.size.length * 2.0
+
+        case .twoPointPerspective:
+            let el = min(max(camera.elevationDegrees, -60.0), 60.0) * .pi / 180
+            let horizontalForward = Vec3(-cos(az), -sin(az), 0)
+            let right = Vec3(-sin(az), cos(az), 0)
+            let up = Vec3(0, 0, 1)
+            let lensShiftY = tan(el)
+            let eye = target - horizontalForward * baseDistance + Vec3(0, 0, lensShiftY * baseDistance)
+            self.eye = eye
+            self.forward = horizontalForward
+            self.right = right
+            self.up = up
+            self.orthoScale = 0
+            self.lensShiftY = lensShiftY
+            self.near = max(1e-6, baseDistance * 1e-4)
+            self.far = (eye - target).length + radius * 3.0 + box.size.length
+        }
+    }
+
+    /// Projects a world-space point into pixel coordinates; `z` is view depth.
+    public func project(_ point: Vec3) -> (x: Double, y: Double, z: Double)? {
+        let relative = point - eye
+        let vx = relative.dot(right)
+        let vy = relative.dot(up)
+        let vz = relative.dot(forward)
+        if projection == .parallel {
+            return (
+                x: centreX + vx * orthoScale,
+                y: centreY - vy * orthoScale,
+                z: vz
+            )
+        }
+        guard vz > near else { return nil }
+        return (
+            x: centreX + (vx / vz) * focal,
+            y: centreY - (vy / vz + lensShiftY) * focal,
+            z: vz
+        )
     }
 }
 
@@ -40,19 +224,43 @@ public struct RenderStyle: Equatable, Sendable {
     public var edgeColor: Vec3
     /// 1 = plain, 2 = 2x2 supersampling with box downsampling.
     public var supersample: Int
+    /// Face rendering style.
+    public var faceStyle: FaceStyle
+    /// Draw faces semi-transparently so inner geometry and back edges show through.
+    public var xRay: Bool
+    /// Draw occluded edges as dashed lines.
+    public var showBackEdges: Bool
+    /// Face fill colour for `FaceStyle.hiddenLine`.
+    public var hiddenLineColor: Vec3
+    /// Front-face colour for `FaceStyle.monochrome`.
+    public var frontFaceColor: Vec3
+    /// Back-face colour for `FaceStyle.monochrome` (reversed-face indicator).
+    public var backFaceColor: Vec3
 
     public init(
         background: Vec3 = Vec3(0.106, 0.114, 0.129),
         baseColor: Vec3 = Vec3(0.62, 0.71, 0.82),
         showEdges: Bool = true,
         edgeColor: Vec3 = Vec3(0.06, 0.07, 0.08),
-        supersample: Int = 2
+        supersample: Int = 2,
+        faceStyle: FaceStyle = .shaded,
+        xRay: Bool = false,
+        showBackEdges: Bool = false,
+        hiddenLineColor: Vec3 = Vec3(0.985, 0.985, 0.985),
+        frontFaceColor: Vec3 = Vec3(0.95, 0.95, 0.94),
+        backFaceColor: Vec3 = Vec3(0.45, 0.54, 0.67)
     ) {
         self.background = background
         self.baseColor = baseColor
         self.showEdges = showEdges
         self.edgeColor = edgeColor
         self.supersample = supersample
+        self.faceStyle = faceStyle
+        self.xRay = xRay
+        self.showBackEdges = showBackEdges
+        self.hiddenLineColor = hiddenLineColor
+        self.frontFaceColor = frontFaceColor
+        self.backFaceColor = backFaceColor
     }
 
     public static let standard = RenderStyle()
@@ -94,7 +302,6 @@ public enum MeshRaster {
             return downsample(pixels: pixels, width: rw, height: rh, factor: ss, outWidth: w, outHeight: h)
         }
         // --- camera ---------------------------------------------------------
-        let target = camera.target
         var bbox = BBox(points: [])
         var seed = true
         for t in triangles {
@@ -107,41 +314,18 @@ public enum MeshRaster {
                 }
             }
         }
-        var radius = 0.0
-        for cornerIndex in 0..<8 {
-            let corner = Vec3(
-                cornerIndex & 1 == 0 ? bbox.min.x : bbox.max.x,
-                cornerIndex & 2 == 0 ? bbox.min.y : bbox.max.y,
-                cornerIndex & 4 == 0 ? bbox.min.z : bbox.max.z
-            )
-            radius = max(radius, (corner - target).length)
-        }
-        if radius < 1e-9 { radius = 1e-9 }
-
-        let fov = min(max(camera.fieldOfViewDegrees, 1), 170) * .pi / 180
-        let tanHalf = tan(fov / 2)
-        let tanHalfH = tanHalf * Double(rw) / Double(rh)
-        let fitTan = max(min(tanHalf, tanHalfH), 1e-6)
-        let zoom = max(camera.zoom, 0.01)
-        let distance = max(radius / fitTan * 1.08 / zoom, radius * 0.02 + 1e-9)
-
-        let az = camera.azimuthDegrees * .pi / 180
-        let el = min(max(camera.elevationDegrees, -89.9), 89.9) * .pi / 180
-        let dir = Vec3(cos(el) * cos(az), cos(el) * sin(az), sin(el))
-        let eye = target + dir * distance
-
-        let forward = (target - eye).normalized
-        var upRef = Vec3.unitZ
-        if abs(forward.dot(upRef)) > 0.999 {
-            upRef = Vec3.unitY
-        }
-        let right = forward.cross(upRef).normalized
-        let up = right.cross(forward)
-
-        let focal = (Double(rh) / 2) / tanHalf
-        let cx = Double(rw) / 2
-        let cy = Double(rh) / 2
-        let near = max(1e-6, distance * 1e-4)
+        let cam = ProjectionCamera(camera: camera, box: bbox, width: rw, height: rh)
+        let eye = cam.eye
+        let forward = cam.forward
+        let right = cam.right
+        let up = cam.up
+        let isOrtho = cam.projection == .parallel
+        let focal = cam.focal
+        let orthoScale = cam.orthoScale
+        let cx = cam.centreX
+        let cyShifted = isOrtho ? cam.centreY : cam.centreY - cam.lensShiftY * focal
+        let near = cam.near
+        let orthoDepthBias = max(cam.radius * 0.002, 1e-4)
 
         // --- lights ---------------------------------------------------------
         // Key light near the camera, fill light from the opposite side.
@@ -150,6 +334,7 @@ public enum MeshRaster {
         let viewDir = (-forward).normalized
         let ambient = 0.26
         let base = style.baseColor
+        let hiddenLineByte = byteColor(style.hiddenLineColor)
 
         // --- per-triangle precomputation ------------------------------------
         let count = triangles.count
@@ -159,37 +344,59 @@ public enum MeshRaster {
 
         for i in 0..<count {
             let t = triangles[i]
-            var n = t.unitNormal
-            if n.lengthSquared == 0 { continue }
-            // Two-sided lighting: flip the normal toward the viewer.
-            let toEye = eye - t.centroid
-            if n.dot(toEye) < 0 {
-                n = -n
-                visible[i] = false
-            } else {
-                visible[i] = true
-            }
+            let rawNormal = t.unitNormal
+            if rawNormal.lengthSquared == 0 { continue }
+            let isBackFace = isOrtho
+                ? (rawNormal.dot(forward) > 0)
+                : (rawNormal.dot(t.centroid - eye) > 0)
+            let n = isBackFace ? -rawNormal : rawNormal
+            visible[i] = !isBackFace
             normals[i] = n
-            let key = max(0, n.dot(keyLight))
-            let fill = max(0, n.dot(fillLight))
-            let half = (keyLight + viewDir).normalized
-            let spec = pow(max(0, n.dot(half)), 28) * 0.16
-            let lum = ambient + 0.70 * key + 0.28 * fill + spec
-            shades[i] = (
-                clampByte(base.x * lum),
-                clampByte(base.y * lum),
-                clampByte(base.z * lum)
-            )
+
+            switch style.faceStyle {
+            case .wireframe:
+                break
+            case .hiddenLine:
+                shades[i] = hiddenLineByte
+            case .shaded:
+                let key = max(0, n.dot(keyLight))
+                let fill = max(0, n.dot(fillLight))
+                let half = (keyLight + viewDir).normalized
+                let spec = pow(max(0, n.dot(half)), 28) * 0.16
+                let lum = ambient + 0.70 * key + 0.28 * fill + spec
+                shades[i] = (
+                    clampByte(base.x * lum),
+                    clampByte(base.y * lum),
+                    clampByte(base.z * lum)
+                )
+            case .monochrome:
+                let key = max(0, n.dot(keyLight))
+                let fill = max(0, n.dot(fillLight))
+                let lum = 0.35 + 0.55 * key + 0.22 * fill
+                let faceBase = isBackFace ? style.backFaceColor : style.frontFaceColor
+                shades[i] = (
+                    clampByte(faceBase.x * lum),
+                    clampByte(faceBase.y * lum),
+                    clampByte(faceBase.z * lum)
+                )
+            }
         }
 
         // --- z-buffer rasterisation -----------------------------------------
         var depth = [Float](repeating: Float.infinity, count: rw * rh)
 
-        // Reserved for the edge pass.
+        let drawsFrontEdges = style.faceStyle == .wireframe || style.faceStyle == .hiddenLine || style.showEdges
+        let drawsBackEdges = style.faceStyle != .wireframe && (
+            style.showBackEdges || (style.xRay && (style.showEdges || style.faceStyle == .hiddenLine))
+        )
+
         var edgeList: [(p0: Vec3, p1: Vec3)] = []
-        if style.showEdges {
+        if drawsFrontEdges || drawsBackEdges {
             edgeList = creaseEdges(
                 triangles: triangles, normals: normals, visible: visible, cameraPosition: eye)
+            if edgeList.isEmpty && !triangles.isEmpty {
+                edgeList = allUniqueEdges(triangles: triangles)
+            }
         }
 
         pixels.withUnsafeMutableBufferPointer { pixelBuf in
@@ -198,63 +405,93 @@ public enum MeshRaster {
                 let dep = depthBuf.baseAddress!
                 var poly = [ViewPoint](repeating: ViewPoint(x: 0, y: 0, z: 0), count: 8)
 
-                for i in 0..<count {
-                    if normals[i].lengthSquared == 0 { continue }
-                    let t = triangles[i]
-                    let va = toView(t.a, eye: eye, right: right, up: up, forward: forward)
-                    let vb = toView(t.b, eye: eye, right: right, up: up, forward: forward)
-                    let vc = toView(t.c, eye: eye, right: right, up: up, forward: forward)
-                    poly[0] = va
-                    poly[1] = vb
-                    poly[2] = vc
+                func drawTriangles(mode: TriangleMode) {
+                    for i in 0..<count {
+                        if normals[i].lengthSquared == 0 { continue }
+                        let t = triangles[i]
+                        poly[0] = toView(t.a, eye: eye, right: right, up: up, forward: forward)
+                        poly[1] = toView(t.b, eye: eye, right: right, up: up, forward: forward)
+                        poly[2] = toView(t.c, eye: eye, right: right, up: up, forward: forward)
 
-                    // Near-plane clip (Sutherland–Hodgman, single plane).
-                    let n = clipNear(&poly, count: 3, near: near)
-                    if n < 3 { continue }
+                        let n = isOrtho ? 3 : clipNear(&poly, count: 3, near: near)
+                        if n < 3 { continue }
 
-                    let color = shades[i]
-                    var k = 1
-                    while k + 1 < n {
-                        rasterTriangle(
-                            poly[0], poly[k], poly[k + 1],
-                            color: color,
-                            cx: cx, cy: cy, focal: focal,
-                            rw: rw, rh: rh,
-                            pix: pix, dep: dep)
-                        k += 1
+                        let color = shades[i]
+                        var k = 1
+                        while k + 1 < n {
+                            rasterTriangle(
+                                poly[0], poly[k], poly[k + 1],
+                                color: color,
+                                mode: mode,
+                                isOrtho: isOrtho,
+                                orthoScale: orthoScale,
+                                cx: cx, cy: cyShifted, focal: focal,
+                                rw: rw, rh: rh,
+                                pix: pix, dep: dep)
+                            k += 1
+                        }
                     }
                 }
 
-                // --- edges ---------------------------------------------------
-                if style.showEdges && !edgeList.isEmpty {
+                func drawEdges(depthMode: LineDepthMode, dashed: Bool, opacity: Double) {
+                    guard !edgeList.isEmpty else { return }
                     let edge = byteColor(style.edgeColor)
-                    var q0 = ViewPoint(x: 0, y: 0, z: 0)
-                    var q1 = ViewPoint(x: 0, y: 0, z: 0)
                     for e in edgeList {
-                        q0 = toView(e.p0, eye: eye, right: right, up: up, forward: forward)
-                        q1 = toView(e.p1, eye: eye, right: right, up: up, forward: forward)
-                        if q0.z < near && q1.z < near { continue }
-                        if q0.z < near {
-                            let s = (near - q0.z) / (q1.z - q0.z)
-                            q0 = ViewPoint(
-                                x: q0.x + (q1.x - q0.x) * s,
-                                y: q0.y + (q1.y - q0.y) * s,
-                                z: near)
-                        } else if q1.z < near {
-                            let s = (near - q1.z) / (q0.z - q1.z)
-                            q1 = ViewPoint(
-                                x: q1.x + (q0.x - q1.x) * s,
-                                y: q1.y + (q0.y - q1.y) * s,
-                                z: near)
+                        var q0 = toView(e.p0, eye: eye, right: right, up: up, forward: forward)
+                        var q1 = toView(e.p1, eye: eye, right: right, up: up, forward: forward)
+                        if !isOrtho {
+                            if q0.z < near && q1.z < near { continue }
+                            if q0.z < near {
+                                let s = (near - q0.z) / (q1.z - q0.z)
+                                q0 = ViewPoint(
+                                    x: q0.x + (q1.x - q0.x) * s,
+                                    y: q0.y + (q1.y - q0.y) * s,
+                                    z: near)
+                            } else if q1.z < near {
+                                let s = (near - q1.z) / (q0.z - q1.z)
+                                q1 = ViewPoint(
+                                    x: q1.x + (q0.x - q1.x) * s,
+                                    y: q1.y + (q0.y - q1.y) * s,
+                                    z: near)
+                            }
                         }
-                        let x0 = cx + (q0.x / q0.z) * focal
-                        let y0 = cy - (q0.y / q0.z) * focal
-                        let x1 = cx + (q1.x / q1.z) * focal
-                        let y1 = cy - (q1.y / q1.z) * focal
+                        let x0 = isOrtho ? (cx + q0.x * orthoScale) : (cx + (q0.x / q0.z) * focal)
+                        let y0 = isOrtho ? (cyShifted - q0.y * orthoScale) : (cyShifted - (q0.y / q0.z) * focal)
+                        let x1 = isOrtho ? (cx + q1.x * orthoScale) : (cx + (q1.x / q1.z) * focal)
+                        let y1 = isOrtho ? (cyShifted - q1.y * orthoScale) : (cyShifted - (q1.y / q1.z) * focal)
                         rasterLine(
                             x0, y0, q0.z, x1, y1, q1.z,
                             rw: rw, rh: rh, thickness: ss,
+                            isOrtho: isOrtho,
+                            depthBias: orthoDepthBias,
+                            depthMode: depthMode,
+                            dashed: dashed,
+                            opacity: opacity,
                             color: edge, pix: pix, dep: dep)
+                    }
+                }
+
+                if style.faceStyle == .wireframe {
+                    drawEdges(depthMode: .always, dashed: false, opacity: 1.0)
+                } else if style.xRay {
+                    drawTriangles(mode: .depthOnly)
+                    if drawsBackEdges {
+                        drawEdges(
+                            depthMode: .occludedOnly,
+                            dashed: style.showBackEdges,
+                            opacity: style.showBackEdges ? 0.55 : 0.45)
+                    }
+                    drawTriangles(mode: .translucent(alpha: 0.28))
+                    if drawsFrontEdges {
+                        drawEdges(depthMode: .frontOnly, dashed: false, opacity: 1.0)
+                    }
+                } else {
+                    drawTriangles(mode: .opaque)
+                    if style.showBackEdges {
+                        drawEdges(depthMode: .occludedOnly, dashed: true, opacity: 0.55)
+                    }
+                    if drawsFrontEdges {
+                        drawEdges(depthMode: .frontOnly, dashed: false, opacity: 1.0)
                     }
                 }
             }
@@ -457,19 +694,34 @@ public enum MeshRaster {
         return n
     }
 
+    private enum TriangleMode {
+        case opaque
+        case depthOnly
+        case translucent(alpha: Double)
+    }
+
+    private enum LineDepthMode {
+        case always
+        case frontOnly
+        case occludedOnly
+    }
+
     private static func rasterTriangle(
         _ a: ViewPoint, _ b: ViewPoint, _ c: ViewPoint,
         color: (UInt8, UInt8, UInt8),
+        mode: TriangleMode,
+        isOrtho: Bool,
+        orthoScale: Double,
         cx: Double, cy: Double, focal: Double,
         rw: Int, rh: Int,
         pix: UnsafeMutablePointer<UInt8>, dep: UnsafeMutablePointer<Float>
     ) {
-        let ax = cx + (a.x / a.z) * focal
-        let ay = cy - (a.y / a.z) * focal
-        let bx = cx + (b.x / b.z) * focal
-        let by = cy - (b.y / b.z) * focal
-        let dx = cx + (c.x / c.z) * focal
-        let dy = cy - (c.y / c.z) * focal
+        let ax = isOrtho ? (cx + a.x * orthoScale) : (cx + (a.x / a.z) * focal)
+        let ay = isOrtho ? (cy - a.y * orthoScale) : (cy - (a.y / a.z) * focal)
+        let bx = isOrtho ? (cx + b.x * orthoScale) : (cx + (b.x / b.z) * focal)
+        let by = isOrtho ? (cy - b.y * orthoScale) : (cy - (b.y / b.z) * focal)
+        let dx = isOrtho ? (cx + c.x * orthoScale) : (cx + (c.x / c.z) * focal)
+        let dy = isOrtho ? (cy - c.y * orthoScale) : (cy - (c.y / c.z) * focal)
 
         let det = (by - dy) * (ax - dx) + (dx - bx) * (ay - dy)
         if abs(det) < 1e-12 { return }
@@ -490,9 +742,9 @@ public enum MeshRaster {
         if y1 > rh - 1 { y1 = rh - 1 }
         if x0 > x1 || y0 > y1 { return }
 
-        let invZ0 = 1.0 / a.z
-        let invZ1 = 1.0 / b.z
-        let invZ2 = 1.0 / c.z
+        let invZ0 = isOrtho ? 0.0 : (1.0 / a.z)
+        let invZ1 = isOrtho ? 0.0 : (1.0 / b.z)
+        let invZ2 = isOrtho ? 0.0 : (1.0 / c.z)
 
         // Barycentric gradients.
         let d90 = (by - dy) * invDet  // db0/dpx
@@ -519,10 +771,34 @@ public enum MeshRaster {
             while px <= x1 {
                 let b2 = 1.0 - b0 - b1
                 if b0 >= epsilon && b1 >= epsilon && b2 >= epsilon {
-                    let invZ = b0 * invZ0 + b1 * invZ1 + b2 * invZ2
-                    if invZ > 0 {
-                        let z = Float(1.0 / invZ)
-                        if z < dep[idx] {
+                    switch mode {
+                    case .translucent(let alpha):
+                        let invA = 1.0 - alpha
+                        let p = idx * 4
+                        pix[p] = UInt8((Double(pix[p]) * invA + Double(r) * alpha).rounded())
+                        pix[p + 1] = UInt8((Double(pix[p + 1]) * invA + Double(g) * alpha).rounded())
+                        pix[p + 2] = UInt8((Double(pix[p + 2]) * invA + Double(bl) * alpha).rounded())
+                        pix[p + 3] = 255
+                    case .depthOnly:
+                        let z: Float?
+                        if isOrtho {
+                            z = Float(b0 * a.z + b1 * b.z + b2 * c.z)
+                        } else {
+                            let invZ = b0 * invZ0 + b1 * invZ1 + b2 * invZ2
+                            z = invZ > 0 ? Float(1.0 / invZ) : nil
+                        }
+                        if let z, z < dep[idx] {
+                            dep[idx] = z
+                        }
+                    case .opaque:
+                        let z: Float?
+                        if isOrtho {
+                            z = Float(b0 * a.z + b1 * b.z + b2 * c.z)
+                        } else {
+                            let invZ = b0 * invZ0 + b1 * invZ1 + b2 * invZ2
+                            z = invZ > 0 ? Float(1.0 / invZ) : nil
+                        }
+                        if let z, z < dep[idx] {
                             dep[idx] = z
                             let p = idx * 4
                             pix[p] = r
@@ -545,73 +821,119 @@ public enum MeshRaster {
         _ x0: Double, _ y0: Double, _ z0: Double,
         _ x1: Double, _ y1: Double, _ z1: Double,
         rw: Int, rh: Int, thickness: Int,
+        isOrtho: Bool,
+        depthBias: Double,
+        depthMode: LineDepthMode,
+        dashed: Bool,
+        opacity: Double,
         color: (UInt8, UInt8, UInt8),
         pix: UnsafeMutablePointer<UInt8>, dep: UnsafeMutablePointer<Float>
     ) {
         let dx = x1 - x0
         let dy = y1 - y0
-        let steps = Int(max(abs(dx), abs(dy)).rounded(.up))
-        if steps <= 0 {
-            plotEdgePoint(
-                Int(x0.rounded(.down)), Int(y0.rounded(.down)), z0,
-                rw: rw, rh: rh, thickness: thickness, color: color, pix: pix, dep: dep)
-            return
-        }
-        let invZ0 = 1.0 / z0
-        let invZ1 = 1.0 / z1
-        let dz = invZ1 - invZ0
-        // Sample every 0.5 px along the line so no gaps appear.
-        let samples = steps * 2
-        var i = 0
-        while i <= samples {
-            let t = Double(i) / Double(samples)
-            let x = x0 + dx * t
-            let y = y0 + dy * t
-            let invZ = invZ0 + dz * t
-            let z = invZ > 0 ? 1.0 / invZ : Double.infinity
-            plotEdgePoint(
-                Int(x.rounded(.down)), Int(y.rounded(.down)), z,
-                rw: rw, rh: rh, thickness: thickness, color: color, pix: pix, dep: dep)
-            i += 1
-        }
-    }
-
-    private static func plotEdgePoint(
-        _ px: Int, _ py: Int, _ z: Double,
-        rw: Int, rh: Int, thickness: Int,
-        color: (UInt8, UInt8, UInt8),
-        pix: UnsafeMutablePointer<UInt8>, dep: UnsafeMutablePointer<Float>
-    ) {
-        // Pull the edge slightly toward the camera so it wins the depth test.
-        let bias = Float(max(1e-9, z * 0.004))
-        let zf = Float(z) - bias
-        let t = max(1, thickness)
-        var oy = 0
-        while oy < t {
-            let y = py + oy
-            if y >= 0 && y < rh {
-                var ox = 0
-                while ox < t {
-                    let x = px + ox
-                    if x >= 0 && x < rw {
-                        let idx = y * rw + x
-                        if zf <= dep[idx] {
-                            let p = idx * 4
-                            pix[p] = color.0
-                            pix[p + 1] = color.1
-                            pix[p + 2] = color.2
-                            pix[p + 3] = 255
-                        }
-                    }
-                    ox += 1
-                }
+        // Walk the visible major axis only. A near-plane crossing can project
+        // an endpoint millions of pixels outside the viewport. Integrate a
+        // one-pixel filter across the minor axis instead of stamping squares.
+        let steep = abs(dy) > abs(dx)
+        let major = steep ? dy : dx, minor = steep ? dx : dy
+        guard abs(major) > 1e-9 else { return }
+        let start = steep ? y0 : x0, base = steep ? x0 : y0
+        let count = steep ? rh : rw, span = steep ? rw : rh
+        let first = max(0, Int(floor(min(start, start + major))))
+        let last = min(count - 1, Int(floor(max(start, start + major))))
+        guard first <= last else { return }
+        let cosine = abs(major) / hypot(dx, dy)
+        let radius = (Double(thickness) + 1) * 0.5
+        let dashPeriod = 8.0 * Double(thickness)
+        let dashOn = 4.0 * Double(thickness)
+        for i in first...last {
+            let t = min(1, max(0, (Double(i) + 0.5 - start) / major))
+            let centre = base + t * minor - 0.5
+            let lo = max(0, Int(ceil(centre - radius / cosine)))
+            let hi = min(span - 1, Int(floor(centre + radius / cosine)))
+            guard lo <= hi else { continue }
+            let depth: Float
+            if isOrtho {
+                depth = Float((1 - t) * z0 + t * z1 - depthBias)
+            } else {
+                depth = Float(0.996 / ((1 - t) / z0 + t / z1))
             }
-            oy += 1
+            for j in lo...hi {
+                let index = steep ? i * rw + j : j * rw + i
+                switch depthMode {
+                case .always:
+                    break
+                case .frontOnly:
+                    guard depth <= dep[index] else { continue }
+                case .occludedOnly:
+                    guard depth > dep[index] else { continue }
+                }
+                if dashed {
+                    let px = Double(steep ? j : i) + 0.5
+                    let py = Double(steep ? i : j) + 0.5
+                    let dist = hypot(px - x0, py - y0)
+                    if dist.truncatingRemainder(dividingBy: dashPeriod) > dashOn {
+                        continue
+                    }
+                }
+                let alpha = min(1, max(0, radius - abs(centre - Double(j)) * cosine)) * opacity
+                let p = index * 4
+                func mix(_ old: UInt8, _ ink: UInt8) -> UInt8 {
+                    UInt8((Double(old) * (1 - alpha) + Double(ink) * alpha).rounded())
+                }
+                pix[p] = mix(pix[p], color.0)
+                pix[p + 1] = mix(pix[p + 1], color.1)
+                pix[p + 2] = mix(pix[p + 2], color.2)
+            }
         }
     }
 
     // MARK: Edge extraction
 
+    /// Camera-independent boundary and crease segments for a retained mesh.
+    public static func featureEdges(_ mesh: Mesh) -> [(p0: Vec3, p1: Vec3)] {
+        creaseEdges(triangles: mesh.triangles, normals: mesh.triangles.map(\.unitNormal),
+                    visible: Array(repeating: true, count: mesh.triangles.count), cameraPosition: .zero)
+    }
+
+    /// Feature edges with fallback to all unique triangle edges so smooth meshes
+    /// (e.g. spheres) remain visible in wireframe and back-edge modes.
+    public static func displayEdges(_ mesh: Mesh) -> [(p0: Vec3, p1: Vec3)] {
+        let edges = featureEdges(mesh)
+        if !edges.isEmpty || mesh.isEmpty { return edges }
+        return allUniqueEdges(triangles: mesh.triangles)
+    }
+
+    /// Every unique undirected edge of `mesh` in deterministic order.
+    public static func allUniqueEdges(_ mesh: Mesh) -> [(p0: Vec3, p1: Vec3)] {
+        allUniqueEdges(triangles: mesh.triangles)
+    }
+
+    private static func allUniqueEdges(triangles: [Tri]) -> [(p0: Vec3, p1: Vec3)] {
+        var seen: [EdgeKey: (p0: Vec3, p1: Vec3)] = [:]
+        seen.reserveCapacity(triangles.count * 2)
+        for t in triangles {
+            let verts = [t.a, t.b, t.c]
+            let keys = [PointKey(t.a), PointKey(t.b), PointKey(t.c)]
+            for e in 0..<3 {
+                let k0 = keys[e]
+                let k1 = keys[(e + 1) % 3]
+                if k0 == k1 { continue }
+                let key = EdgeKey(k0, k1)
+                if seen[key] == nil {
+                    seen[key] = (verts[e], verts[(e + 1) % 3])
+                }
+            }
+        }
+        var result = Array(seen.values)
+        result.sort { a, b in
+            let ka = [a.p0.x, a.p0.y, a.p0.z, a.p1.x, a.p1.y, a.p1.z]
+            let kb = [b.p0.x, b.p0.y, b.p0.z, b.p1.x, b.p1.y, b.p1.z]
+            for i in 0..<6 where ka[i] != kb[i] { return ka[i] < kb[i] }
+            return false
+        }
+        return result
+    }
     private static func creaseEdges(
         triangles: [Tri], normals: [Vec3], visible: [Bool], cameraPosition: Vec3
     ) -> [(p0: Vec3, p1: Vec3)] {

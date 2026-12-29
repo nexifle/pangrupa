@@ -599,6 +599,20 @@ struct SettingsSheet: View {
                 step: 1,
                 trackWidth: stepTrackWidth
             )
+            #if canImport(Gtk)
+            HStack(spacing: UILayout.pad8) {
+                Text("3D renderer").textStyle(Typography.fieldLabel, model.surface.text)
+                Spacer()
+                Text(model.settingsDraft.useGPU ? "GPU" : "CPU")
+                    .textStyle(Typography.fieldLabel, model.surface.muted)
+                FieldToggle(
+                    surface: model.surface, isOn: model.settingsDraft.useGPU,
+                    label: "Use GPU for 3D rendering",
+                    action: { model.updateSettingsDraft { $0.useGPU.toggle() } }
+                )
+            }
+            .help("Use GPU when available. Turn off for CPU rendering.")
+            #endif
             // docs/ux.md §3.6: the one caption the column ends on.
             Text(UIText.storedLocally)
                 .textStyle(Typography.fieldMessage, model.surface.muted)

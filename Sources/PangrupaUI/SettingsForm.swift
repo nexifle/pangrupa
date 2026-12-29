@@ -64,6 +64,7 @@ public struct SettingsDraft: Equatable, Sendable {
     public var turnBudgetSeconds: Double
     public var maxSTLMB: Double
     public var isDark: Bool
+    public var useGPU: Bool
     /// The ACP agent profiles, in the order the picker shows them.
     public var acpAgents: [ACPAgent]
     /// The profile the `acp` provider runs.
@@ -82,6 +83,7 @@ public struct SettingsDraft: Equatable, Sendable {
         self.turnBudgetSeconds = settings.turnBudgetSeconds
         self.maxSTLMB = settings.maxSTLMB
         self.isDark = isDark
+        self.useGPU = settings.useGPU
         self.acpAgents = settings.llm.acpAgents
         self.acpAgentID = settings.llm.acpAgentId
     }
@@ -164,6 +166,7 @@ public struct SettingsDraft: Equatable, Sendable {
         next.llm.separateVisionModel = separateVisionModel
         next.llm.visionModel = separateVisionModel ? visionModel : ""
         next.llm.timeoutSeconds = timeoutSeconds
+        next.useGPU = useGPU
         next.llm.maxTokens = Int(maxTokens.rounded())
         next.llm.repairMaxRounds = Int(repairRounds.rounded())
         next.turnBudgetSeconds = turnBudgetSeconds

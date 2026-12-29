@@ -206,7 +206,7 @@ final class GuideRenderTests: XCTestCase {
         XCTAssertTrue(GuideRaster.glyph(for: "0")?.joined().contains("#") ?? false)
     }
 
-    func testLabelsWithUnsupportedCharactersStillDrawTheirDigits() {
+    func testGuideLabelsUseNativeTextOrNumericFallback() {
         let numeric = Guides.line(from: Vec3(-10, -20, 0), to: Vec3(10, -20, 0), label: "20.0 mm")
         let prose = Guides.line(
             from: Vec3(-10, -20, 0), to: Vec3(10, -20, 0), label: "board width 20.0 mm")
@@ -218,6 +218,10 @@ final class GuideRenderTests: XCTestCase {
         let proseFrame = ViewportRenderer.render(request(guides: [prose]))
         let lettersFrame = ViewportRenderer.render(request(guides: [lettersOnly]))
 
+        #if canImport(Gtk)
+        XCTAssertGreaterThan(changedPixels(lettersFrame, base), 40)
+        XCTAssertGreaterThan(changedPixels(proseFrame, base), changedPixels(numericFrame, base))
+        #else
         // A label with no drawable glyph at all paints nothing: unsupported
         // letters are skipped, never drawn as garbage.
         XCTAssertEqual(
@@ -237,5 +241,6 @@ final class GuideRenderTests: XCTestCase {
         XCTAssertLessThan(
             ratio, 1.25,
             "unsupported letters must not add glyph pixels (numeric \(numericPixels), prose \(prosePixels))")
+        #endif
     }
 }
