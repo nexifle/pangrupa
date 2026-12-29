@@ -111,19 +111,65 @@ final class PointerMotion {
     private weak var model: AppModel?
     private static weak var pendingModel: AppModel?
     private static var pendingMode: MotionMode = .none
+    private static var clearSourceID: UInt32 = 0
 
-    static func consumeMode(_ model: AppModel) -> MotionMode {
-        defer {
-            pendingModel = nil
-            pendingMode = .none
+    private static func clearPending() {
+        if clearSourceID != 0 {
+            g_source_remove(clearSourceID)
+            clearSourceID = 0
         }
+        pendingModel = nil
+        pendingMode = .none
+    }
+
+    private static func arm(model: AppModel, mode: MotionMode) {
+        clearPending()
+        pendingModel = model
+        pendingMode = mode
+        // Outlive SwiftCrossUI's background-queue hop (`observeAsUIUpdater` ->
+        // `backend.runInMainThread`) before clearing; key/press clears immediately.
+        clearSourceID = g_timeout_add(
+            120,
+            { _ in
+                MainActor.assumeIsolated {
+                    PointerMotion.clearSourceID = 0
+                    PointerMotion.pendingModel = nil
+                    PointerMotion.pendingMode = .none
+                }
+                return 0
+            },
+            nil
+        )
+    }
+
+    /// Peeks the current pointer-release transaction mode without clearing it,
+    /// so multiple synchronous panel observers inside the same click share it.
+    static func currentMode(_ model: AppModel) -> MotionMode {
         guard pendingModel === model else { return .none }
         return pendingMode
+    }
+
+    /// Single-shot read used by callers that intentionally let only the first
+    /// observer in a click trigger motion (e.g. `DisclosureMotion`).
+    static func consumeMode(_ model: AppModel) -> MotionMode {
+        let mode = currentMode(model)
+        defer { clearPending() }
+        return mode
     }
 
     static func consume(_ model: AppModel) -> Bool {
         consumeMode(model).animates
     }
+
+    #if DEBUG
+    static func armForTesting(_ model: AppModel, mode: MotionMode) {
+        arm(model: model, mode: mode)
+    }
+
+    static func resetForTesting() {
+        clearPending()
+    }
+    #endif
 
     static func isReduced(model: AppModel, widget: UnsafeMutablePointer<GtkWidget>?) -> Bool {
         model.reduceMotion || (widget.map { !animationsEnabled($0) } ?? false)
@@ -142,15 +188,15 @@ final class PointerMotion {
                 case GDK_BUTTON_RELEASE, GDK_TOUCH_END:
                     if let model = trigger.model {
                         let widget = gtk_event_controller_get_widget(controller)
-                        PointerMotion.pendingModel = model
-                        PointerMotion.pendingMode = PointerMotion.isReduced(model: model, widget: widget) ? .reduced : .full
+                        PointerMotion.arm(
+                            model: model,
+                            mode: PointerMotion.isReduced(model: model, widget: widget) ? .reduced : .full
+                        )
                     } else {
-                        PointerMotion.pendingModel = nil
-                        PointerMotion.pendingMode = .none
+                        PointerMotion.clearPending()
                     }
                 case GDK_KEY_PRESS, GDK_BUTTON_PRESS:
-                    PointerMotion.pendingModel = nil
-                    PointerMotion.pendingMode = .none
+                    PointerMotion.clearPending()
                 default: break
                 }
                 return 0
@@ -316,6 +362,7 @@ enum MotionMode: Equatable {
     var animates: Bool { self != .none }
 }
 enum PointerMotion {
+    static func currentMode(_ model: AppModel) -> MotionMode { .none }
     static func consumeMode(_ model: AppModel) -> MotionMode { .none }
     static func consume(_ model: AppModel) -> Bool { false }
 }

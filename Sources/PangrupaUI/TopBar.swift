@@ -13,6 +13,7 @@ struct TopBar: View {
                 }
                 .padding(4)
                 .workspaceCapsule(model)
+                .shellEntrance(model, edge: .topbarReveal)
             }
             VStack(alignment: .leading, spacing: 1) {
                 FastText(model.currentTitle, style: Typography.button, color: model.surface.text, lineLimit: 1)
@@ -40,6 +41,7 @@ struct TopBar: View {
                 }
                 .padding(4)
                 .workspaceCapsule(model)
+                .shellEntrance(model, edge: .topbarReveal)
             }
         }
         .padding(.horizontal, UILayout.pad16)

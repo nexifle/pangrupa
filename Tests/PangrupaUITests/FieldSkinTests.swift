@@ -343,14 +343,15 @@ final class FieldSkinTests: XCTestCase {
         XCTAssertFalse(sheet.contains("background-color: #D6C0B3"))
         // Two rules clear the background (the entry and its text subnode).
         XCTAssertEqual(sheet.components(separatedBy: "background-color: transparent").count - 1, 2)
-        // Only the scrollbar hover/drag accents, selection and block cursor.
+        // Only the non-glass window canvas, scrollbar hover/drag accents, selection and block cursor.
         let painted = sheet.components(separatedBy: "background-color: ").dropFirst()
             .map { $0.prefix(while: { $0 != ";" }) }
             .filter { $0 != "transparent" }
             .map(String.init)
         XCTAssertEqual(
             painted,
-            [css(darkColors.accent.opacity(0.76)), css(darkColors.accent.opacity(0.86)),
+            [css(Theme.of(isDark: true).workspaceCanvas),
+             css(darkColors.accent.opacity(0.76)), css(darkColors.accent.opacity(0.86)),
              css(darkColors.accentSoft), css(darkColors.text)])
     }
 
@@ -385,6 +386,18 @@ final class FieldSkinTests: XCTestCase {
             XCTAssertTrue(thumb.contains("transition: background-color 160ms ease;"), thumb)
             XCTAssertFalse(sheet.contains("140ms ease-out"))
         }
+        let lightCanvas = css(Theme.of(isDark: false).workspaceCanvas)
+        let darkCanvas = css(Theme.of(isDark: true).workspaceCanvas)
+        XCTAssertTrue(
+            rule(light, "window.pangrupa-workspace:not(.pangrupa-glass) {")
+                .contains("background-color: \(lightCanvas);"),
+            light
+        )
+        XCTAssertTrue(
+            rule(dark, "window.pangrupa-workspace:not(.pangrupa-glass) {")
+                .contains("background-color: \(darkCanvas);"),
+            dark
+        )
     }
 
     func testTheLightAndDarkSheetsDiffer() {

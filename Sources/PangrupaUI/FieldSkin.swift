@@ -136,7 +136,11 @@ public enum FieldSkin {
         // an inner frame sits 2px in, so its radius is 2 less to stay concentric.
         let radius = UILayout.controlRadius
         let frameRadius = radius - 2
+        let canvas = cssColor(Theme.of(isDark: isDark).workspaceCanvas)
         return """
+            window.pangrupa-workspace:not(.pangrupa-glass) {
+                background-color: \(canvas);
+            }
             /* Preserve native overlay fade and a 14px target around the
                4px thumb. Hover and drag affect only the accent opacity. */
             window.pangrupa-workspace scrolledwindow > overshoot,
