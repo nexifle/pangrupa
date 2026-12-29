@@ -53,25 +53,41 @@ for (const [label, test, native] of [
     const key = sheet.getByLabel('API key')
     await key.fill('discard-on-exit')
     const original = await sheet.elementHandle()
+    await expect(sheet).not.toHaveAttribute('data-starting-style', '')
+    await expect(sheet).toHaveCSS('opacity', '1')
     // Hold the real CSS exit at its midpoint, without Playwright's stability wait.
     await sheet.evaluate(async (node) => {
       await Promise.allSettled(node.getAnimations().map((a) => a.finished))
-      node.addEventListener(
-        'transitionrun',
-        () => {
-          if (!node.hasAttribute('data-ending-style')) return
-          for (const animation of node.getAnimations()) {
-            animation.pause()
-            animation.currentTime = Number(animation.effect!.getTiming().duration) / 2
-          }
-        },
-        { once: true },
-      )
+      // Observe the style change synchronously with layout, before transitionrun
+      // can be delayed behind other painting or a child control's transitions.
+      const exit = new MutationObserver(() => {
+        if (!node.hasAttribute('data-ending-style')) return
+        exit.disconnect()
+        getComputedStyle(node).opacity.valueOf()
+        for (const animation of node.getAnimations()) {
+          animation.pause()
+          animation.currentTime = Number(animation.effect!.getTiming().duration) / 2
+        }
+      })
+      exit.observe(node, { attributes: true, attributeFilter: ['data-ending-style'] })
     })
     const click = () => page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
     await click()
     await expect(page).not.toHaveURL(/#\/settings/)
     await expect(sheet).toHaveAttribute('data-ending-style', '')
+    await expect
+      .poll(() =>
+        sheet.evaluate((node) =>
+          node
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.playState === 'paused' &&
+                animation.currentTime === Number(animation.effect!.getTiming().duration) / 2,
+            ),
+        ),
+      )
+      .toBe(true)
     await expect(key).toHaveValue('')
     await click()
     await expect(page).toHaveURL(/#\/settings\/providers/)

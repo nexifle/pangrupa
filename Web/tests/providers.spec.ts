@@ -38,7 +38,7 @@ for (const [label, test, native] of [
   test(`${label}: provider destination binding, session, replace and clear`, async ({ page }) => {
     const keys: (string | string[] | undefined)[] = []
     const server = createServer((req, res) => {
-      res.setHeader('Access-Control-Allow-Origin', '*')
+      if (!native) res.setHeader('Access-Control-Allow-Origin', '*')
       res.setHeader(
         'Access-Control-Allow-Headers',
         'Authorization, x-api-key, anthropic-version, anthropic-dangerous-direct-browser-access',
@@ -63,6 +63,13 @@ for (const [label, test, native] of [
       const open = () => page.getByRole('link', { name: 'Settings' }).click()
       const url = dialog.getByLabel('Endpoint URL')
       const key = dialog.getByLabel('API key')
+      async function destination(value: string) {
+        await url.fill(value)
+        if (native) {
+          await expect(dialog.getByRole('button', { name: 'Test connection' })).toBeDisabled()
+          await dialog.getByRole('checkbox', { name: /Allow/ }).check()
+        }
+      }
       const save = async () => {
         await dialog.getByRole('button', { name: 'Save', exact: true }).click()
         await expect(dialog).toHaveCount(0)
@@ -72,7 +79,7 @@ for (const [label, test, native] of [
         await dialog.getByRole('button', { name: 'Test connection' }).click()
         await expect.poll(() => keys.length).toBe(n + 1)
         expect(keys[n]).toBe(expected)
-        await expect(dialog.getByText('Connected to provider.')).toBeVisible()
+        await expect(dialog.getByText(/Connected to provider\./)).toBeVisible()
       }
       const shots = process.env.PANGRUPA_SHOTS
       if (!native && shots) {
@@ -82,9 +89,10 @@ for (const [label, test, native] of [
       await open()
       if (!native && shots) {
         await expect(key).toBeVisible()
-        await page.screenshot({ path: `${shots}/web-settings.png` })
+        await expect(dialog).toHaveCSS('opacity', '1')
+        await page.screenshot({ path: `${shots}/web-settings.png`, animations: 'disabled' })
       }
-      await url.fill(endpoint)
+      await destination(endpoint)
       await key.fill('test-only-first')
       await dialog.getByLabel('Model', { exact: true }).fill('local-test-text')
       const vision = dialog.getByRole('switch', { name: 'Separate vision model' })
@@ -93,6 +101,10 @@ for (const [label, test, native] of [
       await expect(vision).toBeChecked()
       await dialog.getByLabel('Vision model', { exact: true }).fill('local-test-image')
       await check('Bearer test-only-first')
+      if (native) {
+        await expect(key).toHaveValue('')
+        await key.fill('test-only-first')
+      }
       await save()
       await open()
       await expect(key).toHaveValue('')
@@ -104,10 +116,10 @@ for (const [label, test, native] of [
       await save()
       await open()
       await check('Bearer test-only-second')
-      await url.fill(endpoint + '/other')
+      await destination(endpoint + '/other')
       await check()
       await dialog.getByRole('button', { name: 'Responses' }).click()
-      await url.fill(endpoint)
+      await destination(endpoint)
       await check()
       await dialog.getByRole('button', { name: 'Cancel' }).click()
       await open()
@@ -119,7 +131,7 @@ for (const [label, test, native] of [
       await key.fill('test-only-third')
       await save()
       await open()
-      await url.fill(endpoint + '/other')
+      await destination(endpoint + '/other')
       await save()
       await open()
       await check()

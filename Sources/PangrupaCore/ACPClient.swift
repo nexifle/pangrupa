@@ -29,7 +29,7 @@ public struct ACPLaunch: Equatable, Sendable {
     public var arguments: [String]
     /// Working directory: a scratch directory under the app data directory.
     public var cwd: URL
-    /// Environment for the child; nil inherits this process's environment.
+    /// Source for the child environment allow-list. Never passed through wholesale.
     public var environment: [String: String]?
 
     public init(
@@ -122,8 +122,43 @@ public protocol ACPTransport: Sendable {
 public struct ProcessACPTransport: ACPTransport {
     public init() {}
 
+    private final class Registry: @unchecked Sendable {
+        let lock = NSLock()
+        var stopping = false
+        var children: [ObjectIdentifier: Process] = [:]
+    }
+    private static let registry = Registry()
+
+    /// Terminal server shutdown. Serialize with launch so a racing process can't escape.
+    public static func shutdownAll() {
+        let children = registry.lock.withLock {
+            registry.stopping = true
+            return Array(registry.children.values)
+        }
+        for process in children where process.isRunning { forceStop(process) }
+        for process in children { process.waitUntilExit() }
+    }
+
+    fileprivate static func forceStop(_ process: Process) {
+        let pid = process.processIdentifier
+        guard pid > 1, process.isRunning else { return }
+        // Foundation normally launches a new process group. Never target our own group.
+        _ = kill(getpgid(pid) == pid ? -pid : pid, SIGKILL)
+    }
+
+    fileprivate static func unregister(_ process: Process) {
+        _ = registry.lock.withLock { registry.children.removeValue(forKey: ObjectIdentifier(process)) }
+    }
+
+    static func allowedEnvironment(_ source: [String: String]) -> [String: String] {
+        source.filter { ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME",
+            "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS", "APPDATA", "USERPROFILE", "SystemRoot"].contains($0.key) }
+    }
+
     public func spawn(_ launch: ACPLaunch) async throws -> ACPPipe {
-        let environment = launch.environment ?? ProcessInfo.processInfo.environment
+        try Task.checkCancellation()
+        let environment = Self.allowedEnvironment(launch.environment ?? ProcessInfo.processInfo.environment)
         guard
             let executable = ProcessACPTransport.resolve(launch.command, environment: environment)
         else {
@@ -147,7 +182,11 @@ public struct ProcessACPTransport: ACPTransport {
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
         do {
-            try process.run()
+            try Self.registry.lock.withLock {
+                guard !Self.registry.stopping else { throw CancellationError() }
+                try process.run()
+                Self.registry.children[ObjectIdentifier(process)] = process
+            }
         } catch {
             throw ACPError(
                 kind: .launch,
@@ -225,17 +264,19 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
     init(process: Process, stdin: FileHandle, stdout: FileHandle, stderr: FileHandle) {
         self.process = process
         self.stdin = stdin
+        // A full pipe must never block cancellation or shutdown while holding ioLock.
+        _ = fcntl(stdin.fileDescriptor, F_SETFL, O_NONBLOCK)
         self.stdout = stdout
         self.stderr = stderr
 
         var lineContinuation: AsyncThrowingStream<String, Error>.Continuation!
-        self.lineStream = AsyncThrowingStream<String, Error> { continuation in
+        self.lineStream = AsyncThrowingStream<String, Error>(bufferingPolicy: .bufferingOldest(2048)) { continuation in
             lineContinuation = continuation
         }
         self.linesContinuation = lineContinuation
 
         var logContinuation: AsyncStream<String>.Continuation!
-        let logStream = AsyncStream<String> { continuation in
+        let logStream = AsyncStream<String>(bufferingPolicy: .bufferingNewest(64)) { continuation in
             logContinuation = continuation
         }
         self.stderrContinuation = logContinuation
@@ -244,7 +285,11 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
         let outFD = stdout.fileDescriptor
         let errFD = stderr.fileDescriptor
         DispatchQueue.global(qos: .userInitiated).async { [linesContinuation] in
-            ProcessPipe.pump(from: outFD, yield: { linesContinuation.yield($0) }) {
+            ProcessPipe.pump(from: outFD, yield: {
+                if case .dropped = linesContinuation.yield($0) {
+                    linesContinuation.finish(throwing: LLMError("Too many ACP messages."))
+                }
+            }) {
                 linesContinuation.finish()
             }
         }
@@ -274,6 +319,7 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
             }
             if count > 0 {
                 pending.append(contentsOf: buffer[0..<count])
+                guard pending.count <= 8 << 20 else { finish(); return }
                 while let newline = pending.firstIndex(of: 0x0A) {
                     let line = pending[pending.startIndex..<newline]
                     pending.removeSubrange(pending.startIndex...newline)
@@ -322,10 +368,11 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
             writeQueue.async {
                 self.ioLock.lock()
                 defer { self.ioLock.unlock() }
+                let deadline = Date().addingTimeInterval(3)
                 var bytes = payload
                 let written = bytes.withUnsafeMutableBytes { pointer -> Int in
                     var offset = 0
-                    while offset < pointer.count {
+                    while offset < pointer.count && !self.isClosed() {
                         #if canImport(Glibc)
                             let n = Glibc.write(
                                 self.stdin.fileDescriptor, pointer.baseAddress!.advanced(by: offset),
@@ -337,6 +384,7 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
                         #endif
                         if n <= 0 {
                             if errno == EINTR { continue }
+                            if errno == EAGAIN && Date() < deadline { usleep(5_000); continue }
                             return offset
                         }
                         offset += n
@@ -389,14 +437,11 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
                 let forced = Date().addingTimeInterval(1.0)
                 while process.isRunning, Date() < forced { usleep(20_000) }
                 if process.isRunning {
-                    #if canImport(Glibc)
-                        _ = Glibc.kill(process.processIdentifier, SIGKILL)
-                    #else
-                        _ = Darwin.kill(process.processIdentifier, SIGKILL)
-                    #endif
+                    ProcessACPTransport.forceStop(process)
                     usleep(50_000)
                 }
                 process.waitUntilExit()
+                ProcessACPTransport.unregister(process)
                 continuation.resume()
             }
         }
@@ -503,7 +548,11 @@ public actor ACPClient {
     private var streamedInput: Int?
     private var streamedOutput: Int?
 
-    public init(pipe: ACPPipe) {
+    private let onDelta: (@Sendable (String) -> Void)?
+    private var ended = false
+
+    public init(pipe: ACPPipe, onDelta: (@Sendable (String) -> Void)? = nil) {
+        self.onDelta = onDelta
         self.pipe = pipe
     }
 
@@ -533,7 +582,8 @@ public actor ACPClient {
     public func call(
         _ method: String, params: JSONValue = .object([:]), timeoutSeconds: Double
     ) async throws -> JSONValue {
-        if closed { throw ACPError(kind: .transport, message: ACPClient.closedMessage) }
+        try Task.checkCancellation()
+        if closed || ended { throw ACPError(kind: .transport, message: ACPClient.closedMessage) }
         start()
         nextID += 1
         let id = nextID
@@ -558,8 +608,12 @@ public actor ACPClient {
                         + "\(CodeGen.compactNumber(seconds)) s"))
         }
         defer { timeout.cancel() }
-        return try await withCheckedThrowingContinuation { continuation in
-            pending[id] = continuation
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                pending[id] = continuation
+            }
+        } onCancel: {
+            Task { await self.fail(id: id, error: ACPError(kind: .transport, message: "ACP turn cancelled")) }
         }
     }
 
@@ -704,6 +758,7 @@ public actor ACPClient {
             guard let line else { break }
             handle(line: line)
         }
+        ended = true
         finishPending(ACPError(kind: .transport, message: ACPClient.closedMessageWithTail(logTail)))
     }
 
@@ -767,13 +822,17 @@ public actor ACPClient {
             if update["content"]?["type"]?.stringValue == "text",
                 let text = update["content"]?["text"]?.stringValue
             {
+                guard messageText.utf8.count + text.utf8.count <= 8 << 20 else {
+                    finishPending(ACPError(kind: .transport, message: "ACP response too large")); return
+                }
                 messageText += text
+                onDelta?(text)
             }
         case "agent_thought_chunk":
             if update["content"]?["type"]?.stringValue == "text",
                 let text = update["content"]?["text"]?.stringValue
             {
-                thoughtText += text
+                if thoughtText.utf8.count + text.utf8.count <= 1 << 20 { thoughtText += text }
             }
         case "usage_update":
             // `usage_update` carries `used`/`size` in the protocol; some agents

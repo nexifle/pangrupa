@@ -30,14 +30,17 @@ public struct ACPProvider: Sendable {
     /// what the agent advertised, so the caller can cache its image capability.
     /// Optional: headless callers and tests leave it nil.
     public let capabilityObserver: (@Sendable (ACPAgentCapabilities) -> Void)?
+    private let onDelta: (@Sendable (String) -> Void)?
 
     public init(
         transport: ACPTransport, scratchRoot: URL,
-        capabilityObserver: (@Sendable (ACPAgentCapabilities) -> Void)? = nil
+        capabilityObserver: (@Sendable (ACPAgentCapabilities) -> Void)? = nil,
+        onDelta: (@Sendable (String) -> Void)? = nil
     ) {
         self.transport = transport
         self.scratchRoot = scratchRoot
         self.capabilityObserver = capabilityObserver
+        self.onDelta = onDelta
     }
 
     // MARK: Turn
@@ -139,6 +142,9 @@ public struct ACPProvider: Sendable {
     ///   an empty `end_turn` is the same "no content" failure the HTTP
     ///   providers report.
     static func reply(from result: ACPClient.PromptResult) throws -> LLMReply {
+        guard result.stopReason != "cancelled" else {
+            throw ACPError(kind: .protocolViolation, message: "the ACP agent cancelled the turn (stopReason: cancelled)")
+        }
         let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let finish = ACPProvider.finishReason(for: result.stopReason)
         guard !text.isEmpty else {
@@ -293,7 +299,7 @@ public struct ACPProvider: Sendable {
         } catch {
             return .failure(LLMError(ACPProvider.message(for: error, settings: settings)))
         }
-        let client = ACPClient(pipe: pipe)
+        let client = ACPClient(pipe: pipe, onDelta: onDelta)
         await client.start()
         return .success(Connection(client: client, agent: agent, scratch: scratch))
     }

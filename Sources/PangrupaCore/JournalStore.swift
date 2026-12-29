@@ -67,6 +67,39 @@ struct JournalLine: Codable {
     }
 }
 
+/// Hold the directory, not the journal inode: compaction replaces that inode.
+/// Multiple readers/reopens within one application share the process lease.
+private final class JournalLease: @unchecked Sendable {
+    private final class WeakLease { weak var value: JournalLease? }
+    private static let lock = NSLock()
+    private static var entries: [String: WeakLease] = [:]
+    private let descriptor: Int32
+
+    static func acquire(_ directory: URL) throws -> JournalLease {
+        let key = directory.standardizedFileURL.resolvingSymlinksInPath().path
+        lock.lock()
+        defer { lock.unlock() }
+        if let current = entries[key]?.value { return current }
+        let lease = try JournalLease(directory)
+        entries = entries.filter { $0.value.value != nil }
+        let entry = WeakLease()
+        entry.value = lease
+        entries[key] = entry
+        return lease
+    }
+
+    private init(_ directory: URL) throws {
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            close(fd)
+            throw CocoaError(.fileLocking)
+        }
+        descriptor = fd
+    }
+
+    deinit { close(descriptor) }
+}
 /// The durable session/message/model store.
 ///
 /// All methods are synchronous and safe to call from any thread (an internal
@@ -80,6 +113,7 @@ public final class JournalStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private let useJournal: Bool
+    private var lease: JournalLease?
     private let compactionBytes: Int
     private let compactionLines: Int
 
@@ -114,8 +148,21 @@ public final class JournalStore: @unchecked Sendable {
         self.compactionLines = max(1, compactionLines)
         if journal {
             try AtomicFile.ensureDirectory(dataDir)
+            lease = try JournalLease.acquire(dataDir)
             replay()
             openHandle()
+        }
+    }
+
+    /// Replay an approved copy without ever opening, repairing or appending to its source.
+    public convenience init(snapshot: Data) throws {
+        try self.init(dataDir: URL(fileURLWithPath: "/"), journal: false)
+        for raw in snapshot.split(separator: 0x0A) {
+            let line = try PangrupaJSON.decoder.decode(JournalLine.self, from: Data(raw))
+            guard line.v == 1, [line.message, line.user, line.assistant].compactMap({ $0 }).allSatisfy({
+                $0.seq >= 0 && $0.seq < Int.max - 2
+            }) else { throw CocoaError(.fileReadCorruptFile) }
+            apply(line)
         }
     }
 
@@ -429,7 +476,7 @@ public final class JournalStore: @unchecked Sendable {
 
     private func openHandle() {
         if fd >= 0 { return }
-        let handle = open(journalURL.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        let handle = open(journalURL.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0o600)
         if handle >= 0 {
             fd = handle
             _ = chmod(journalURL.path, 0o600)

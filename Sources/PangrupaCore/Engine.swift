@@ -21,7 +21,7 @@ public enum EngineStage: String, Equatable, Sendable, Codable {
 ///
 /// The three required files live in `<modelsDir>/<ownerID>/<modelID>/`:
 /// `model.stl`, `model.step`, optional `model.glb`, plus the source `model.pgs`.
-public struct ModelArtifacts: Equatable, Sendable {
+public struct ModelArtifacts: Equatable, Sendable, Codable {
     /// Model id — also the folder name.
     public var modelID: String
     /// Absolute URL of `model.stl`.
@@ -48,7 +48,7 @@ public struct ModelArtifacts: Equatable, Sendable {
 }
 
 /// The outcome of one engine run.
-public struct EngineRun: Equatable, Sendable {
+public struct EngineRun: Equatable, Sendable, Codable {
     /// True only when the script ran and the required exports exist.
     public var ok: Bool
     /// Which stage produced the failure (meaningful when `ok` is false).
@@ -107,6 +107,12 @@ public final class ScriptCadEngine: CadEngine, @unchecked Sendable {
     }
 
     public func execute(code: String, ownerID: String) -> EngineRun {
+        execute(code: code, ownerID: ownerID, validate: { _ in nil })
+    }
+
+    /// Hosts with a bounded mesh format must reject unsupported results before
+    /// writing exports or reporting a successful build to the turn pipeline.
+    package func execute(code: String, ownerID: String, validate: (Mesh) -> String?) -> EngineRun {
         let started = Date()
         func elapsedMS() -> Int { Int((Date().timeIntervalSince(started) * 1000).rounded()) }
         let modelID = IDs.newID()
@@ -150,6 +156,9 @@ public final class ScriptCadEngine: CadEngine, @unchecked Sendable {
         } catch {
             return EngineRun(
                 ok: false, stage: .exec, error: describe(error), execMS: elapsedMS(), modelDir: dir)
+        }
+        if let reason = validate(mesh) {
+            return EngineRun(ok: false, stage: .exec, error: reason, execMS: elapsedMS(), modelDir: dir)
         }
         // Exports: STL and STEP are required; GLB and 3MF are best effort.
         let stlURL = dir.appendingPathComponent("model.stl")

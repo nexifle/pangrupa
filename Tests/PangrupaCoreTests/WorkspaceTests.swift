@@ -7,6 +7,7 @@ import XCTest
 
 final class WorkspaceTests: XCTestCase {
     private var root: URL!
+    private let credentials = TestCredentials()
 
     override func setUpWithError() throws {
         root = TestSupport.tempDir("workspace")
@@ -17,7 +18,8 @@ final class WorkspaceTests: XCTestCase {
     }
 
     private func makeWorkspace(transport: LLMTransport) -> Workspace {
-        Workspace(paths: TestSupport.paths(in: root), transport: transport)
+        let paths = TestSupport.paths(in: root)
+        return Workspace(paths: paths, settingsStore: SettingsStore(url: paths.settingsURL, environment: [:], credentials: credentials), transport: transport)
     }
 
     // MARK: Owner and sessions

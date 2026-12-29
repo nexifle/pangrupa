@@ -96,6 +96,7 @@ final class VisionCapabilityTests: XCTestCase {
             apiKey: apiKey, textModel: model, visionModel: model)
         settings.llm.provider = provider
         settings.llm.baseURL = baseURL
+        settings.llm.apiKey = apiKey
         settings.llm.separateVisionModel = false
         return settings
     }

@@ -155,21 +155,31 @@ Kapasitas gabungan memori linear WASM mencapai 84,67 MB setelah evaluasi dan 105
 
 ### Server lokal
 
-- [ ] Dengarkan hanya pada alamat loopback. Validasi `Host`, `Origin`, dan sesi pada HTTP serta WebSocket. Gunakan kode pembuka sekali pakai, kuki sesi `HttpOnly` dan `SameSite=Strict`, perlindungan CSRF, serta kebijakan konten yang membatasi koneksi React ke server sendiri. Jangan mencatat kode atau kunci.
-- [ ] Jangan sediakan proksi URL bebas atau eksekusi perintah shell dari halaman web. Batasi akses berkas ke proyek yang disetujui. Ikat rahasia ke penyedia dan alamat tujuan. Minta konfirmasi saat alamat berubah dan jangan teruskan kredensial lintas tujuan saat pengalihan.
-- [ ] Pertahankan server dan pekerjaan aktif saat tab atau peramban ditutup. Tangani port sibuk dan konflik perubahan proyek antartab. Hentikan proses anak ACP saat server keluar.
+- [x] Dengarkan hanya pada alamat loopback. Validasi `Host`, `Origin`, dan sesi pada HTTP serta WebSocket. Gunakan kode pembuka sekali pakai, kuki sesi `HttpOnly` dan `SameSite=Strict`, perlindungan CSRF, serta kebijakan konten yang membatasi koneksi React ke server sendiri. Jangan mencatat kode atau kunci.
+- [x] Jangan sediakan proksi URL bebas atau eksekusi perintah shell dari halaman web. Batasi akses berkas ke proyek yang disetujui. Ikat rahasia ke penyedia dan alamat tujuan. Minta konfirmasi saat alamat berubah dan jangan teruskan kredensial lintas tujuan saat pengalihan.
+- [x] Pertahankan server dan pekerjaan aktif saat tab atau peramban ditutup. Tangani port sibuk dan konflik perubahan proyek antartab. Hentikan proses anak ACP saat server keluar.
 
 ### AI dan kredensial
 
-- [ ] Di B, kirim perubahan pengaturan dari formulir web ke server lokal melalui sesi terautentikasi. Kosongkan kolom kunci setelah pengiriman. Server menyimpan kredensial, menguji koneksi, memuat daftar model, dan menghubungi penyedia. Jangan simpan kunci di peramban atau kirim kembali nilainya. Sediakan pilihan profil ACP yang sudah dikonfigurasi hanya di B.
-- [ ] Gunakan kembali `LLMClient`, `ACPClient`, `ACPProvider`, `TurnPipeline`, `VisionCapability`, dan `JournalStore`. Sediakan satu model bawaan untuk teks dan gambar, dengan model gambar terpisah jika diperlukan. Pertahankan konfigurasi dua model yang sudah ada.
-- [ ] Gunakan ID pekerjaan dan nomor urut peristiwa. Sediakan status, aliran balasan, pembatalan, dan penyambungan kembali setelah halaman dimuat ulang tanpa mengirim prompt dua kali. Jangan mengulang otomatis permintaan berbayar yang statusnya tidak diketahui.
-- [ ] Jalankan Antigravity melalui [ACP resmi](https://antigravity.google/docs/ide/extensions/acp/), bukan token atau WebSocket internal Hub. Pertahankan penolakan izin alat secara bawaan. Uji juga agen ACP generik, proses mati, dan sesi yang dibatalkan.
-- [ ] Pisahkan `api_key` dari `Settings.swift` dan data yang dikirim ke React. Gunakan Keychain, Credential Manager, atau Secret Service. Jika tidak tersedia, tawarkan sesi saja. Pertahankan `PANGRUPA_API_KEY` untuk proses native tanpa menyalinnya ke disk atau mengirimkannya kembali ke UI. Jangan wariskan rahasia yang tidak diperlukan ke proses agen.
-- [ ] Migrasikan `settings.json` lama hanya setelah persetujuan pengguna. Tulis kunci ke penyimpanan aman, verifikasi pembacaan, baru hapus nilai lama secara atomik. Jika gagal, jangan timpa sumber. Uji migrasi berulang, pembatalan, dan akses CLI. Hindari cadangan baru berisi kunci terbuka.
-- [ ] Buka salinan proyek lama, cocokkan riwayat, lampiran, referensi, dan hasil model. Cegah dua aplikasi menulis jurnal yang sama bersamaan. Sediakan ekspor proyek portabel tanpa kredensial untuk perpindahan A ↔ B.
+- [x] Di B, kirim perubahan pengaturan dari formulir web ke server lokal melalui sesi terautentikasi. Kosongkan kolom kunci setelah pengiriman. Server menyimpan kredensial, menguji koneksi, memuat daftar model, dan menghubungi penyedia. Jangan simpan kunci di peramban atau kirim kembali nilainya. Sediakan pilihan profil ACP yang sudah dikonfigurasi hanya di B.
+- [x] Gunakan kembali `LLMClient`, `ACPClient`, `ACPProvider`, `TurnPipeline`, `VisionCapability`, dan `JournalStore`. Sediakan satu model bawaan untuk teks dan gambar, dengan model gambar terpisah jika diperlukan. Pertahankan konfigurasi dua model yang sudah ada.
+- [x] Gunakan ID pekerjaan dan nomor urut peristiwa. Sediakan status, aliran balasan, pembatalan, dan penyambungan kembali setelah halaman dimuat ulang tanpa mengirim prompt dua kali. Jangan mengulang otomatis permintaan berbayar yang statusnya tidak diketahui.
+- [x] Jalankan Antigravity melalui [ACP resmi](https://antigravity.google/docs/ide/extensions/acp/), bukan token atau WebSocket internal Hub. Pertahankan penolakan izin alat secara bawaan. Uji juga agen ACP generik, proses mati, dan sesi yang dibatalkan.
+- [x] Pisahkan `api_key` dari `Settings.swift` dan data yang dikirim ke React. Gunakan Keychain, Credential Manager, atau Secret Service. Jika tidak tersedia, tawarkan sesi saja. Pertahankan `PANGRUPA_API_KEY` untuk proses native tanpa menyalinnya ke disk atau mengirimkannya kembali ke UI. Jangan wariskan rahasia yang tidak diperlukan ke proses agen.
+- [x] Migrasikan `settings.json` lama hanya setelah persetujuan pengguna. Tulis kunci ke penyimpanan aman, verifikasi pembacaan, baru hapus nilai lama secara atomik. Jika gagal, jangan timpa sumber. Uji migrasi berulang, pembatalan, dan akses CLI. Hindari cadangan baru berisi kunci terbuka.
+- [x] Buka salinan proyek lama, cocokkan riwayat, lampiran, referensi, dan hasil model. Cegah dua aplikasi menulis jurnal yang sama bersamaan. Sediakan ekspor proyek portabel tanpa kredensial untuk perpindahan A ↔ B.
 
 **Syarat lanjut:** penyedia uji tanpa header CORS berfungsi di B. Rekaman jaringan peramban hanya menunjukkan koneksi aplikasi ke server sendiri. Uji negatif untuk origin asing, sesi tidak valid, pembacaan rahasia, dan akses berkas di luar proyek harus lulus. Uji langsung dengan akun pengguna hanya atas izin pengguna, terpisah dari pengujian otomatis.
+
+**Hasil uji di Linux.** Dalam [uji peramban](../Web/tests/jobs.spec.ts), penyedia tiruan menjawab tanpa mengirim header CORS. Semua permintaan HTTP dan koneksi WebSocket dari aplikasi tetap menuju server lokal. Server menolak permintaan dengan `Host` atau `Origin` asing, sesi tidak sah, token CSRF yang salah, dan jalur berkas di luar proyek. Saat port pilihan sudah terpakai, server membuka port lain di `127.0.0.1`. Saat menerima `SIGTERM`, server menghentikan agen ACP yang masih menunggu balasan meski WebSocket tetap terbuka.
+
+**Pemulihan pekerjaan.** Server menyimpan ID pekerjaan sebelum menghubungi penyedia. Saat tersambung kembali, peramban mengambil status terakhir beserta nomor urut dan teks balasan yang sudah masuk. [Uji integrasi](../Tests/PangrupaServerTests/ProjectIntegrationTests.swift) memeriksa bahwa pengiriman ulang ID yang sama tidak memicu permintaan kedua. Jika server berhenti sebelum menyimpan hasil, statusnya menyatakan bahwa hasil dari penyedia belum diketahui.
+
+**Menyalin proyek lama.** Tutup aplikasi lama dan salin direktori yang berisi `owner.txt` dan `journal.jsonl`. Jalankan `pangrupa-local serve --import DIREKTORI_SALINAN` sekali. Setiap pemanggilan menambahkan proyek baru tanpa mengubah sumber. Uji impor mencocokkan empat pesan, gambar mini, nama STL, teks referensi, dan volume model hasil pembangunan ulang (64 mm³). Pada salinan jurnal hasil `ask --offline-demo`, Mode B membangun ulang model dengan skrip dan jumlah segitiga yang sama (724). CLI menolak penulisan saat proses lain mengunci direktori jurnal.
+
+**Batas pemindahan data.** Jurnal lama tidak menyimpan berkas foto dan STL asli. Ekspor portabel memuat nama proyek, skrip, percakapan, lampiran, dan referensi. Periksa isi pesan dan lampiran sebelum membagikan proyek.
+
+**Batas pengujian.** [Uji kredensial](../Tests/PangrupaCoreTests/CredentialTests.swift) memakai penyimpanan tiruan untuk memeriksa persetujuan, pembatalan, migrasi berulang, dan kegagalan verifikasi. [Uji aliran balasan dan ACP](../Tests/PangrupaCoreTests/StreamingTests.swift) memakai penyedia dan agen tiruan, termasuk pengganti `agy acp --stdio`. Pengujian ini tidak memakai akun pengguna. Integrasi dengan penyimpanan kredensial di macOS dan Windows belum diuji.
 
 ## 3. Selesaikan antarmuka bersama dan rilis uji B
 

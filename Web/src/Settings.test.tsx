@@ -50,3 +50,34 @@ it('routes completed saves separately from immediate Cancel actions', async () =
   await waitFor(() => expect(saved).toHaveBeenCalledOnce())
   expect(close).not.toHaveBeenCalled()
 })
+
+it('clears a replacement before a slow Local save, even if secure storage fails', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  const { ProviderForm } = await import('./Settings')
+  const pending = Promise.withResolvers<void>()
+  const save = vi.fn(() => pending.promise)
+  const initial = { ...defaults('openai'), hasKey: false, secureAvailable: true }
+  const runtime = {
+    ...webRuntime(),
+    credentials: { session: 'Server memory' },
+    settings: { read: async () => initial, migrate: async () => {}, save },
+  }
+  const close = vi.fn()
+  render(<ProviderForm initial={initial} runtime={runtime} refresh={() => {}} close={close} />)
+  const field = screen.getByLabelText('API key') as HTMLInputElement
+  fireEvent.input(field, { target: { value: 'ephemeral' } })
+  fireEvent.click(screen.getByRole('switch', { name: 'Remember key securely' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ remember: true }),
+      'ephemeral',
+      undefined,
+    ),
+  )
+  expect(field.value).toBe('')
+  pending.reject(new Error('Storage unavailable'))
+  expect((await screen.findByRole('alert')).textContent).toBe('Storage unavailable')
+  expect(field.value).toBe('')
+  expect(close).not.toHaveBeenCalled()
+})

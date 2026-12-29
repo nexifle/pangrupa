@@ -38,7 +38,7 @@ let package = Package(
             .product(name: "HummingbirdWebSocket", package: "hummingbird-websocket"),
         ], plugins: ["EmbedAssets"]),
         .executableTarget(name: "pangrupa-local", dependencies: ["PangrupaServer", "PangrupaCLIKit"]),
-        .testTarget(name: "PangrupaServerTests", dependencies: ["PangrupaServer"]),
+        .testTarget(name: "PangrupaServerTests", dependencies: ["PangrupaServer", "PangrupaCore"]),
         .target(
             name: "CManifold",
             path: "Sources/CManifold",

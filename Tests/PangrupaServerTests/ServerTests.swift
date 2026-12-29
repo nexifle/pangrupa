@@ -10,7 +10,7 @@ final class ServerTests: XCTestCase {
         let error: Failure
     }
 
-    private func directory() throws -> URL {
+    func directory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -88,16 +88,16 @@ final class ServerTests: XCTestCase {
         let providers = try Providers(vault)
         func input(_ url: String = "https://example.invalid/v1", key: String? = nil,
                    provider: String = "openai") throws -> ProviderInput {
-            var fields = ["provider": provider, "baseURL": url, "model": "text", "visionModel": ""]
+            var fields: [String: Any] = ["provider": provider, "baseURL": url, "model": "text", "visionModel": "", "confirmDestination": true]
             fields["apiKey"] = key
-            return try JSONDecoder().decode(ProviderInput.self, from: JSONEncoder().encode(fields))
+            return try JSONDecoder().decode(ProviderInput.self, from: JSONSerialization.data(withJSONObject: fields))
         }
         let initial = await providers.status()
         XCTAssertEqual(initial.config.model, "gpt-4.1")
         let saved = try await providers.save(input(key: "fake-secret"))
         XCTAssertTrue(saved.hasKey)
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(saved), as: UTF8.self).contains("fake-secret"))
-        let file = try String(contentsOf: root.appendingPathComponent("provider.json"), encoding: .utf8)
+        let file = try String(contentsOf: root.appendingPathComponent("settings.json"), encoding: .utf8)
         XCTAssertFalse(file.contains("fake-secret"))
         let original = try await providers.request(input())
         XCTAssertEqual(original.value(forHTTPHeaderField: "Authorization"), "Bearer fake-secret")

@@ -5,6 +5,8 @@ import { useMutation, useQuery, useSuspenseQuery, useIsMutating } from '@tanstac
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
 import {
   ArrowRight01Icon,
+  Attachment01Icon,
+  StopIcon,
   Chat01Icon,
   Moon02Icon,
   Sun03Icon,
@@ -22,9 +24,10 @@ import { Dialog } from '@base-ui/react/dialog'
 import { useSyncExternalStore } from 'react'
 import adapter from '../../examples/lens-adapter.pgs?raw'
 import tag from '../../examples/name-tag.pgs?raw'
-import type { AIService, Draft, Model } from './runtime'
+import { download, type Attachment, type Draft, type Model } from './runtime'
+import { useConversation } from './conversation'
 import { listOptions, readOptions, panel, panels, edit, edits } from './state'
-import { Parts, Rows } from './Parts'
+import { Parts } from './Parts'
 import { ModelPanel, Pane } from './Model'
 import example from '../../examples/scandi-nightstand.pgs?raw'
 
@@ -142,6 +145,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   const { data: original } = useQuery({
     ...readOptions(runtime, projectId ?? ''),
     enabled: !!projectId,
+    staleTime: 0,
   })
   const id = projectId ?? 'new'
   const patch = useSelector(edits, (state) => state[id])
@@ -169,7 +173,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
       inspector ? 'show-inspector' : 'hide-inspector',
     )
   const [filter, setFilter] = useState('')
-  const [prompt, setPrompt] = useState('')
+  const conversation = useConversation(projectId)
   const sidebar = parts || chat
   useEffect(() => {
     if (wide || !temporary || editor) return
@@ -229,13 +233,13 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
         stop?.()
       }
     },
-    enabled: Boolean(runtime.cad && original && original.script === script),
+    enabled: Boolean(runtime.cad && original && script.trim() && original.script === script),
     retryOnMount: false,
   })
   const { data: phase } = useQuery<string>({ queryKey: ['job', id, script], enabled: false })
   const model: Model | null = job.data ?? null
   const mutationKey = ['save', id]
-  const saving = useIsMutating({ mutationKey }) > 0
+  const saving = useIsMutating({ mutationKey }) > 0 || conversation.pending || conversation.running
   const save = useMutation({
     mutationKey,
     mutationFn: ({ draft }: { draft: Draft; patch?: Draft; model: Model | null }) =>
@@ -281,13 +285,17 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
     ? phase === 'running'
       ? 'Building'
       : 'Starting'
-    : saving
-      ? 'Saving'
-      : saved
-        ? 'Saved'
-        : patch
-          ? 'Edited'
-          : 'Ready'
+    : conversation.running
+      ? 'Modeling'
+      : conversation.pending
+        ? 'Sending'
+        : saving
+          ? 'Saving'
+          : saved
+            ? 'Saved'
+            : patch
+              ? 'Edited'
+              : 'Ready'
   const saveButton = (
     <button
       className="action h-compact min-h-0 max-wide:px-2"
@@ -399,16 +407,18 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
         )}
         {chat && (
           <Chat
-            ai={runtime.ai}
-            prompt={prompt}
-            setPrompt={setPrompt}
-            id={id}
+            conversation={conversation}
+            unsaved={!!projectId && !!patch}
             projectId={projectId}
             draft={draft}
             show={open}
             load={load}
-            modelName={provider?.model}
-            hasKey={provider?.hasKey}
+            modelName={
+              provider?.provider === 'acp'
+                ? provider.profiles?.find((p) => p.id === provider.acpAgentID)?.name
+                : provider?.model
+            }
+            hasKey={provider?.hasKey || provider?.provider === 'acp'}
             changed={Boolean(patch || model || original)}
             saving={saving}
           />
@@ -509,10 +519,8 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   )
 }
 function Chat({
-  ai,
-  prompt,
-  setPrompt,
-  id,
+  conversation,
+  unsaved,
   projectId,
   draft,
   show,
@@ -522,10 +530,8 @@ function Chat({
   changed,
   saving,
 }: {
-  ai: AIService
-  prompt: string
-  setPrompt: (text: string) => void
-  id: string
+  conversation: ReturnType<typeof useConversation>
+  unsaved: boolean
   projectId?: string
   draft: Draft
   show: () => void
@@ -535,40 +541,77 @@ function Chat({
   changed: boolean
   saving: boolean
 }) {
-  const { queryClient } = useRouteContext({ from: '__root__' })
-  const queryKey = ['history', id]
-  const mutationKey = ['turn', id]
-  const { data } = useQuery<string[]>({
-    queryKey,
-    enabled: false,
-    initialData: [],
-    gcTime: Infinity,
-  })
-  const append = (message: string) =>
-    queryClient.setQueryData<string[]>(queryKey, (previous) => [...(previous ?? []), message])
-  const active = useIsMutating({ mutationKey }) > 0
-  const send = useMutation({
-    mutationKey,
-    retry: false,
-    mutationFn: (text: string) => ai.send!(id, text),
-    onMutate: append,
-    onSuccess: append,
-    onError: (error) => append(error.message),
-  })
-  const enabled = Boolean(ai.send && projectId)
+  const { messages, references, prompt, setPrompt, job, files, setFiles, running, pending } =
+    conversation
+  const enabled = conversation.available && !unsaved && !!draft.name.trim()
+  const turns = messages.filter((message) => message.role === 'user').length
+  const list = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const picker = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => {
+    const element = list.current
+    if (element && follow.current) element.scrollTop = element.scrollHeight
+  }, [messages, job])
   return (
     <section aria-label="Chat" className="flex min-h-0 flex-1 flex-col px-3 pb-3">
       <header className="flex items-center justify-between px-1 py-3">
         <h2 className="font-bold">Conversation</h2>
         <span className="text-xs text-muted-foreground">
-          {data.length ? `${Math.ceil(data.length / 2)} turns` : 'No turns yet'}
+          {running
+            ? job?.phase || 'Working'
+            : turns
+              ? `${turns} ${turns === 1 ? 'turn' : 'turns'}`
+              : 'No turns yet'}
         </span>
       </header>
-      {data.length ? (
-        <Rows
-          items={data}
-          render={(message) => <p className="rounded-lg bg-panel p-3 wrap-anywhere">{message}</p>}
-        />
+      {messages.length || references.length || job ? (
+        <div
+          role="log"
+          aria-label="Messages"
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto px-1 pb-2"
+          ref={list}
+          onScroll={(event) => {
+            const node = event.currentTarget
+            follow.current = node.scrollTop + node.clientHeight >= node.scrollHeight - 24
+          }}
+        >
+          {references.length > 0 && (
+            <div>
+              <h3 className="label">References</h3>
+              <Files items={references} />
+            </div>
+          )}
+          {messages.map(({ role, text, attachments }, index) => (
+            <div
+              key={index}
+              className={role === 'user' ? 'ml-5 rounded-xl bg-secondary p-3' : 'mr-2'}
+            >
+              <h3 className="mb-1 text-xs font-semibold text-muted-foreground">
+                {role === 'user' ? 'You' : 'Pangrupa'}
+              </h3>
+              <p className="whitespace-pre-wrap wrap-anywhere">{text}</p>
+              {attachments && <Files items={attachments} />}
+            </div>
+          ))}
+          {job && job.state !== 'completed' && (
+            <>
+              {!job.recorded && (
+                <>
+                  <p className="ml-5 rounded-xl bg-secondary p-3 whitespace-pre-wrap wrap-anywhere">
+                    {job.message}
+                  </p>
+                  {job.reply && <p className="whitespace-pre-wrap wrap-anywhere">{job.reply}</p>}
+                </>
+              )}
+              {job.state === 'failed' && (!job.recorded || job.error !== messages.at(-1)?.text) && (
+                <p role="alert" className="text-danger wrap-anywhere">
+                  {job.error || 'Request failed.'}
+                </p>
+              )}
+              {job.state === 'cancelled' && <p className="text-muted-foreground">Cancelled</p>}
+            </>
+          )}
+        </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1">
           {changed ? (
@@ -622,24 +665,52 @@ function Chat({
           <Icon icon={ArrowRight01Icon} size={12} />
         </Link>
       )}
+      {unsaved && conversation.available && (
+        <p className="p-2 text-xs text-muted-foreground">Save changes before sending.</p>
+      )}
+      {conversation.error && (
+        <p role="alert" className="p-2 text-danger wrap-anywhere">
+          {conversation.error}
+        </p>
+      )}
       <form
         className="rounded-pane bg-card p-2.5 ring-1 ring-border"
         onSubmit={(e) => {
           e.preventDefault()
-          if (enabled && prompt.trim() && !active) {
-            send.mutate(prompt)
-            setPrompt('')
+          if (enabled && prompt.trim() && !saving) {
+            follow.current = true
+            conversation.submit(draft)
           }
         }}
       >
+        {files.map((file, index) => (
+          <button
+            key={index}
+            className="flex w-full items-center gap-2 py-1 text-xs"
+            type="button"
+            disabled={pending}
+            onClick={() => setFiles(files.filter((_, i) => i !== index))}
+          >
+            <span className="truncate">{file.name}</span>
+            <Icon icon={MultiplicationSignIcon} size={14} />
+          </button>
+        ))}
         <textarea
           aria-label="Message"
           className="block h-9 w-full resize-none py-1"
           rows={1}
-          disabled={!enabled}
+          disabled={!conversation.available || pending}
           title={
-            enabled ? undefined : 'Chat is not available yet. Use Edit script to model a part.'
+            conversation.available
+              ? undefined
+              : 'Chat unavailable. Use Edit script to model a part.'
           }
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              event.currentTarget.form?.requestSubmit()
+            }
+          }}
           placeholder="What would you like to model?"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
@@ -654,16 +725,75 @@ function Chat({
           >
             <Icon icon={CodeIcon} size={17} />
           </button>
+          {conversation.available && (
+            <>
+              <input
+                type="file"
+                multiple
+                hidden
+                ref={picker}
+                accept="image/jpeg,image/png,image/webp,.stl"
+                aria-label="Attachments"
+                onChange={(event) => {
+                  setFiles([...files, ...Array.from(event.target.files ?? [])])
+                  event.target.value = ''
+                }}
+              />
+              <button
+                type="button"
+                className="tool"
+                aria-label="Attach images or STL"
+                title="Attach images or STL"
+                disabled={pending}
+                onClick={() => picker.current?.click()}
+              >
+                <Icon icon={Attachment01Icon} size={17} />
+              </button>
+            </>
+          )}
           <span className="grow truncate text-xs text-muted-foreground">{modelName}</span>
-          <button
-            className="primary min-h-7 gap-1 rounded-md text-ui"
-            disabled={!enabled || !prompt.trim() || active}
-          >
-            Send
-            <Icon icon={SentIcon} size={14} />
-          </button>
+          {running ? (
+            <button
+              type="button"
+              className="action min-h-7"
+              disabled={conversation.stopping}
+              onClick={conversation.stop}
+            >
+              <Icon icon={StopIcon} size={14} />
+              Stop
+            </button>
+          ) : (
+            <button
+              className="primary min-h-7 gap-1 rounded-md text-ui"
+              disabled={!enabled || !prompt.trim() || saving}
+            >
+              Send
+              <Icon icon={SentIcon} size={14} />
+            </button>
+          )}
         </div>
       </form>
     </section>
   )
+}
+function Files({ items }: { items: Attachment[] }) {
+  return items.map(({ name, data, mime }, index) => (
+    <button
+      key={index}
+      type="button"
+      className="flex w-full items-center gap-1 py-1 text-xs text-muted-foreground"
+      disabled={!data}
+      title={data ? 'Download ' + name : 'Original file not stored'}
+      onClick={() => {
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+        download(
+          new Blob([bytes], { type: 'application/octet-stream' }),
+          mime === 'text/plain' ? 'reference.txt' : name,
+        )
+      }}
+    >
+      <Icon icon={Attachment01Icon} size={14} />
+      <span className="truncate">{name}</span>
+    </button>
+  ))
 }

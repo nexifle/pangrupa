@@ -18,13 +18,15 @@ struct Failure: Codable, Error, Equatable {
 /// This directory belongs only to the local web server. Never open the legacy journal.
 /// All file operations are relative to the locked directory descriptor, with no symlink traversal.
 final class Vault: Sendable {
-    private let directory: URL
+    let directory: URL
     private let fd: Int32
 
-    init(_ directory: URL) throws {
+    init(_ directory: URL, create: Bool = true) throws {
         self.directory = directory.standardizedFileURL
-        try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        if create {
+            try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
         let file = open(self.directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard file >= 0 else { throw Failure.storage }
         var info = stat()
@@ -43,27 +45,38 @@ final class Vault: Sendable {
         return names.filter { $0.hasSuffix(".json") && UUID(uuidString: String($0.dropLast(5))) != nil }
     }
 
-    func read<T: Decodable>(_ name: String, as: T.Type) throws -> T? {
-        guard !name.contains("/") else { throw Failure.invalid }
+    func read<T: Decodable>(_ name: String, as: T.Type, limit: Int = 512_000) throws -> T? {
+        guard let bytes = try bytes(name, limit: limit) else { return nil }
+        guard let value = try? JSONDecoder().decode(T.self, from: bytes) else { throw Failure.storage }
+        return value
+    }
+
+    func bytes(_ name: String, limit: Int) throws -> Data? {
+        guard !name.contains("/"), !name.utf8.contains(0), name != ".", name != ".." else { throw Failure.invalid }
         let file = openat(fd, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         if file < 0 && errno == ENOENT { return nil }
         guard file >= 0 else { throw Failure.storage }
         let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
         var info = stat()
         guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
-              info.st_size <= 512_000, let bytes = try handle.readToEnd(),
-              let value = try? JSONDecoder().decode(T.self, from: bytes) else { throw Failure.storage }
-        return value
+              info.st_size <= limit else { throw Failure.storage }
+        let bytes = try handle.read(upToCount: Int(info.st_size) + 1) ?? Data()
+        guard bytes.count == info.st_size else { throw Failure.storage }
+        return bytes
     }
 
     func write<T: Encodable>(_ value: T, to name: String) throws {
-        guard !name.contains("/") else { throw Failure.invalid }
+        guard !name.contains("/"), !name.utf8.contains(0), name != ".", name != ".." else { throw Failure.invalid }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let data = try encoder.encode(value)
+        guard data.count <= Document.limit else { throw Failure("too_large", "Project size limit reached.") }
         let temp = ".\(UUID().uuidString)"
         let file = openat(fd, temp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard file >= 0 else { throw Failure.storage }
         defer { unlinkat(fd, temp, 0) }
         let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
-        try handle.write(contentsOf: JSONEncoder().encode(value))
+        try handle.write(contentsOf: data)
         try handle.synchronize()
         try handle.close()
         guard renameat(fd, temp, fd, name) == 0, fsync(fd) == 0 else { throw Failure.storage }
@@ -85,30 +98,39 @@ struct Save: Decodable {
 
 actor Projects {
     let vault: Vault
+    var active: [String: ActiveTurn] = [:] // keyed by project; all edits and admissions on this actor
     init(_ vault: Vault) { self.vault = vault }
 
-    func get(_ id: String) throws -> Project {
+    func document(_ id: String) throws -> Document {
         guard let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id,
-              let project = try vault.read(id + ".json", as: Project.self) else { throw Failure.missing }
+              let document = try vault.read(id + ".json", as: Document.self, limit: Document.limit) else { throw Failure.missing }
+        let project = document.project
         guard project.schemaVersion == 1, project.id == id, project.script.utf8.count <= 80_000 else {
             throw Failure.storage
         }
-        return project
+        return document
+    }
+
+    func get(_ id: String) throws -> Project {
+        try document(id).project
     }
 
     func all() throws -> [Project] {
         try vault.projectNames().map { try get(String($0.dropLast(5))) }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    func save(_ input: Save) throws -> Project {
+    func save(_ input: Save, importing portable: Portable? = nil) throws -> Project {
         let name = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...128).contains(name.count), name.utf8.count <= 512, input.script.utf8.count <= 80_000,
               input.schemaVersion == nil || input.schemaVersion == 1 else { throw Failure.invalid }
         let id = input.id ?? UUID().uuidString.lowercased()
         var now = Int64(Date().timeIntervalSince1970 * 1000)
+        var prior: Document?
         if input.id != nil {
-            let current = try get(id)
-            guard current.updatedAt == input.updatedAt, current.updatedAt < Int64.max else {
+            let existing = try document(id)
+            prior = existing
+            let current = existing.project
+            guard active[id] == nil, current.updatedAt == input.updatedAt, current.updatedAt < Int64.max else {
                 throw Failure("conflict", "This project changed. Reopen it before saving.")
             }
             now = max(now, current.updatedAt + 1)
@@ -116,7 +138,9 @@ actor Projects {
             throw Failure("capacity", "This workspace already contains 256 projects.")
         }
         let project = Project(schemaVersion: 1, id: id, name: name, script: input.script, updatedAt: now)
-        try vault.write(project, to: id + ".json")
+        let document = Document(project: project, messages: prior?.messages ?? portable?.messages ?? [],
+                                references: prior?.references ?? portable?.references ?? [], job: prior?.job)
+        try vault.write(document, to: id + ".json")
         return project
     }
 }

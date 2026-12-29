@@ -1,4 +1,5 @@
 import Foundation
+import PangrupaCore
 #if os(Linux)
 import Glibc
 #else
@@ -8,7 +9,9 @@ import Darwin
 public enum LocalServer {
     private static let help = """
     pangrupa-local serve [--port PORT] [--data-dir DIRECTORY] [--assets Web/dist/local]
-                         [--no-open --launch-file NEW_FILE]
+                         [--no-open --launch-file NEW_FILE] [--import LEGACY_COPY]
+    Import reads a copy containing owner.txt and journal.jsonl; each run adds new projects.
+    If PORT is busy, the launch URL uses a different loopback port.
     With no arguments, start the loopback server and open the browser.
     For CLI commands use pangrupa-local --help.
     """
@@ -17,8 +20,10 @@ public enum LocalServer {
         // A worker can exit before consuming its input. Report the error, not SIGPIPE.
         signal(SIGPIPE, SIG_IGN)
         var port = Int.random(in: 49152...65535)
-        var directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".pangrupa-local/v1")
-        var root: URL?, launchFile: String?
+        let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+        var directory = URL(fileURLWithPath: home).appendingPathComponent(".pangrupa-local/v1")
+        var root: URL?, launchFile: String?, legacy: URL?
+        var isolated = false
         var openBrowser = true
         var args = arguments.makeIterator()
         while let flag = args.next() {
@@ -29,7 +34,8 @@ public enum LocalServer {
             case "--port":
                 guard let n = Int(value), (1024...65535).contains(n) else { return fail(help, 2) }
                 port = n
-            case "--data-dir": directory = URL(fileURLWithPath: value)
+            case "--data-dir": directory = URL(fileURLWithPath: value); isolated = true
+            case "--import": legacy = URL(fileURLWithPath: value)
             case "--assets": root = URL(fileURLWithPath: value)
             case "--launch-file": launchFile = value
             default: return fail(help, 2)
@@ -42,38 +48,53 @@ public enum LocalServer {
                 return fail("No local web build. Run Packaging/build-local.sh or specify --assets.")
             }
             let vault = try Vault(directory)
-            let code = Session.token()
-            let session = Session(port: port, code: code)
-            let api = try API(session: session, projects: Projects(vault), providers: Providers(vault), assets: files)
-            let url = session.origin + "/#code=" + code
+            let projects = Projects(vault)
+            let providers = try Providers(vault, store: isolated ? nil : SettingsStore())
+            if let legacy { try await projects.importLegacy(legacy) }
             let launch = launchFile
             let shouldOpen = openBrowser
-            try await api.serve(port: port) {
-                if let launch {
-                    let fd = open(launch, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-                    guard fd >= 0 else { exit(fail("Choose a new private launch file.")) }
-                    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-                    do {
-                        try handle.write(contentsOf: Data((url + "\n").utf8))
-                        try handle.close()
-                    } catch { exit(fail("Could not write the launch file.")) }
-                }
-                if shouldOpen {
-                    let browser = Process()
-                    #if os(macOS)
-                    browser.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                    #else
-                    browser.executableURL = URL(fileURLWithPath: "/usr/bin/xdg-open")
-                    #endif
-                    browser.arguments = [url]
-                    browser.environment = ProcessInfo.processInfo.environment.filter { $0.key != "PANGRUPA_API_KEY" }
-                    browser.standardOutput = FileHandle.nullDevice
-                    browser.standardError = FileHandle.nullDevice
-                    do { try browser.run() }
-                    catch { exit(fail("Could not open the browser. Use --no-open --launch-file NEW_FILE.")) }
+            defer { ProcessACPTransport.shutdownAll() }
+            // Never issue a code until our own listener has bound successfully.
+            for attempt in 0..<5 {
+                let code = Session.token()
+                let session = Session(port: port, code: code)
+                let api = API(session: session, projects: projects, providers: providers, assets: files)
+                let url = session.origin + "/#code=" + code
+                do {
+                    try await api.serve(port: port) {
+                        if let launch {
+                            let fd = open(launch, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+                            guard fd >= 0 else { exit(fail("Choose a new private launch file.")) }
+                            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                            do {
+                                try handle.write(contentsOf: Data((url + "\n").utf8))
+                                try handle.close()
+                            } catch { exit(fail("Could not write the launch file.")) }
+                        }
+                        if shouldOpen {
+                            let browser = Process()
+                            #if os(macOS)
+                            browser.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                            #else
+                            browser.executableURL = URL(fileURLWithPath: "/usr/bin/xdg-open")
+                            #endif
+                            browser.arguments = [url]
+                            browser.environment = ProcessInfo.processInfo.environment.filter { $0.key != "PANGRUPA_API_KEY" }
+                            browser.standardOutput = FileHandle.nullDevice
+                            browser.standardError = FileHandle.nullDevice
+                            do { try browser.run() }
+                            catch { exit(fail("Could not open the browser. Use --no-open --launch-file NEW_FILE.")) }
+                        }
+                    }
+                    ProcessACPTransport.shutdownAll()
+                    await projects.shutdown()
+                    return 0
+                } catch {
+                    guard attempt < 4, !(await session.didBind) else { throw error }
+                    port = Int.random(in: 49152...65535)
                 }
             }
-            return 0
+            return fail("Could not bind the local server.")
         } catch let failure as Failure { return fail(failure.message) }
         catch { return fail("Cannot start local server. Check the port and data and assets directories.") }
     }

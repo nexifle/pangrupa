@@ -230,24 +230,13 @@ public enum CLI {
         let environment = ProcessInfo.processInfo.environment
         let paths = AppPaths(environment: environment)
 
-        // Offline mode needs a key-shaped placeholder, but must never touch the
-        // user's settings file: the placeholder goes into a throwaway copy.
-        var scratch: URL? = nil
-        defer { if let scratch { try? FileManager.default.removeItem(at: scratch) } }
+        // Offline mode never opens the user's credentials, runs an ACP profile or writes a settings copy.
         let settingsStore: SettingsStore
         let transport: LLMTransport?
         if offline {
-            var settings = SettingsStore(url: paths.settingsURL, environment: environment).load()
-            if (settings.llm.apiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                settings.llm.apiKey = "offline-demo"
-            }
-            let dir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("pangrupa-offline-\(UUID().uuidString)", isDirectory: true)
-            let store = SettingsStore(
-                url: dir.appendingPathComponent("settings.json"), environment: environment)
-            try store.save(settings)
-            scratch = dir
-            settingsStore = store
+            settingsStore = SettingsStore(
+                url: paths.dataDir.appendingPathComponent(UUID().uuidString),
+                environment: ["PANGRUPA_API_KEY": "offline-demo"])
             transport = OfflineDemoTransport()
         } else {
             settingsStore = SettingsStore(url: paths.settingsURL, environment: environment)
@@ -256,6 +245,7 @@ public enum CLI {
         }
 
         let workspace = Workspace(paths: paths, settingsStore: settingsStore, transport: transport)
+        guard workspace.hasPersistentStore else { throw CLIError.failure("Journal locked or unavailable.") }
 
         let session: PartSession
         if let sessionID {
@@ -299,7 +289,7 @@ public enum CLI {
                 SettingsValidation.providerRequiresAPIKey(settingsStore.load().llm.provider)
             {
                 lines.append(
-                    "add one in the app's Settings, or `\(PangrupaProduct.cliName) settings set apiKey <key>`; `--offline-demo` runs without one"
+                    "add one in the app's Settings, or `\(PangrupaProduct.cliName) settings set apiKey -`; `--offline-demo` runs without one"
                 )
             }
             return lines.joined(separator: "\n")
@@ -492,6 +482,7 @@ public enum CLI {
             return 0
         }
         let workspace = Workspace(paths: AppPaths())
+        guard workspace.hasPersistentStore else { throw CLIError.failure("Journal locked or unavailable.") }
         let sessions = workspace.sessions().sorted { $0.updatedAt > $1.updatedAt }
 
         if parsed.flag("json") {
@@ -548,6 +539,7 @@ public enum CLI {
         let id = try parsed.requiredPositional(
             0, "a part id (see `\(PangrupaProduct.cliName) sessions`)")
         let workspace = Workspace(paths: AppPaths())
+        guard workspace.hasPersistentStore else { throw CLIError.failure("Journal locked or unavailable.") }
         guard let session = workspace.session(id: id) else {
             throw CLIError.failure(
                 "no such part: \(id) (see `\(PangrupaProduct.cliName) sessions`)")
@@ -633,6 +625,13 @@ public enum CLI {
         let paths = AppPaths()
         let store = SettingsStore(url: paths.settingsURL)
 
+        if argv.first == "migrate" {
+            guard argv == ["migrate", "--yes"] else { throw CLIUsage("Confirm secure key migration with settings migrate --yes") }
+            do { try store.migrate(consent: true) }
+            catch { throw CLIError.failure("Could not verify secure storage. Source unchanged.") }
+            Output.out("No plaintext API key remains in settings.")
+            return 0
+        }
         // `settings set <key> <value>`: the value is taken verbatim, so keys and
         // base URLs need no quoting tricks.
         if argv.first == "set" {
@@ -651,7 +650,11 @@ public enum CLI {
                 let known = SettingsKey.allCases.map { $0.rawValue }.joined(separator: ", ")
                 throw CLIUsage("unknown settings key \"\(rawKey)\"; known keys: \(known)")
             }
-            let value = rest.dropFirst().joined(separator: " ")
+            var value = rest.dropFirst().joined(separator: " ")
+            if key == .apiKey && value == "-" {
+                guard let input = readLine() else { throw CLIUsage("Expected an API key on standard input") }
+                value = input
+            }
             var settings = store.load()
             try key.apply(value, to: &settings)
             let candidate = SettingsValidation.sanitized(settings)
@@ -661,7 +664,7 @@ public enum CLI {
                 throw CLIError.failure("\(key.rawValue) is not valid — nothing was saved\n\(text)")
             }
             do {
-                try store.save(candidate)
+                try store.save(candidate, clear: key == .apiKey && candidate.llm.apiKey == nil)
             } catch {
                 throw CLIError.failure(
                     "could not write \(paths.settingsURL.path): \(describe(error))")
@@ -691,11 +694,16 @@ public enum CLI {
             }
             object["settings_path"] = .string(paths.settingsURL.path)
             object["settings_file_exists"] = .bool(exists)
+            object["migration_pending"] = .bool(store.migrationPending)
+            object["secure_available"] = .bool(store.secureAvailable)
             Output.out(CLIFormat.json(.object(object)))
             return 0
         }
         Output.out("settings file  \(paths.settingsURL.path)")
         Output.out("               \(exists ? "in use" : "not created yet — defaults shown")")
+        if store.migrationPending {
+            Output.out("Pending key migration: unlock secure storage, then run `settings migrate --yes`.")
+        }
         Output.out("")
         Output.out(CLIFormat.pairs(SettingsKey.rows(settings)))
         return 0
@@ -729,14 +737,13 @@ public enum CLI {
         // API key state — never the key itself.
         let settingsKey = (settings.llm.apiKey ?? "").trimmingCharacters(
             in: .whitespacesAndNewlines)
-        let envKey = (environment["PANGRUPA_API_KEY"] ?? "").trimmingCharacters(
-            in: .whitespacesAndNewlines)
+        let envKey = settingsKey.isEmpty ? store.resolveAPIKey(settings) ?? "" : ""
         let requiresKey = SettingsValidation.providerRequiresAPIKey(settings.llm.provider)
         let keyState: String
         if !requiresKey {
             keyState = "not required (ACP uses the agent's own sign-in)"
         } else if !settingsKey.isEmpty {
-            keyState = "set (settings file)"
+            keyState = "set (secure storage)"
         } else if !envKey.isEmpty {
             keyState = "set (PANGRUPA_API_KEY)"
         } else {
@@ -792,7 +799,7 @@ public enum CLI {
                 "api_key_set": .bool(!settingsKey.isEmpty || !envKey.isEmpty),
                 "api_key_required": .bool(requiresKey),
                 "api_key_source": .string(
-                    settingsKey.isEmpty ? (envKey.isEmpty ? "none" : "PANGRUPA_API_KEY") : "settings file"),
+                    settingsKey.isEmpty ? (envKey.isEmpty ? "none" : "PANGRUPA_API_KEY") : "secure storage"),
                 "provider": .string(settings.llm.provider),
                 "acp_agent_id": .string(settings.llm.acpAgentId),
                 "acp_command": acpCommand.map { .string($0) } ?? .null,

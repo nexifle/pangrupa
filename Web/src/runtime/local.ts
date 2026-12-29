@@ -4,6 +4,7 @@ const root = '/api/v1'
 class Busy extends Error {}
 async function request(path: string, csrf?: string, body?: unknown, signal?: AbortSignal) {
   const response = await fetch(root + path, {
+    mode: 'same-origin',
     signal,
     cache: 'no-store',
     redirect: 'error',
@@ -40,11 +41,16 @@ export async function localRuntime(code?: string): Promise<Runtime> {
     return (await request(path, csrf, body)).json()
   }
   const model = (id: string) => '/models/' + encodeURIComponent(id)
+  const project = (id: string) => '/projects/' + encodeURIComponent(id)
+  const job = (id: string) => '/jobs/' + encodeURIComponent(id)
   return {
     storage: 'on this computer',
     projects: {
       list: () => json('/projects'),
-      read: (id) => json('/projects/' + encodeURIComponent(id)),
+      read: (id) => json(project(id)),
+      history: (id) => json(project(id) + '/history'),
+      export: (id) => json(project(id) + '/export'),
+      import: (archive) => json('/projects/import', archive),
       save: (draft) => json('/projects', draft),
     },
     cad: {
@@ -72,16 +78,67 @@ export async function localRuntime(code?: string): Promise<Runtime> {
     credentials: { session: 'Local server memory until the server stops' },
     settings: {
       async read() {
-        const { provider, baseURL, model, visionModel, hasKey }: Status = await json('/provider')
-        return { provider, baseURL, model, visionModel, hasKey }
+        const {
+          provider,
+          baseURL,
+          model,
+          visionModel,
+          hasKey,
+          profiles,
+          acpAgentID,
+          storage,
+          secureAvailable,
+          migrationPending,
+        }: Status = await json('/provider')
+        return {
+          provider,
+          baseURL,
+          model,
+          visionModel,
+          hasKey,
+          profiles,
+          acpAgentID,
+          storage,
+          secureAvailable,
+          migrationPending,
+        }
       },
       async save(config, apiKey) {
         await json('/provider', { ...config, apiKey })
       },
+      async migrate() {
+        await json('/provider/migrate', { consent: true })
+      },
     },
     ai: {
       async test(config, apiKey) {
-        await json('/provider/test', { ...config, apiKey })
+        return json('/provider/test', { ...config, apiKey })
+      },
+      jobs: {
+        start: (turn) => json('/jobs', turn),
+        status: (id) => json(job(id)),
+        cancel: (id) => json(job(id) + '/cancel', {}),
+        watch(listener) {
+          let stopped = false
+          let timer: number | undefined
+          let socket: WebSocket
+          function connect() {
+            socket = new WebSocket(new URL(root + '/events', location.href))
+            socket.onmessage = (event) => {
+              const value = JSON.parse(event.data)
+              if (!stopped && value.projectId) listener(value)
+            }
+            socket.onclose = () => {
+              if (!stopped) timer = window.setTimeout(connect, 1500)
+            }
+          }
+          connect()
+          return () => {
+            stopped = true
+            clearTimeout(timer)
+            socket.close()
+          }
+        },
       },
     },
   }

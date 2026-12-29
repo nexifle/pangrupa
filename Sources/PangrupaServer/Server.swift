@@ -17,7 +17,11 @@ actor Events {
     private func remove(_ id: UUID) { subscribers[id] = nil }
 
     func send(_ jobId: String, _ state: String) {
-        guard let data = try? JSONEncoder().encode(Event(jobId: jobId, state: state)) else { return }
+        send(Event(jobId: jobId, state: state))
+    }
+
+    func send<T: Encodable & Sendable>(_ event: T) {
+        guard let data = try? JSONEncoder().encode(event) else { return }
         let text = String(decoding: data, as: UTF8.self)
         for subscriber in subscribers.values { subscriber.yield(text) }
     }
@@ -32,6 +36,8 @@ actor Session {
     nonisolated let host: String
     nonisolated var origin: String { "http://" + host }
     private var launch: String?
+    private(set) var didBind = false
+    func bound() { didBind = true }
     private let deadline = ContinuousClock.now + .seconds(300)
     private let cookie: String
     private let csrf = token()
@@ -46,7 +52,7 @@ actor Session {
         let source = head.headerFields[.origin]
         guard head.authority == host, head.headerFields[.init("Host")!] == nil,
               source == origin || (!required && source == nil),
-              head.headerFields[.init("Sec-Fetch-Site")!] != "cross-site" else { throw Failure.forbidden }
+              [nil, "same-origin", "none"].contains(head.headerFields[.init("Sec-Fetch-Site")!]) else { throw Failure.forbidden }
     }
 
     func authenticate(_ head: HTTPRequest, websocket: Bool = false) throws -> String {
@@ -79,14 +85,16 @@ struct API: Sendable {
     }
 
     private func json<T: Encodable>(_ value: T, status: HTTPResponse.Status = .ok) throws -> Response {
-        bytes(try JSONEncoder().encode(value), "application/json", status: status)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        return bytes(try encoder.encode(value), "application/json", status: status)
     }
 
-    private func decode<T: Decodable>(_ request: Request, _ type: T.Type) async throws -> T {
+    private func decode<T: Decodable>(_ request: Request, _ type: T.Type, limit: Int = 512_000) async throws -> T {
         guard request.headers[.contentType]?.split(separator: ";").first == "application/json" else { throw Failure.invalid }
         let body: ByteBuffer
-        do { body = try await request.body.collect(upTo: 512_000) }
-        catch { throw Failure("too_large", "The request exceeds 512,000 bytes.") }
+        do { body = try await request.body.collect(upTo: limit) }
+        catch { throw Failure("too_large", "The request exceeds \(limit) bytes.") }
         do { return try JSONDecoder().decode(T.self, from: Data(body.readableBytesView)) }
         catch { throw Failure.invalid }
     }
@@ -149,12 +157,29 @@ struct API: Sendable {
         case (false, "/api/v1/provider"): return try await json(providers.status())
         case (true, "/api/v1/provider"): return try await json(providers.save(decode(request, ProviderInput.self)))
         case (true, "/api/v1/provider/test"):
-            try await providers.test(decode(request, ProviderInput.self))
-            return try json(["ok": true])
+            return try await json(providers.test(decode(request, ProviderInput.self)))
+        case (true, "/api/v1/provider/migrate"):
+            return try await json(providers.migrate(decode(request, MigrationInput.self)))
+        case (true, "/api/v1/projects/import"):
+            return try await json(projects.importProject(decode(request, Portable.self, limit: Document.limit)))
+        case (true, "/api/v1/jobs"):
+            let input = try await decode(request, TurnCommand.self, limit: 40 << 20)
+            return try await json(projects.start(input, providers: providers, events: events))
         default: break
         }
         let route = path.split(separator: "/").map(String.init)
         if !post, route.count == 4, route[2] == "projects" { return try await json(projects.get(route[3])) }
+        if !post, route.count == 5, route[2] == "projects" {
+            switch route[4] {
+            case "history": return try await json(projects.history(route[3]))
+            case "export": return try await json(projects.document(route[3]).portable)
+            default: throw Failure.missing
+            }
+        }
+        if !post, route.count == 4, route[2] == "jobs" { return try await json(projects.status(route[3])) }
+        if post, route.count == 5, route[2] == "jobs", route[4] == "cancel" {
+            return try await json(projects.cancel(route[3]))
+        }
         guard route.count == 5, route[2] == "models" else { throw Failure.missing }
         switch (post, route[4]) {
         case (false, "mesh"): return try await bytes(models.get(route[3]).mesh, "application/octet-stream")
@@ -189,7 +214,7 @@ struct API: Sendable {
                 }
             },
             configuration: .init(address: .hostname("127.0.0.1", port: port)),
-            onServerRunning: { _ in ready() })
+            onServerRunning: { _ in await session.bound(); ready() })
         try await app.runService()
     }
 }

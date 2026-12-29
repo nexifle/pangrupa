@@ -1,4 +1,5 @@
 import Foundation
+import PangrupaCore
 import PangrupaGeometry
 import PangrupaScript
 #if os(Linux)
@@ -28,15 +29,28 @@ struct Model: Sendable {
     let build: Build
     let mesh, stl: Data
     static let limit = 500_000
+    private static let coordinateLimit = 1_000_000.0
+
+    static func validationError(_ solid: Mesh) -> Failure? {
+        guard (1...limit).contains(solid.triangles.count) else {
+            return Failure("mesh_size", "A model must contain 1 to 500,000 triangles.")
+        }
+        for t in solid.triangles {
+            for p in [t.a, t.b, t.c] {
+                guard abs(p.x) <= coordinateLimit, abs(p.y) <= coordinateLimit, abs(p.z) <= coordinateLimit else {
+                    return Failure("coordinate", "Invalid mesh coordinate.")
+                }
+            }
+        }
+        return nil
+    }
 
     init(script: String, id: String = UUID().uuidString.lowercased()) throws {
         let solid: Mesh
         do { solid = try ScriptEngine.run(script, timeoutSeconds: 25).mesh }
         catch let error as ScriptError { throw Failure("script", error.description) }
         let count = solid.triangles.count
-        guard (1...Self.limit).contains(count) else {
-            throw Failure("mesh_size", "A model must contain 1 to 500,000 triangles.")
-        }
+        if let error = Self.validationError(solid) { throw error }
         var bytes = Data("PGM1".utf8)
         bytes.reserveCapacity(8 + count * 36)
         func append(_ bits: UInt32) {
@@ -46,7 +60,6 @@ struct Model: Sendable {
         for t in solid.triangles {
             for p in [t.a, t.b, t.c] {
                 for value in [p.x, p.y, p.z] {
-                    guard abs(value) <= 1_000_000 else { throw Failure("coordinate", "Invalid mesh coordinate.") }
                     append(Float(value).bitPattern)
                 }
             }
@@ -122,6 +135,22 @@ struct Raster: Codable {
     }
 }
 
+/// AI scripts receive the same process isolation as scripts entered manually.
+/// Only the script and private working directory cross the boundary; no API credentials.
+struct TurnEngine: CadEngine {
+    let directory: URL
+
+    func execute(code: String, ownerID: String) -> EngineRun {
+        guard code.utf8.count <= 80_000 else { return EngineRun(ok: false, error: "Script exceeds 80,000 bytes.") }
+        do {
+            let result = try CADWorker.invoke(Data([3]) + Data(code.utf8), directory: directory)
+            return try JSONDecoder().decode(EngineRun.self, from: result)
+        } catch {
+            return EngineRun(ok: false, error: (error as? Failure)?.message ?? Failure.worker.message)
+        }
+    }
+}
+
 /// A hard process boundary also bounds native CSG calls which do not poll Swift cancellation.
 public enum CADWorker {
     public static func run() -> Int32 {
@@ -141,6 +170,12 @@ public enum CADWorker {
             } else if input.first == 2, let split = input.firstIndex(of: 10) {
                 let raster = try JSONDecoder().decode(Raster.self, from: input[1..<split])
                 try output.write(contentsOf: raster.render(input[(split + 1)...]))
+            } else if input.first == 3 {
+                let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+                let code = String(decoding: input.dropFirst(), as: UTF8.self)
+                let engine = ScriptCadEngine(modelsDir: root, timeoutSeconds: 25)
+                let run = engine.execute(code: code, ownerID: "turn", validate: { Model.validationError($0)?.message })
+                try output.write(contentsOf: JSONEncoder().encode(run))
             } else { return 1 }
             return 0
         } catch let error as Failure {
@@ -159,9 +194,10 @@ public enum CADWorker {
         }
     }
 
-    private static func invoke(_ input: Data) throws -> Data {
+    fileprivate static func invoke(_ input: Data, directory: URL? = nil) throws -> Data {
         let process = Process()
         process.executableURL = Bundle.main.executableURL
+        process.currentDirectoryURL = directory
         process.arguments = ["--cad-worker"]
         process.environment = ["SWIFT_BACKTRACE": "enable=no"]
         let source = Pipe(), sink = Pipe()

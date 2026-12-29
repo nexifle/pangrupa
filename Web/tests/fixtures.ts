@@ -1,13 +1,15 @@
 import { test as base, expect, type Page } from '@playwright/test'
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 export { expect }
 export const test = base.extend<{ localURL: string }>({
   localURL: async ({}, use) => {
-    const dir = await mkdtemp(join(homedir(), '.pangrupa-web-test-'))
+    const scratch = process.env.PANGRUPA_TEST_DIR ?? join(homedir(), '.cache', 'pangrupa-tests')
+    await mkdir(scratch, { recursive: true })
+    const dir = await mkdtemp(join(scratch, 'local-'))
     const launch = join(dir, 'launch')
     const proc = spawn(
       process.env.PANGRUPA_TEST_BINARY ??
@@ -22,7 +24,16 @@ export const test = base.extend<{ localURL: string }>({
         '--launch-file',
         launch,
       ],
-      { stdio: 'inherit' },
+      {
+        stdio: 'inherit',
+        env: {
+          PATH: process.env.PATH,
+          HOME: dir,
+          XDG_CONFIG_HOME: dir,
+          TMPDIR: dir,
+          DBUS_SESSION_BUS_ADDRESS: 'disabled:',
+        },
+      },
     )
     const exited = new Promise<void>((done) => proc.once('exit', () => done()))
     try {

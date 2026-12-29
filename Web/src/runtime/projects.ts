@@ -1,4 +1,9 @@
-import type { Project, ProjectService } from './index'
+import type { Archive, Project, ProjectService } from './index'
+
+type Record = Project & Partial<Pick<Archive, 'messages' | 'references'>>
+function project({ id, updatedAt, name, script, schemaVersion }: Record): Project {
+  return { id, updatedAt, name, script, schemaVersion }
+}
 
 // Resolve writes only on transaction commit, including quota/abort failures.
 export function browserProjects(): ProjectService {
@@ -21,17 +26,34 @@ export function browserProjects(): ProjectService {
       }
     })
   }
+  function read(id: string) {
+    return run<Record>('readonly', (store, done, fail) => {
+      const result = store.get(id)
+      result.onsuccess = () =>
+        result.result ? done(result.result) : fail(new Error('Part not found.'))
+    })
+  }
   return {
     list: () =>
       run<Project[]>('readonly', (store, done) => {
         const all = store.getAll()
-        all.onsuccess = () => done(all.result.sort((a, b) => b.updatedAt - a.updatedAt))
+        all.onsuccess = () =>
+          done(all.result.map(project).sort((a, b) => b.updatedAt - a.updatedAt))
       }),
-    read: (id) =>
-      run<Project>('readonly', (store, done, fail) => {
-        const read = store.get(id)
-        read.onsuccess = () =>
-          read.result ? done(read.result) : fail(new Error('Part not found.'))
+    read: async (id) => project(await read(id)),
+    async history(id) {
+      const { messages = [], references = [] } = await read(id)
+      return { messages, references }
+    },
+    async export(id) {
+      const { schemaVersion, name, script, messages = [], references = [] } = await read(id)
+      return { schemaVersion, name, script, messages, references }
+    },
+    import: (archive) =>
+      run<Project>('readwrite', (store, done) => {
+        const record = { ...archive, id: crypto.randomUUID(), updatedAt: Date.now() }
+        store.add(record)
+        done(project(record))
       }),
     save: (draft) =>
       run<Project>('readwrite', (store, done, fail) => {
@@ -44,7 +66,7 @@ export function browserProjects(): ProjectService {
           }
           const updatedAt = Math.max(Date.now(), (draft.updatedAt ?? 0) + 1)
           const project: Project = { ...draft, id, updatedAt, schemaVersion: 1 }
-          store.put(project)
+          store.put({ ...previous.result, ...project })
           done(project)
         }
       }),

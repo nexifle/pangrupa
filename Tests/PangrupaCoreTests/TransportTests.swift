@@ -115,6 +115,7 @@ final class TransportTests: XCTestCase {
         let transport = URLSessionLLMTransport()
         var settings = TestSupport.testSettings()
         settings.llm.baseURL = "http://127.0.0.1:\(listener.port)/v1"
+        settings.llm.apiKey = "fake-listener"
         settings.llm.timeoutSeconds = 1
         let client = LLMClient(settings: settings, transport: transport, environment: [:])
 

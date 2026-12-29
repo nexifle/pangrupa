@@ -73,7 +73,7 @@ public struct SettingsDraft: Equatable, Sendable {
     public init(_ settings: AppSettings, isDark: Bool) {
         self.provider = settings.llm.provider
         self.baseURL = settings.llm.baseURL ?? ""
-        self.apiKey = settings.llm.apiKey ?? ""
+        self.apiKey = ""
         self.textModel = settings.llm.textModel
         self.separateVisionModel = settings.llm.separateVisionModel
         self.visionModel = settings.llm.effectiveVisionModel
@@ -161,7 +161,7 @@ public struct SettingsDraft: Equatable, Sendable {
         var next = settings
         next.llm.provider = provider
         next.llm.baseURL = baseURL.isEmpty ? nil : baseURL
-        next.llm.apiKey = apiKey.isEmpty ? nil : apiKey
+        if !apiKey.isEmpty { next.llm.apiKey = apiKey }
         next.llm.textModel = textModel
         next.llm.separateVisionModel = separateVisionModel
         next.llm.visionModel = separateVisionModel ? visionModel : ""

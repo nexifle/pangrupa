@@ -21,6 +21,8 @@ public final class Workspace: @unchecked Sendable {
     public let ownerID: String
     /// The durable store (exposed for advanced use and tests).
     public let store: JournalStore
+    /// Hosts must refuse writes when another application holds the journal lease.
+    public let hasPersistentStore: Bool
     /// The settings file store (exposed for advanced use and tests).
     public let settingsStore: SettingsStore
 
@@ -86,10 +88,10 @@ public final class Workspace: @unchecked Sendable {
         self.settingsStore = settingsStore
         let box = SettingsBox(settingsStore.load())
         self.settingsBox = box
-        self.ownerID = Workspace.loadOrCreateOwnerID(paths: paths)
-        let store =
-            (try? JournalStore(dataDir: paths.dataDir))
-            ?? (try! JournalStore(dataDir: paths.dataDir, journal: false))
+        let persistent = try? JournalStore(dataDir: paths.dataDir)
+        self.hasPersistentStore = persistent != nil
+        self.ownerID = persistent == nil ? IDs.newID() : Workspace.loadOrCreateOwnerID(paths: paths)
+        let store = persistent ?? (try! JournalStore(dataDir: paths.dataDir, journal: false))
         self.store = store
 
         let transport = transport ?? URLSessionLLMTransport()
@@ -108,7 +110,7 @@ public final class Workspace: @unchecked Sendable {
                 cache: VisionCapabilityCache(
                     url: paths.dataDir.appendingPathComponent(
                         "vision_capabilities.json", isDirectory: false)),
-                environment: settingsStore.environment)
+                environment: settingsStore.boundEnvironment)
         self.runner = TurnRunner(
             store: store,
             engineProvider: {
@@ -118,7 +120,8 @@ public final class Workspace: @unchecked Sendable {
             },
             llmProvider: {
                 LLMClient(
-                    settings: { box.current }, transport: transport, acpTransport: acpTransport,
+                    settings: { box.current }, transport: transport, environment: settingsStore.boundEnvironment,
+                    acpTransport: acpTransport,
                     acpScratchDir: acpScratchDir, acpCapabilityObserver: capabilityObserver)
             },
             settingsProvider: { box.current },
@@ -148,7 +151,7 @@ public final class Workspace: @unchecked Sendable {
         get { settingsBox.current }
         set {
             settingsBox.set(newValue)
-            try? settingsStore.save(newValue)
+            persist(newValue)
             notifySettings(newValue)
         }
     }
@@ -157,10 +160,19 @@ public final class Workspace: @unchecked Sendable {
     /// binding the settings screen uses.
     public func updateSettings(_ transform: (inout AppSettings) -> Void) {
         let updated = settingsBox.mutate(transform)
-        try? settingsStore.save(updated)
+        persist(updated)
         notifySettings(updated)
     }
 
+    private func persist(_ settings: AppSettings) {
+        do { try settingsStore.save(settings) }
+        catch CredentialError.unavailable {
+            // Retain the key only in the running workspace when the OS store is absent.
+            var publicSettings = settings
+            publicSettings.llm.apiKey = nil
+            try? settingsStore.save(publicSettings)
+        } catch { /* A pending migration must not be overwritten. */ }
+    }
     /// Install (or clear) the single settings-change observer.
     public func onSettingsChanged(_ handler: (@Sendable (AppSettings) -> Void)?) {
         lock.lock()

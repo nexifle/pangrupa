@@ -48,6 +48,7 @@ final class ImageSendTests: XCTestCase {
     ) -> AppSettings {
         var settings = TestSupport.testSettings(textModel: textModel, visionModel: visionModel)
         settings.llm.provider = provider
+        settings.llm.apiKey = "sk-test"
         return settings
     }
 

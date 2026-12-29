@@ -131,6 +131,7 @@ final class LLMClientTests: XCTestCase {
         var settings = TestSupport.testSettings()
         settings.llm.provider = "anthropic"
         settings.llm.baseURL = "https://api.anthropic.com/"
+        settings.llm.apiKey = "sk-test"
         let client = makeClient(transport, settings: settings)
         let result = await client.generate(
             message: "make a box", history: [HistoryEntry.user("earlier")], images: [],
@@ -166,6 +167,7 @@ final class LLMClientTests: XCTestCase {
         ])
         var settings = TestSupport.testSettings()
         settings.llm.provider = "anthropic"
+        settings.llm.apiKey = "sk-test"
         let client = makeClient(transport, settings: settings)
         let result = await client.generate(
             message: "make a box", history: [], images: [], current: nil, vision: false)
@@ -182,6 +184,7 @@ final class LLMClientTests: XCTestCase {
         ])
         var settings = TestSupport.testSettings()
         settings.llm.provider = "anthropic"
+        settings.llm.apiKey = "sk-test"
         settings.llm.separateVisionModel = true
         settings.llm.visionModel = "claude-vision"
         let client = makeClient(transport, settings: settings)
@@ -235,6 +238,7 @@ final class LLMClientTests: XCTestCase {
         ])
         var settings = TestSupport.testSettings()
         settings.llm.provider = "openai-responses"
+        settings.llm.apiKey = "sk-test"
         let client = makeClient(transport, settings: settings)
         let result = await client.generate(
             message: "make a cube", history: [HistoryEntry.user("earlier"), HistoryEntry.assistant("reply")],
@@ -267,6 +271,7 @@ final class LLMClientTests: XCTestCase {
         let transport = FakeLLMTransport([.success(responsesBody(text: "ok"))])
         var settings = TestSupport.testSettings()
         settings.llm.provider = "openai-responses"
+        settings.llm.apiKey = "sk-test"
         settings.llm.separateVisionModel = true
         settings.llm.visionModel = "vision-responses"
         let client = makeClient(transport, settings: settings)
@@ -303,6 +308,7 @@ final class LLMClientTests: XCTestCase {
         ])
         var settings = TestSupport.testSettings()
         settings.llm.provider = "openai-responses"
+        settings.llm.apiKey = "sk-test"
         let client = makeClient(transport, settings: settings)
         let result = await client.generate(message: "hi", history: [], images: [], current: nil, vision: false)
         guard case .success(let reply) = result else { return XCTFail("expected success") }
@@ -318,6 +324,7 @@ final class LLMClientTests: XCTestCase {
         ])
         var settings = TestSupport.testSettings(maxTokens: 16384)
         settings.llm.provider = "openai-responses"
+        settings.llm.apiKey = "sk-test"
         let client = makeClient(transport, settings: settings)
         let result = await client.generate(message: "hi", history: [], images: [], current: nil, vision: false)
         guard case .success(let reply) = result else { return XCTFail("expected success") }
@@ -339,6 +346,7 @@ final class LLMClientTests: XCTestCase {
         ])
         var settings = TestSupport.testSettings()
         settings.llm.provider = "openai-responses"
+        settings.llm.apiKey = "sk-test"
         let client = makeClient(transport, settings: settings)
         let result = await client.generate(message: "hi", history: [], images: [], current: nil, vision: false)
         guard case .failure(let error) = result else { return XCTFail("expected failure") }
@@ -354,6 +362,7 @@ final class LLMClientTests: XCTestCase {
         ])
         var settings = TestSupport.testSettings()
         settings.llm.provider = "openai-responses"
+        settings.llm.apiKey = "sk-test"
         let client = makeClient(transport, settings: settings)
         let result = await client.generate(message: "hi", history: [], images: [], current: nil, vision: false)
         guard case .failure(let error) = result else { return XCTFail("expected failure") }
@@ -504,6 +513,7 @@ final class LLMClientTests: XCTestCase {
         let transport = FakeLLMTransport(replies: ["ok"])
         var settings = TestSupport.testSettings()
         settings.llm.baseURL = "https://gateway.example.test/v1/"
+        settings.llm.apiKey = "sk-test"
         let client = makeClient(transport, settings: settings)
         _ = await client.generate(message: "hi", history: [], images: [], current: nil, vision: false)
         XCTAssertEqual(transport.request(0)?.url, "https://gateway.example.test/v1/chat/completions")

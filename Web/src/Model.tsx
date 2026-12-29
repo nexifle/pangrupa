@@ -20,6 +20,7 @@ import { useSelector } from '@tanstack/react-store'
 import { download, type Runtime, type Draft, type Model } from './runtime'
 import { Viewport } from './viewport'
 import { panel, panels } from './state'
+import { portable } from './runtime/portable'
 
 // An exiting pane no longer participates in layout, but keeps its rows until
 // the opacity transition finishes. Reopening reuses the exact same aside.
@@ -127,6 +128,15 @@ export function ModelPanel({
   const stl = useMutation({
     mutationFn: async (id: string) => download(await runtime.files!.stl(id), draft.name + '.stl'),
   })
+  const archive = useMutation({
+    mutationFn: async (id: string) => {
+      const record = portable(await runtime.projects.export(id))
+      download(
+        new Blob([JSON.stringify(record)], { type: 'application/json' }),
+        record.name + '.pangrupa.json',
+      )
+    },
+  })
   const dims = model?.max.map((v, i) => (v - model.min[i]).toFixed(1))
   const files = [
     ...(model && runtime.files
@@ -137,6 +147,9 @@ export function ModelPanel({
       icon: CodeIcon,
       run: () => download(new Blob([draft.script]), draft.name + '.pgs'),
     },
+    ...(draft.id
+      ? [{ name: 'Saved project', icon: Download04Icon, run: () => archive.mutate(draft.id!) }]
+      : []),
   ]
   const row = 'flex min-h-9 w-full items-center gap-2 text-left font-semibold'
   return (
@@ -174,7 +187,9 @@ export function ModelPanel({
                   setExportOpen(false)
                 }
               }}
-              disabled={(!!runtime.cad && !model) || stl.isPending}
+              disabled={
+                (!!runtime.cad && !model && !draft.id) || stl.isPending || archive.isPending
+              }
               className="capsule gap-1.5 px-3 text-ui font-bold"
             >
               <Icon icon={Upload01Icon} size={16} />
@@ -212,9 +227,9 @@ export function ModelPanel({
             </button>
           )}
         </header>
-        {stl.error && (
+        {(stl.error || archive.error) && (
           <p role="alert" className="p-2 text-danger">
-            {stl.error.message}
+            {(stl.error ?? archive.error)?.message}
           </p>
         )}
         <section aria-label="3D model" className="relative min-h-0 flex-1">

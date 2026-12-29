@@ -45,11 +45,16 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
         : null
     wasOpen.current = true
     setInstant(false)
-    return () => {
+    const clearSecrets = () => {
       // Base UI keeps the fading form mounted. Never retain a typed secret in it.
       popup.current?.querySelectorAll<HTMLInputElement>('input[type=password]').forEach((field) => {
         field.value = ''
       })
+    }
+    window.addEventListener('pagehide', clearSecrets)
+    return () => {
+      window.removeEventListener('pagehide', clearSecrets)
+      clearSecrets()
     }
   }, [open])
 
@@ -113,7 +118,9 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
             <Dialog.Title className="grow text-heading font-bold">Settings</Dialog.Title>
             {data && (
               <span className="hidden max-w-80 truncate text-muted-foreground sm:block">
-                {providers[data.provider].name} · {data.model}
+                {data.provider === 'acp'
+                  ? data.profiles?.find((p) => p.id === data.acpAgentID)?.name
+                  : `${providers[data.provider].name} · ${data.model}`}
               </span>
             )}
             <button aria-label="Close settings" onClick={close} className="tool">
@@ -179,6 +186,12 @@ export function ProviderForm({
   const [remove, setRemove] = useState(false)
   const [vision, setVision] = useState(Boolean(initial.visionModel))
   const [busy, setBusy] = useState(false)
+  const [remember, setRemember] = useState(initial.storage === 'secure')
+  const [models, setModels] = useState<string[]>([])
+  const [confirmed, setConfirmed] = useState(false)
+  const profiles = initial.profiles ?? []
+  const [agent, setAgent] = useState(initial.acpAgentID || profiles[0]?.id)
+  const localKeys = Boolean(runtime.settings.migrate)
   const [message, setMessage] = useState('')
   const [failure, setFailure] = useState(false)
   const apiKey = useRef<HTMLInputElement>(null)
@@ -192,25 +205,48 @@ export function ProviderForm({
     },
     validators: {
       onSubmit: ({ value }) =>
-        endpointValid(value.baseURL) && value.model.trim() && (!vision || value.visionModel.trim())
+        (
+          value.provider === 'acp'
+            ? profiles.some((p) => p.id === agent)
+            : endpointValid(value.baseURL) &&
+              value.model.trim() &&
+              (!vision || value.visionModel.trim())
+        )
           ? undefined
           : 'Check the API URL and model names.',
     },
-    onSubmit: async ({ value }) => {
-      await runtime.settings.save(value, secret(), encrypt ? password.current?.value : undefined)
+    onSubmit: async () => {
+      await runtime.settings.save(
+        configuration(),
+        secret(),
+        encrypt ? password.current?.value : undefined,
+      )
       onSaved()
     },
   })
   const value = useSelector(form.store, (s) => s.values)
   const changed = !sameDestination(initial, value)
+  const acp = value.provider === 'acp'
+  const needsConsent = localKeys && !acp && changed
+  function configuration() {
+    if (needsConsent && !confirmed) throw new Error('Confirm the new destination first.')
+    if (acp) return { ...value, acpAgentID: agent }
+    return localKeys ? { ...value, remember, confirmDestination: confirmed } : value
+  }
   const retained = initial.hasKey && !remove && !changed
   function secret() {
-    return apiKey.current?.value.trim() || (retained ? undefined : '')
+    if (acp) return undefined
+    const key = apiKey.current?.value.trim()
+    // A one-shot input, never part of form state, a query key or mutation variables.
+    if (localKeys && apiKey.current) apiKey.current.value = ''
+    return key || (retained ? undefined : '')
   }
   function clear() {
     if (apiKey.current) apiKey.current.value = ''
     setRemove(false)
     setMessage('')
+    setConfirmed(false)
+    setModels([])
   }
   async function run(task: () => Promise<void>) {
     setBusy(true)
@@ -309,127 +345,253 @@ export function ProviderForm({
                 {providers[p].name}
               </button>
             ))}
+            {profiles.length > 0 && (
+              <button
+                type="button"
+                aria-pressed={acp}
+                className="min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-card aria-pressed:shadow-xs"
+                onClick={() => {
+                  clear()
+                  form.setFieldValue('provider', 'acp')
+                  form.setFieldValue('baseURL', '')
+                  form.setFieldValue('model', '')
+                  form.setFieldValue('visionModel', '')
+                  setVision(false)
+                }}
+              >
+                ACP
+              </button>
+            )}
           </div>
-          <div className="tile grid gap-2">
-            <form.Field name="baseURL">
-              {(f) => (
+          {acp ? (
+            <div className="tile grid gap-3">
+              <label className="font-semibold">
+                Agent profile
+                <select
+                  className="field mt-1.5"
+                  value={agent ?? ''}
+                  onChange={(event) => {
+                    setAgent(event.target.value)
+                    setMessage('')
+                  }}
+                  required
+                >
+                  {!profiles.some((p) => p.id === agent) && (
+                    <option value="">Choose a configured profile</option>
+                  )}
+                  {profiles.map((profile) => (
+                    <option key={profile.id} value={profile.id}>
+                      {profile.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="text-muted-foreground">
+                Only agents configured on this computer are available. Tool permissions are denied
+                by default.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="tile grid gap-2">
+                <form.Field name="baseURL">
+                  {(f) => (
+                    <label className="font-semibold">
+                      <Icon icon={Globe02Icon} size={15} className="mr-2 inline" />
+                      Endpoint URL
+                      <input
+                        type="url"
+                        required
+                        className="field mt-1.5"
+                        value={f.state.value}
+                        onChange={(e) => {
+                          clear()
+                          f.handleChange(e.target.value)
+                        }}
+                      />
+                    </label>
+                  )}
+                </form.Field>
+                <p className="-mt-1 text-ui text-muted-foreground">
+                  Use HTTPS or a loopback URL with API version.
+                </p>
                 <label className="font-semibold">
-                  <Icon icon={Globe02Icon} size={15} className="mr-2 inline" />
-                  Endpoint URL
+                  <Icon icon={Shield01Icon} size={15} className="mr-2 inline" />
+                  API key
                   <input
-                    type="url"
-                    required
+                    ref={apiKey}
+                    type="password"
+                    autoComplete={localKeys ? 'off' : 'new-password'}
+                    placeholder={retained ? 'Enter a replacement key' : 'Enter API key'}
                     className="field mt-1.5"
-                    value={f.state.value}
-                    onChange={(e) => {
-                      clear()
-                      f.handleChange(e.target.value)
+                    onInput={() => {
+                      setRemove(false)
+                      setMessage('')
                     }}
                   />
                 </label>
-              )}
-            </form.Field>
-            <p className="-mt-1 text-ui text-muted-foreground">
-              Use HTTPS or a loopback URL with API version.
-            </p>
-            <label className="font-semibold">
-              <Icon icon={Shield01Icon} size={15} className="mr-2 inline" />
-              API key
-              <input
-                ref={apiKey}
-                type="password"
-                autoComplete="new-password"
-                placeholder={retained ? 'Enter a replacement key' : 'Enter API key'}
-                className="field mt-1.5"
-                onInput={() => {
-                  setRemove(false)
-                  setMessage('')
-                }}
-              />
-            </label>
-            <div className="-mt-1 flex justify-between gap-2 text-ui text-muted-foreground">
-              <span>
-                {retained
-                  ? 'Key set · value hidden'
-                  : initial.hasKey
-                    ? 'Existing key will be removed on save.'
-                    : 'No key saved'}
-              </span>
-              {initial.hasKey && !changed && (
-                <button
-                  type="button"
-                  className="font-semibold text-ink"
-                  onClick={() => {
-                    clear()
-                    setRemove(!remove)
-                  }}
-                >
-                  {remove ? 'Undo' : 'Remove key'}
-                </button>
-              )}
-            </div>
-            <form.Field name="model">
-              {(f) => (
-                <label className="font-semibold">
-                  <Icon icon={Chat01Icon} size={15} className="mr-2 inline" />
-                  Model
-                  <input
-                    required
-                    className="field mt-1.5"
-                    value={f.state.value}
-                    onChange={(e) => f.handleChange(e.target.value)}
-                  />
+                <div className="-mt-1 flex justify-between gap-2 text-ui text-muted-foreground">
+                  <span>
+                    {retained
+                      ? 'Key set · value hidden'
+                      : initial.hasKey
+                        ? 'Existing key will be removed on save.'
+                        : 'No key saved'}
+                  </span>
+                  {initial.hasKey && !changed && (
+                    <button
+                      type="button"
+                      className="font-semibold text-ink"
+                      onClick={() => {
+                        clear()
+                        setRemove(!remove)
+                      }}
+                    >
+                      {remove ? 'Undo' : 'Remove key'}
+                    </button>
+                  )}
+                </div>
+                <form.Field name="model">
+                  {(f) => (
+                    <label className="font-semibold">
+                      <Icon icon={Chat01Icon} size={15} className="mr-2 inline" />
+                      Model
+                      <input
+                        required
+                        list={models.length ? 'available-models' : undefined}
+                        className="field mt-1.5"
+                        value={f.state.value}
+                        onChange={(e) => f.handleChange(e.target.value)}
+                      />
+                    </label>
+                  )}
+                </form.Field>
+              </div>
+              <div className="tile grid gap-3">
+                <label className="flex items-center justify-between font-semibold">
+                  <span>
+                    <Icon icon={EyeIcon} size={15} className="mr-2 inline" />
+                    Separate vision model
+                  </span>
+                  <Switch.Root
+                    aria-label="Separate vision model"
+                    className="switch"
+                    checked={vision}
+                    disabled={busy}
+                    onCheckedChange={(checked) => {
+                      setVision(checked)
+                      if (!checked) form.setFieldValue('visionModel', '')
+                    }}
+                  >
+                    <Switch.Thumb className="switch-thumb" />
+                  </Switch.Root>
                 </label>
-              )}
-            </form.Field>
-          </div>
-          <div className="tile grid gap-3">
-            <label className="flex items-center justify-between font-semibold">
-              <span>
-                <Icon icon={EyeIcon} size={15} className="mr-2 inline" />
-                Separate vision model
-              </span>
-              <Switch.Root
-                aria-label="Separate vision model"
-                className="switch"
-                checked={vision}
-                disabled={busy}
-                onCheckedChange={(checked) => {
-                  setVision(checked)
-                  if (!checked) form.setFieldValue('visionModel', '')
-                }}
-              >
-                <Switch.Thumb className="switch-thumb" />
-              </Switch.Root>
-            </label>
-            {vision ? (
-              <form.Field name="visionModel">
-                {(f) => (
-                  <input
-                    aria-label="Vision model"
-                    className="field"
-                    required
-                    placeholder="Vision model"
-                    value={f.state.value}
-                    onChange={(e) => f.handleChange(e.target.value)}
-                  />
+                {vision ? (
+                  <form.Field name="visionModel">
+                    {(f) => (
+                      <input
+                        aria-label="Vision model"
+                        list={models.length ? 'available-models' : undefined}
+                        className="field"
+                        required
+                        placeholder="Vision model"
+                        value={f.state.value}
+                        onChange={(e) => f.handleChange(e.target.value)}
+                      />
+                    )}
+                  </form.Field>
+                ) : (
+                  <p className="-mt-1 text-ui text-muted-foreground">Images use the text model.</p>
                 )}
-              </form.Field>
-            ) : (
-              <p className="-mt-1 text-ui text-muted-foreground">Images use the text model.</p>
-            )}
-          </div>
+              </div>
+              <datalist id="available-models">
+                {models.map((model) => (
+                  <option key={model} value={model} />
+                ))}
+              </datalist>
+            </>
+          )}
         </div>
         <div className="flex min-w-0 flex-col gap-3">
           <h2 className="label">Storage</h2>
-          <div className="tile grid gap-2">
-            <strong>{encrypt ? 'Encrypted in this browser' : 'Session only'}</strong>
-            <p className="text-ui text-muted-foreground">
-              {encrypt
-                ? 'Settings and key are stored in localStorage. Scripts on this site can read them while unlocked.'
-                : runtime.credentials.session + '.'}
-            </p>
-          </div>
+          {localKeys ? (
+            <>
+              <div className="tile grid gap-2">
+                <strong>
+                  {acp
+                    ? 'Managed by agent'
+                    : initial.storage === 'environment' && !changed
+                      ? 'Environment variable'
+                      : remember
+                        ? 'System key store'
+                        : 'Session only'}
+                </strong>
+                <p className="text-ui text-muted-foreground">
+                  {acp
+                    ? 'The selected profile handles authentication.'
+                    : initial.storage === 'environment' && !changed
+                      ? 'The server uses its environment key unless you supply a replacement.'
+                      : remember
+                        ? 'Keep the key in secure storage on this computer.'
+                        : 'The key stays in server memory until Pangrupa stops.'}
+                </p>
+                {!acp && initial.secureAvailable && !initial.migrationPending && (
+                  <label className="flex items-center justify-between font-semibold">
+                    Remember key securely
+                    <Switch.Root
+                      aria-label="Remember key securely"
+                      className="switch"
+                      checked={remember}
+                      disabled={busy}
+                      onCheckedChange={setRemember}
+                    >
+                      <Switch.Thumb className="switch-thumb" />
+                    </Switch.Root>
+                  </label>
+                )}
+              </div>
+              {initial.migrationPending && (
+                <div className="space-y-2">
+                  <strong>Older API key found</strong>
+                  <p className="text-muted-foreground">
+                    {initial.secureAvailable
+                      ? 'Move the key to system storage and remove it from settings.json after verification. This replaces session settings.'
+                      : 'Secure storage is unavailable. The original file will not be changed.'}{' '}
+                    Until then, saves last only for this session.
+                  </p>
+                  {initial.secureAvailable && (
+                    <button
+                      className="action"
+                      type="button"
+                      onClick={() => {
+                        if (
+                          confirm(
+                            'Move the older key into secure storage and remove it from settings.json?',
+                          )
+                        )
+                          void run(async () => {
+                            clear()
+                            await runtime.settings.migrate!()
+                            refresh()
+                          })
+                      }}
+                    >
+                      Move key securely
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="tile grid gap-2">
+              <strong>{encrypt ? 'Encrypted in this browser' : 'Session only'}</strong>
+              <p className="text-ui text-muted-foreground">
+                {encrypt
+                  ? 'Settings and key are stored in localStorage. Scripts on this site can read them while unlocked.'
+                  : runtime.credentials.session + '.'}
+              </p>
+            </div>
+          )}
           {vault &&
             (status === 'unavailable' ? (
               <p>Encrypted storage unavailable.</p>
@@ -464,30 +626,78 @@ export function ProviderForm({
           {!encrypt && status === 'unlocked' && <p>Saving removes the encrypted copy.</p>}
           <h2 className="label mt-3 border-t border-line pt-4">Connection</h2>
           <p className="text-ui leading-5 text-muted-foreground">
-            Testing requests the model list from this endpoint using the API key. It sends no chats,
-            scripts or images.
+            {acp
+              ? 'Test starts the selected agent and checks the connection without sending a prompt.'
+              : 'Testing requests the model list from this endpoint using the API key. It sends no chats, scripts or images.'}
           </p>
+          {needsConsent && (
+            <label className="flex items-start gap-2 wrap-anywhere font-semibold">
+              <input
+                type="checkbox"
+                className="mt-0.5 accent-primary"
+                checked={confirmed}
+                onChange={(e) => setConfirmed(e.target.checked)}
+              />
+              Allow {providers[value.provider as Provider].name} requests and new keys to go to{' '}
+              {value.baseURL || 'this endpoint'}
+            </label>
+          )}
           <button
             type="button"
-            disabled={!endpointValid(value.baseURL)}
+            disabled={
+              acp
+                ? !profiles.some((p) => p.id === agent)
+                : !endpointValid(value.baseURL) || (needsConsent && !confirmed)
+            }
             className="action self-start"
             onClick={() =>
               void run(async () => {
-                await runtime.ai.test(value, secret())
-                setMessage('Connected to provider.')
+                const typed = Boolean(apiKey.current?.value.trim())
+                const result = await runtime.ai.test(configuration(), secret())
+                setModels([...new Set(result?.models ?? [])])
+                const capability =
+                  result?.vision === 'supported'
+                    ? ' Image input supported.'
+                    : result?.vision === 'unsupported'
+                      ? ' Image input not supported.'
+                      : ''
+                const reenter = typed && localKeys ? ' Re-enter the key to save it.' : ''
+                setMessage(`Connected to provider.${capability}${reenter}`)
               })
             }
           >
             Test connection
           </button>
           {notice}
+          {!!models.length && (
+            <label className="font-semibold">
+              Available models
+              <select
+                className="field mt-1"
+                value={models.includes(value.model) ? value.model : ''}
+                onChange={(e) => form.setFieldValue('model', e.target.value)}
+              >
+                <option value="" disabled>
+                  Choose a model
+                </option>
+                {models.map((name) => (
+                  <option key={name}>{name}</option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
       </fieldset>
       <footer className="flex items-center justify-end gap-5 border-t border-line px-5 py-3 font-semibold">
         <button type="button" onClick={close}>
           Cancel
         </button>
-        <button disabled={busy} className="primary min-h-compact">
+        <button
+          disabled={
+            busy || (needsConsent && !confirmed) || (acp && !profiles.some((p) => p.id === agent))
+          }
+          className="primary min-h-compact"
+        >
           Save
         </button>
       </footer>

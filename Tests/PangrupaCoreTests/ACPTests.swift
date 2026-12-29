@@ -1108,6 +1108,9 @@ final class ACPLiveTests: XCTestCase {
     /// the suite stays green on a machine without an ACP agent.
     func testLiveACPTurnWhenTheCommandIsInstalled() async throws {
         let environment = ProcessInfo.processInfo.environment
+        guard environment["PANGRUPA_RUN_LIVE_ACP"] == "1" else {
+            throw XCTSkip("Live accounts require separate explicit permission.")
+        }
         guard let executable = ProcessACPTransport.resolve(ACPAgent.seed.command, environment: environment)
         else {
             throw XCTSkip("no \(ACPAgent.seed.command) on PATH — live ACP test skipped")

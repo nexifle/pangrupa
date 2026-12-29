@@ -92,7 +92,7 @@ enum Help {
           -h, --help       Show this help
 
         The turn needs an API key: set it in the app's Settings screen (or with
-        `pangrupa-cli settings set apiKey <key>`). `--offline-demo` needs none.
+        `pangrupa-cli settings set apiKey -`). `--offline-demo` needs none.
 
         EXIT
           1  the turn finished without a model, or the provider refused
@@ -181,6 +181,7 @@ enum Help {
         USAGE
           pangrupa-cli settings [show] [--json]
           pangrupa-cli settings set <key> <value>
+          pangrupa-cli settings migrate --yes
 
         Shows the settings file the app uses. `set` changes one field, validates
         the whole document with the app's own rules and only then writes it back,
@@ -189,7 +190,8 @@ enum Help {
         KEYS
           provider             openai | openai-responses | anthropic | acp
           baseURL              endpoint override (empty = the provider default)
-          apiKey               your API key (empty clears it; never printed back)
+          apiKey               use - to read from stdin into secure storage; empty clears it
+                               Use PANGRUPA_API_KEY for a process-only key instead.
           textModel            primary model id — used for every turn
           visionModel          separate model for turns with images; setting one
                                different from textModel enables it, empty disables

@@ -57,6 +57,10 @@ struct PangrupaApp: App {
         } else {
             workspace = Workspace(paths: paths)
         }
+        guard workspace.hasPersistentStore else {
+            FileHandle.standardError.write(Data("The journal is unavailable or in use by another application.\n".utf8))
+            exit(1)
+        }
 
         let model = AppModel(workspace: workspace, reduceMotion: flags.reduceMotion)
         Self.boot = Boot(model: model, flags: flags)

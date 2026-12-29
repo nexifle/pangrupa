@@ -4,11 +4,36 @@ import { localRuntime } from '../src/runtime/local'
 import { webRuntime } from '../src/runtime/web'
 
 const runtime = import.meta.env.MODE === 'native' ? await localRuntime() : webRuntime()
-runtime.ai.send = async (project, prompt) => {
-  const response = await fetch('/simulated-turn', {
-    method: 'POST',
-    body: JSON.stringify({ project, prompt }),
-  })
-  return response.text()
+const replies = new Map<string, { prompt: string; reply: string }>()
+runtime.projects.history = async (id) => {
+  const pair = replies.get(id)
+  return {
+    messages: pair
+      ? [
+          { role: 'user', text: pair.prompt },
+          { role: 'assistant', text: pair.reply },
+        ]
+      : [],
+  }
+}
+runtime.ai.jobs = {
+  async start(turn) {
+    const response = await fetch('/simulated-turn', {
+      method: 'POST',
+      body: JSON.stringify({ project: turn.projectId, prompt: turn.message }),
+    })
+    const reply = await response.text()
+    replies.set(turn.projectId, { prompt: turn.message, reply })
+    return { ...turn, sequence: 1, state: 'completed', reply }
+  },
+  async status() {
+    throw new Error('Unexpected status read')
+  },
+  async cancel() {
+    throw new Error('Unexpected cancellation')
+  },
+  watch() {
+    return () => {}
+  },
 }
 start(runtime)

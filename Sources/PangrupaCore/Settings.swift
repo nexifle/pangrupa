@@ -37,7 +37,7 @@ enum AtomicFile {
     static func write(_ data: Data, to url: URL, permissions: mode_t = 0o600) throws {
         try ensureDirectory(url.deletingLastPathComponent())
         let tmp = url.path + ".tmp-\(UInt32.random(in: 0..<UInt32.max))"
-        let fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, permissions)
+        let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, permissions)
         if fd < 0 {
             throw POSIXError(.init(rawValue: errno) ?? .EIO)
         }
@@ -144,12 +144,10 @@ public struct LLMSettings: Codable, Equatable, Sendable {
     /// `"openai"` (default, Chat Completions), `"openai-responses"` (the
     /// OpenAI Responses API), `"anthropic"` (the Messages API) or `"acp"` (any
     /// Agent Client Protocol server, run as a child process).
-    public var provider: String
+    public var provider: String { didSet { if provider != oldValue { apiKey = nil } } }
     /// Optional endpoint override; nil/empty uses the provider default.
-    public var baseURL: String?
-    /// API key. When nil or empty, the optional `PANGRUPA_API_KEY` environment
-    /// variable is used as a developer fallback. Unused by the `acp` provider,
-    /// which relies on the agent's own sign-in.
+    public var baseURL: String? { didSet { if baseURL != oldValue { apiKey = nil } } }
+    /// In-memory transport input only. Never decoded from or encoded into settings.
     public var apiKey: String?
     /// The primary model id, used for every turn unless a separate vision
     /// model is opted into below.
@@ -221,7 +219,6 @@ public struct LLMSettings: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case provider
         case baseURL = "base_url"
-        case apiKey = "api_key"
         case textModel = "text_model"
         case visionModel = "vision_model"
         case separateVisionModel = "separate_vision_model"
@@ -237,7 +234,6 @@ public struct LLMSettings: Codable, Equatable, Sendable {
         let defaults = LLMSettings()
         provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? defaults.provider
         baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL)
-        apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey)
         textModel = try c.decodeIfPresent(String.self, forKey: .textModel) ?? defaults.textModel
         let decodedVision = try c.decodeIfPresent(String.self, forKey: .visionModel)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -556,57 +552,5 @@ public struct AppPaths: Equatable, Sendable {
     /// File holding the persistent owner id.
     public var ownerURL: URL {
         dataDir.appendingPathComponent("owner.txt")
-    }
-}
-
-// MARK: - Settings store
-
-/// Loads and saves `AppSettings` as JSON at the platform config path.
-public final class SettingsStore: @unchecked Sendable {
-    /// Location of the settings file.
-    public let url: URL
-    /// Environment snapshot used for the optional `PANGRUPA_API_KEY` fallback.
-    public let environment: [String: String]
-
-    public init(url: URL? = nil, environment: [String: String]? = nil) {
-        self.url = url ?? AppPaths().settingsURL
-        self.environment = environment ?? ProcessInfo.processInfo.environment
-    }
-
-    /// Read the settings file; a missing or unreadable file yields defaults.
-    public func load() -> AppSettings {
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
-            return AppSettings()
-        }
-        do {
-            return try PangrupaJSON.decoder.decode(AppSettings.self, from: data)
-        } catch {
-            return AppSettings()
-        }
-    }
-
-    /// Persist the settings atomically with 0600 permissions.
-    public func save(_ settings: AppSettings) throws {
-        let data = try PangrupaJSON.encoder.encode(settings)
-        let pretty = try? JSONSerialization.data(
-            withJSONObject: try JSONSerialization.jsonObject(with: data), options: [.prettyPrinted, .sortedKeys])
-        try AtomicFile.write(pretty ?? data, to: url, permissions: 0o600)
-    }
-
-    /// The API key to use: `settings.llm.apiKey` when non-empty, else the
-    /// optional `PANGRUPA_API_KEY` environment variable.
-    public func resolveAPIKey(_ settings: AppSettings? = nil) -> String? {
-        let current = settings ?? load()
-        if let key = current.llm.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !key.isEmpty
-        {
-            return key
-        }
-        if let env = environment["PANGRUPA_API_KEY"],
-            !env.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        {
-            return env.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return nil
     }
 }

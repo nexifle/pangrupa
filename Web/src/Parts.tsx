@@ -1,9 +1,12 @@
 import { useRef, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate, useRouteContext } from '@tanstack/react-router'
+import { useMutation } from '@tanstack/react-query'
+import { readArchive } from './runtime/portable'
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
 import {
   Add01Icon,
+  FolderOpenIcon,
   CubeIcon,
   Search01Icon,
   Settings01Icon,
@@ -67,6 +70,14 @@ export function Parts({
   setFilter: (value: string) => void
 }) {
   const results = projects.filter((p) => p.name.toLowerCase().includes(filter.toLowerCase()))
+  const { runtime, queryClient } = useRouteContext({ from: '__root__' })
+  const navigate = useNavigate()
+  const picker = useRef<HTMLInputElement>(null)
+  const load = useMutation({
+    gcTime: 0,
+    mutationFn: async (file: File) => runtime.projects.import(await readArchive(file)),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+  })
   return (
     <section
       className={`flex flex-col px-3 ${chat ? 'h-navigator shrink-0 border-b border-border' : 'min-h-0 flex-1'}`}
@@ -74,6 +85,34 @@ export function Parts({
       <header className="flex h-header shrink-0 items-center gap-2">
         <h2 className="grow px-0.5 font-bold">Pangrupa</h2>
         <div className="capsule">
+          <input
+            type="file"
+            hidden
+            ref={picker}
+            aria-label="Project file"
+            accept=".json"
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (file)
+                load.mutate(file, {
+                  onSuccess: (project) => {
+                    setFilter('')
+                    panel({ selected: '' })
+                    void navigate({ to: '/projects/$projectId', params: { projectId: project.id } })
+                  },
+                })
+            }}
+          />
+          <button
+            className="tool"
+            aria-label="Import project"
+            title="Import project"
+            disabled={load.isPending}
+            onClick={() => picker.current?.click()}
+          >
+            <Icon icon={FolderOpenIcon} size={17} />
+          </button>
           <Link
             to="/"
             aria-label="New part"
@@ -132,6 +171,11 @@ export function Parts({
           {projects.length} · Stored {storage === 'on this computer' ? 'locally' : storage}
         </span>
       </div>
+      {load.error && (
+        <p role="alert" className="p-1 text-danger">
+          {load.error.message}
+        </p>
+      )}
       {!results.length && (
         <p className="p-1 text-muted-foreground">
           {projects.length ? 'No matching parts.' : 'No parts yet.'}

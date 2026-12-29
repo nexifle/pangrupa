@@ -23,10 +23,52 @@ export interface Project {
   updatedAt: number
 }
 export type Draft = Pick<Project, 'name' | 'script'> & Partial<Pick<Project, 'id' | 'updatedAt'>>
+export interface Attachment {
+  name: string
+  mime: string
+  data: string
+}
+export interface Message {
+  role: 'assistant' | 'user'
+  text: string
+  attachments?: Attachment[]
+}
+export interface Turn {
+  projectId: string
+  jobId: string
+  message: string
+  attachments?: Attachment[]
+}
+export interface Job extends Turn {
+  sequence: number
+  state: 'running' | 'completed' | 'failed' | 'cancelled'
+  reply: string
+  error?: string
+  phase?: string
+  recorded?: boolean
+}
+export interface History {
+  messages: Message[]
+  references?: Attachment[]
+  job?: Job
+}
+export interface Archive extends Pick<Project, 'name' | 'schemaVersion' | 'script'> {
+  messages: Message[]
+  references: Attachment[]
+}
+export interface Jobs {
+  start(turn: Turn & { updatedAt: number }): Promise<Job>
+  status(jobId: string): Promise<Job>
+  cancel(jobId: string): Promise<Job>
+  watch(listener: (job: Job) => void): () => void
+}
 export interface ProjectService {
   list(): Promise<Project[]>
   read(id: string): Promise<Project>
   save(draft: Draft): Promise<Project>
+  history(id: string): Promise<History>
+  export(id: string): Promise<Archive>
+  import(archive: Archive): Promise<Project>
 }
 export interface FileService {
   stl(modelId: string): Promise<Blob>
@@ -42,7 +84,10 @@ export const providers = {
 }
 export type Provider = keyof typeof providers
 export interface Configuration {
-  provider: Provider
+  provider: Provider | 'acp'
+  acpAgentID?: string
+  remember?: boolean
+  confirmDestination?: boolean
   baseURL: string
   model: string
   visionModel: string
@@ -53,11 +98,16 @@ export function defaults(provider: Provider): Configuration {
 }
 export interface Status extends Configuration {
   hasKey: boolean
+  profiles?: { id: string; name: string }[]
+  storage?: 'none' | 'secure' | 'session' | 'environment'
+  secureAvailable?: boolean
+  migrationPending?: boolean
 }
 // Undefined keeps an existing key only for the same destination. Empty string removes it.
 export interface SettingsService {
   read(): Promise<Status>
   save(config: Configuration, apiKey?: string, password?: string): Promise<void>
+  migrate?(): Promise<void>
 }
 export interface CredentialService {
   session: string
@@ -68,8 +118,11 @@ export interface CredentialService {
   }
 }
 export interface AIService {
-  test(config: Configuration, apiKey?: string): Promise<void>
-  send?(projectId: string, prompt: string): Promise<string>
+  test(
+    config: Configuration,
+    apiKey?: string,
+  ): Promise<{ models: string[]; vision: 'supported' | 'unsupported' | 'unknown' } | void>
+  jobs?: Jobs
 }
 export interface Runtime {
   projects: ProjectService
