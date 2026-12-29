@@ -301,4 +301,4 @@ Pangrupa dibuat berdasarkan **[mnft](https://github.com/nanassound/mnft)** karya
 
 Pangrupa dirilis dengan **[Lisensi MIT](LICENSE)**.
 
-Proyek ini dikembangkan berdasarkan [mnft](https://github.com/nanassound/mnft) (Apache License 2.0) dan menyertakan komponen pihak ketiga dengan lisensinya masing-masing: [Manifold](Sources/CManifold/manifold/LICENSE) (Apache License 2.0), [Inter](Sources/PangrupaDesign/Resources/Fonts/OFL.txt) (SIL Open Font License 1.1), dan [Hugeicons](Sources/PangrupaDesign/Resources/Hugeicons-LICENSE.txt) (MIT License).
+Proyek ini dikembangkan berdasarkan [mnft](https://github.com/nanassound/mnft) (Apache License 2.0) dan menyertakan komponen pihak ketiga dengan lisensinya masing-masing: [Manifold](Sources/CManifold/manifold/LICENSE) (Apache License 2.0), [Inter](Sources/PangrupaDesign/Resources/Fonts/OFL.txt) (SIL Open Font License 1.1), dan [Hugeicons](Sources/PangrupaDesign/Resources/Hugeicons-LICENSE.txt) (MIT License). Rincian atribusi tersedia di [NOTICE](NOTICE).

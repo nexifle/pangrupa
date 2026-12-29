@@ -1,0 +1,48 @@
+Pangrupa
+Copyright (c) 2026 Nexifle Labs
+
+This repository is licensed under the MIT License (see LICENSE).
+
+================================================================================
+Upstream Attribution
+================================================================================
+
+mnft
+Repository: https://github.com/nanassound/mnft
+Author: Nanas Sound (https://www.nanas.ee)
+License: Apache License, Version 2.0
+         (https://www.apache.org/licenses/LICENSE-2.0)
+
+Pangrupa's chat-to-CAD workflow, multi-provider LLM client design, turn and
+automatic repair pipeline, append-only journal storage pattern, STL
+reverse-engineering flow, and prompt skill layout were based on and adapted
+from mnft. Pangrupa is a separate Swift implementation with its own scripting
+language (.pgs), geometry layer, in-process Manifold CSG integration, and
+cross-platform desktop interface.
+
+================================================================================
+Bundled Third-Party Components
+================================================================================
+
+Manifold (v3.5.5)
+Location: Sources/CManifold/manifold
+Repository: https://github.com/elalish/manifold
+Copyright 2021 The Manifold Authors.
+License: Apache License, Version 2.0
+         (see Sources/CManifold/manifold/LICENSE)
+
+Inter (UI Typeface)
+Location: Sources/PangrupaDesign/Resources/Fonts
+Repository: https://github.com/rsms/inter
+Copyright 2020 The Inter Project Authors
+License: SIL Open Font License, Version 1.1
+         (see Sources/PangrupaDesign/Resources/Fonts/OFL.txt)
+
+Hugeicons (UI Iconography)
+Website: https://hugeicons.com/
+Copyright (c) 2025 Hugeicons
+License: MIT License
+         (see Sources/PangrupaDesign/Resources/Hugeicons-LICENSE.txt)
+
+For external Swift Package dependencies (direct and transitive) and system
+libraries, see the "Credits and third-party libraries" section in README.md.

@@ -301,4 +301,4 @@ Pangrupa is built based on **[mnft](https://github.com/nanassound/mnft)** by [Na
 
 Pangrupa is licensed under the **[MIT License](LICENSE)**.
 
-Pangrupa is derived from [mnft](https://github.com/nanassound/mnft) (Apache License 2.0) and bundles third-party components under their own respective licenses: [Manifold](Sources/CManifold/manifold/LICENSE) (Apache License 2.0), [Inter](Sources/PangrupaDesign/Resources/Fonts/OFL.txt) (SIL Open Font License 1.1), and [Hugeicons](Sources/PangrupaDesign/Resources/Hugeicons-LICENSE.txt) (MIT License).
+Pangrupa is derived from [mnft](https://github.com/nanassound/mnft) (Apache License 2.0) and bundles third-party components under their own respective licenses: [Manifold](Sources/CManifold/manifold/LICENSE) (Apache License 2.0), [Inter](Sources/PangrupaDesign/Resources/Fonts/OFL.txt) (SIL Open Font License 1.1), and [Hugeicons](Sources/PangrupaDesign/Resources/Hugeicons-LICENSE.txt) (MIT License). See [NOTICE](NOTICE) for attribution details.
