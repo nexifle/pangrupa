@@ -224,6 +224,84 @@ final class InteractionTests: XCTestCase {
         }
     }
 
+    func testDeskGuidesStayAttachedWithoutOverlap() {
+        let box = BBox(min: Vec3(-500, -220, 0), max: Vec3(500, 220, 740))
+        let guides: [Guide] = [
+            Guides.dimension(from: Vec3(310, -200, 16), to: Vec3(310, -200, 241), shift: Vec3(-35, 0, 0)),
+            Guides.dimension(from: Vec3(310, -200, 257), to: Vec3(310, -200, 482), shift: Vec3(-35, 0, 0)),
+            Guides.dimension(from: Vec3(310, -200, 498), to: Vec3(310, -200, 723), shift: Vec3(-35, 0, 0)),
+            Guides.dimension(from: Vec3(310, -200, 16), to: Vec3(495, -200, 16), shift: Vec3(0, -35, 0)),
+            Guides.dimension(from: Vec3(310, -200, 498), to: Vec3(475, -200, 498), shift: Vec3(0, -35, 0)),
+            Guides.dimension(from: Vec3(495, -200, 16), to: Vec3(495, 200, 16), shift: Vec3(-35, 0, 0)),
+        ] + Guides.dimensions(for: box, offset: 40)
+
+        let cameras: [(String, OrbitCamera)] = [
+            ("high-angle", OrbitCamera(azimuthDegrees: -65, elevationDegrees: 48, zoom: 1.05, projection: .perspective)),
+            ("mid-angle", OrbitCamera(azimuthDegrees: -60, elevationDegrees: 22, zoom: 1.15, projection: .perspective)),
+            ("default-iso", OrbitCamera(azimuthDegrees: 35, elevationDegrees: 25, zoom: 1.0, projection: .perspective)),
+            ("parallel", OrbitCamera(azimuthDegrees: -55, elevationDegrees: 28, zoom: 1.0, projection: .parallel)),
+        ]
+
+        for (name, camera) in cameras {
+            let proj = ProjectionCamera(camera: camera, box: box, width: 600, height: 800)
+            let result = GuideLayout.build(
+                guides: guides,
+                camera: proj,
+                box: box,
+                widthPt: 600,
+                heightPt: 800,
+                displayScale: 1.0,
+                measureLabel: { text in (Double(text.count) * 6.8, 12.0) }
+            )
+            XCTAssertEqual(result.labels.count, 9, "All 9 desk labels should be placed for \(name)")
+
+            // Zero pairwise overlaps.
+            for i in 0..<result.labels.count {
+                let a = result.labels[i]
+                let ra = GuideLayout.Rect(
+                    minX: a.x - a.width * 0.5 - 2,
+                    minY: a.y - a.height * 0.5 - 2,
+                    maxX: a.x + a.width * 0.5 + 2,
+                    maxY: a.y + a.height * 0.5 + 2
+                )
+                for j in (i + 1)..<result.labels.count {
+                    let b = result.labels[j]
+                    let rb = GuideLayout.Rect(
+                        minX: b.x - b.width * 0.5 - 2,
+                        minY: b.y - b.height * 0.5 - 2,
+                        maxX: b.x + b.width * 0.5 + 2,
+                        maxY: b.y + b.height * 0.5 + 2
+                    )
+                    XCTAssertFalse(ra.intersects(rb), "Labels \(a.text) and \(b.text) overlap in \(name)")
+                }
+            }
+
+            let hasLeaderStroke = result.strokes.contains { $0.kind == .leader }
+            var anyHasLeader = false
+            for label in result.labels {
+                let dist = hypot(label.x - label.anchorX, label.y - label.anchorY)
+                XCTAssertLessThanOrEqual(
+                    dist, 80.0,
+                    "Label \(label.text) drifted \(dist) pt from anchor in \(name)"
+                )
+                if !label.isInline {
+                    let ux = (label.anchorX - label.x) / max(1e-6, dist)
+                    let uy = (label.anchorY - label.y) / max(1e-6, dist)
+                    let ex = abs(ux) > 1e-6 ? (label.width * 0.5 + 4.0) / abs(ux) : .infinity
+                    let ey = abs(uy) > 1e-6 ? (label.height * 0.5 + 3.0) / abs(uy) : .infinity
+                    let edgeDist = min(ex, ey)
+                    if dist > edgeDist + 2.5 {
+                        XCTAssertTrue(label.hasLeader, "Off-line label \(label.text) missing leader in \(name)")
+                        anyHasLeader = true
+                    }
+                }
+            }
+            if anyHasLeader {
+                XCTAssertTrue(hasLeaderStroke, "Expected .leader stroke when labels report hasLeader in \(name)")
+            }
+        }
+    }
+
     #if canImport(Gtk)
     func testGLGuidesBuildGeometryAcrossCameraPoses() {
         let box = BBox(min: Vec3(-10, -10, -10), max: Vec3(10, 10, 10))
