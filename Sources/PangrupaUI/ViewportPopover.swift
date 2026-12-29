@@ -165,6 +165,16 @@ private struct PopoverHost<Content: View>: View {
         }
         return widget
     }
+
+    func commit<Backend: BaseAppBackend>(
+        _ widget: Backend.Widget, children: any ViewGraphNodeChildren,
+        layout: ViewLayoutResult, environment: EnvironmentValues, backend: Backend
+    ) {
+        defaultCommit(widget, children: children, layout: layout, environment: environment, backend: backend)
+        if let root = widget as? Gtk.Widget {
+            NativePopover.sync(root.widgetPointer, menu: menu, model: model)
+        }
+    }
 }
 @MainActor
 private enum NativePopover {
@@ -175,8 +185,8 @@ private enum NativePopover {
         let c = Metrics.easeOut
         let timing = "\(Metrics.panelFadeDuration)s cubic-bezier(\(c.x1), \(c.y1), \(c.x2), \(c.y2))"
         provider.loadCss(from: """
-            .pangrupa-menu { opacity: 0; transform: scale(0.95); transform-origin: 30% 12%; }
-            .pangrupa-menu.export { transform-origin: 82% 0%; }
+            .pangrupa-menu { opacity: 0; transform: scale(0.95); transform-origin: 50% 0%; }
+            .pangrupa-menu.export { transform-origin: 85% 0%; }
             .pangrupa-menu.open { opacity: 1; transform: scale(1); }
             .pangrupa-menu.motion { transition: opacity \(timing), transform \(timing); }
             """)
@@ -185,24 +195,10 @@ private enum NativePopover {
 
     static func install(_ widget: UnsafeMutablePointer<GtkWidget>, menu: InteractionState.DockState.Menu, model: AppModel) {
         _ = style
-        gtk_widget_add_css_class(widget, "pangrupa-menu")
-        if menu == .export { gtk_widget_add_css_class(widget, "export") }
         let source = model.interaction.menu
-        // The publication is synchronous. Stop picking and focus traversal now,
-        // even while GTK is still drawing the last frames of the exit.
         let update = { [weak model] in
             guard let model else { return }
-            let isOpen = model.interaction.menu.wrappedValue == menu
-            if !isOpen, let root = gtk_widget_get_root(widget),
-               let focus = gtk_root_get_focus(root), gtk_widget_is_ancestor(focus, widget) != 0 {
-                gtk_root_set_focus(root, nil)
-            }
-            gtk_widget_set_can_target(widget, isOpen ? 1 : 0)
-            gtk_widget_set_can_focus(widget, isOpen ? 1 : 0)
-            if animatedModel === model { gtk_widget_add_css_class(widget, "motion") }
-            else { gtk_widget_remove_css_class(widget, "motion") }
-            if isOpen { gtk_widget_add_css_class(widget, "open") }
-            else { gtk_widget_remove_css_class(widget, "open") }
+            NativePopover.sync(widget, menu: menu, model: model)
         }
         update()
         let observation = source.didChange.observe(with: update)
@@ -210,6 +206,70 @@ private enum NativePopover {
         g_object_set_data_full(object, "pangrupa-menu", Unmanaged.passRetained(observation).toOpaque()) { data in
             if let data { Unmanaged<SwiftCrossUI.Cancellable>.fromOpaque(data).release() }
         }
+    }
+
+    // Apply opacity and transform directly onto the glass card widget itself so
+    // GTK4 does not create a parent backdrop root that disables blur mid-transition.
+    static func sync(
+        _ root: UnsafeMutablePointer<GtkWidget>,
+        menu: InteractionState.DockState.Menu,
+        model: AppModel
+    ) {
+        _ = style
+        let isOpen = model.interaction.menu.wrappedValue == menu
+        if !isOpen, let windowRoot = gtk_widget_get_root(root),
+           let focus = gtk_root_get_focus(windowRoot), gtk_widget_is_ancestor(focus, root) != 0 {
+            gtk_root_set_focus(windowRoot, nil)
+        }
+        gtk_widget_set_can_target(root, isOpen ? 1 : 0)
+        gtk_widget_set_can_focus(root, isOpen ? 1 : 0)
+
+        let target = glassTarget(in: root) ?? (WorkspaceBackdrop.supported ? nil : root)
+        if target != root, gtk_widget_has_css_class(root, "pangrupa-menu") != 0 {
+            gtk_widget_remove_css_class(root, "pangrupa-menu")
+            gtk_widget_remove_css_class(root, "open")
+            gtk_widget_remove_css_class(root, "motion")
+        }
+        guard let target else { return }
+        if gtk_widget_has_css_class(target, "pangrupa-menu") == 0 {
+            gtk_widget_add_css_class(target, "pangrupa-menu")
+        }
+        if menu == .export, gtk_widget_has_css_class(target, "export") == 0 {
+            gtk_widget_add_css_class(target, "export")
+        }
+        if animatedModel === model {
+            if gtk_widget_has_css_class(target, "motion") == 0 {
+                gtk_widget_add_css_class(target, "motion")
+            }
+        } else if gtk_widget_has_css_class(target, "motion") != 0 {
+            gtk_widget_remove_css_class(target, "motion")
+        }
+        if isOpen {
+            if gtk_widget_has_css_class(target, "open") == 0 {
+                gtk_widget_add_css_class(target, "open")
+            }
+        } else if gtk_widget_has_css_class(target, "open") != 0 {
+            gtk_widget_remove_css_class(target, "open")
+        }
+    }
+
+    private static func glassTarget(
+        in root: UnsafeMutablePointer<GtkWidget>,
+        depth: Int = 0
+    ) -> UnsafeMutablePointer<GtkWidget>? {
+        let className = "pangrupa-glass-\(UILayout.panelRadius)"
+        if gtk_widget_has_css_class(root, className) != 0 {
+            return root
+        }
+        guard depth < 8 else { return nil }
+        var child = gtk_widget_get_first_child(root)
+        while let current = child {
+            if let found = glassTarget(in: current, depth: depth + 1) {
+                return found
+            }
+            child = gtk_widget_get_next_sibling(current)
+        }
+        return nil
     }
 }
 #else

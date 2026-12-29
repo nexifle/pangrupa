@@ -47,7 +47,9 @@ enum ScrollFocus {
         /// takes the keyboard.
         static func refresh(_ scrolled: Gtk.ScrolledWindow) {
             let holds = holdsControl(scrolled.widgetPointer)
-            gtk_widget_set_can_focus(scrolled.widgetPointer, holds ? 1 : 0)
+            if (gtk_widget_get_can_focus(scrolled.widgetPointer) != 0) != holds {
+                gtk_widget_set_can_focus(scrolled.widgetPointer, holds ? 1 : 0)
+            }
         }
 
         /// `true` when a widget below `widget` is a control the keyboard should

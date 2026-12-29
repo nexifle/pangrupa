@@ -16,10 +16,9 @@ struct SidebarPanel: View {
                 let sessions = model.filteredSessions
                 VStack(spacing: 0) {
                     HStack(spacing: 8) {
-                        Text("Parts").textStyle(Typography.label, model.surface.muted)
+                        FastText("Parts", style: Typography.label, color: model.surface.muted)
                         Spacer(minLength: 0)
-                        Text("\(sessions.count) · Stored locally")
-                            .textStyle(Typography.caption, model.surface.muted)
+                        FastText("\(sessions.count) · Stored locally", style: Typography.caption, color: model.surface.muted)
                     }
                     .padding(.horizontal, 17)
                     .frame(maxWidth: .infinity, minHeight: 33, maxHeight: 33)
@@ -33,12 +32,10 @@ struct SidebarPanel: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Button(action: { model.openOverlay(.about) }) {
-                Text(UIText.appName)
-                    .textStyle(Typography.label, model.surface.text)
+            PlainButton(action: { model.openOverlay(.about) }) {
+                FastText(UIText.appName, style: Typography.label, color: model.surface.text)
                     .padding(.leading, 3)
             }
-            .buttonStyle(.plain)
             .pointerMotionTrigger(model)
             .help(UIText.about)
             Spacer(minLength: 0)
@@ -92,12 +89,15 @@ struct SidebarPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
     private var emptyList: some View {
-        Text(model.sessions.isEmpty ? UIText.noParts : UIText.noMatches)
-            .textStyle(Typography.bodySmall, model.surface.muted)
-            .lineLimit(2)
-            .padding(.horizontal, UILayout.pad4)
-            .padding(.top, UILayout.pad8)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        FastText(
+            model.sessions.isEmpty ? UIText.noParts : UIText.noMatches,
+            style: Typography.bodySmall,
+            color: model.surface.muted,
+            lineLimit: 2
+        )
+        .padding(.horizontal, UILayout.pad4)
+        .padding(.top, UILayout.pad8)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -125,17 +125,13 @@ struct PartRow: View {
     private var isActive: Bool { model.currentSessionID == session.id }
 
     var body: some View {
-        Button(action: { model.selectSession(session.id) }) {
+        PlainButton(action: { model.selectSession(session.id) }) {
             HStack(spacing: 9) {
                 PartThumbnail(model: model, session: session, radius: UILayout.innerRadius(
                     outer: Double(Self.radius), padding: Double(Self.inset), standalone: 16.5))
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(model.partTitle(session))
-                        .textStyle(Typography.label, model.surface.text)
-                        .lineLimit(1)
-                    Text(model.relativeTime(session.updatedAt))
-                        .textStyle(Typography.caption, model.surface.muted)
-                        .lineLimit(1)
+                    FastText(model.partTitle(session), style: Typography.label, color: model.surface.text, lineLimit: 1)
+                    FastText(model.relativeTime(session.updatedAt), style: Typography.caption, color: model.surface.muted, lineLimit: 1)
                 }
                 Spacer(minLength: 0)
             }
@@ -145,7 +141,6 @@ struct PartRow: View {
                 PanelFill(fill: isActive ? model.workspaceSelection : Color.clear, radius: Self.radius)
             )
         }
-        .buttonStyle(.plain)
         .help(model.partTitle(session))
     }
 }

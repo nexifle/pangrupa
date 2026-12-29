@@ -15,16 +15,12 @@ struct TopBar: View {
                 .workspaceCapsule(model)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(model.currentTitle)
-                    .textStyle(Typography.button, model.surface.text)
-                    .lineLimit(1)
+                FastText(model.currentTitle, style: Typography.button, color: model.surface.text, lineLimit: 1)
                     .help(model.currentTitle)
                 if !model.chatVisible, let notice = model.notice {
-                    Text(notice).textStyle(Typography.caption, model.surface.text).lineLimit(1).help(notice)
+                    FastText(notice, style: Typography.caption, color: model.surface.text, lineLimit: 1).help(notice)
                 } else if let figures = model.model?.mesh, figures.isComplete {
-                    Text(Display.bbox(figures))
-                        .textStyle(Typography.caption, model.surface.muted)
-                        .lineLimit(1)
+                    FastText(Display.bbox(figures), style: Typography.caption, color: model.surface.muted, lineLimit: 1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -50,15 +46,15 @@ struct TopBar: View {
     }
 
     private var exportButton: some View {
-        Button(action: { toggleViewportPopover(.export, model: model) }) {
+        PlainButton(action: { toggleViewportPopover(.export, model: model) }) {
             HStack(spacing: UILayout.pad6) {
                 Glyph(model: model, icon: .upload, points: 17, role: .ink)
-                Text(UIText.export).textStyle(Typography.label, model.surface.text).lineLimit(1)
+                FastText(UIText.export, style: Typography.label, color: model.surface.text, lineLimit: 1)
             }
-            .frame(width: 92, height: 38)
+            .frame(width: 84, height: 30)
         }
-        .buttonStyle(.plain)
-        .workspaceFeedback(model, enabled: model.model != nil, inset: UILayout.pad4)
+        .workspaceFeedback(model, enabled: model.model != nil)
+        .padding(UILayout.pad4)
         .workspaceCapsule(model)
         .pointerMotionTrigger(model)
         .disabled(model.model == nil)
@@ -74,11 +70,10 @@ struct WorkspaceTool: View {
     let action: @MainActor @Sendable () -> Void
 
     var body: some View {
-        Button(action: action) {
+        PlainButton(action: action) {
             Glyph(model: model, icon: icon, points: 17, role: .ink)
                 .frame(width: 30, height: 30)
         }
-        .buttonStyle(.plain)
         .workspaceFeedback(model, active: active)
         .pointerMotionTrigger(model)
         .help(label)
@@ -86,22 +81,34 @@ struct WorkspaceTool: View {
 }
 
 /// One translucent tint per control, over the toolbar's shared glass. Hover is
-/// local to this label: no workspace publication, timer or camera invalidation.
+/// handled natively by GTK CSS (`:hover`) on Linux — zero layout pass or timer.
+#if canImport(Gtk)
+import Gtk
+#endif
 private struct WorkspaceFeedback<Content: View>: View {
     let content: Content
     let model: AppModel
     let active: Bool
     let enabled: Bool
     let inset: Int
+    #if !canImport(Gtk)
     @State private var hovering = false
+    #endif
 
     var body: some View {
+        #if canImport(Gtk)
+        content
+            .inspect([.onCreate, .afterUpdate]) { (widget: Gtk.Widget) in
+                WorkspaceHoverSkin.applyClass("pangrupa-hover-tool", active: active, to: widget.widgetPointer)
+            }
+        #else
         content
             .background(PanelFill(
                 fill: active ? model.workspaceSelection : (hovering && enabled ? model.workspaceGroup : Color.clear),
                 ring: hovering && enabled ? model.surface.hairline : nil,
                 radius: UILayout.workspaceToolRadius).padding(inset))
             .onHover { hovering = $0 }
+        #endif
     }
 }
 extension View {
@@ -150,10 +157,8 @@ struct SegmentedChoice: View {
     }
 
     private func segment(_ option: (label: String, value: String)) -> some View {
-        Button(action: { onSelect(option.value) }) {
-            Text(option.label)
-                .textStyle(Typography.buttonSmall, surface.text)
-                .lineLimit(1)
+        PlainButton(action: { onSelect(option.value) }) {
+            FastText(option.label, style: Typography.buttonSmall, color: surface.text, lineLimit: 1)
                 .frame(width: cellWidth, height: Metrics.buttonHeightSmall)
                 .background(
                     PanelFill(
@@ -164,7 +169,6 @@ struct SegmentedChoice: View {
                     )
                 )
         }
-        .buttonStyle(.plain)
         // The neutral selection uses the same keyboard ring as its neighbours.
         .help(option.label)
     }

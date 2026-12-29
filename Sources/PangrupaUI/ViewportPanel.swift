@@ -46,7 +46,7 @@ struct ViewportPanel: View {
                 LocalRegion(source: model.interaction.elapsedSeconds) { runningChip }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(model.workspaceCanvas)
+            .background(SolidFill(model.workspaceCanvas))
     }
 
     // MARK: Canvas
@@ -85,12 +85,8 @@ struct ViewportPanel: View {
         VStack(spacing: UILayout.pad12) {
             Image(model.icons.brand(points: UILayout.emptyEmblem, surface: model.surface))
             VStack(spacing: UILayout.pad4) {
-                Text(UIText.noModel)
-                    .textStyle(Typography.sectionTitle, model.surface.text)
-                    .lineLimit(1)
-                Text(UIText.noModelCaption)
-                    .textStyle(Typography.caption, model.surface.muted)
-                    .lineLimit(1)
+                FastText(UIText.noModel, style: Typography.sectionTitle, color: model.surface.text, lineLimit: 1)
+                FastText(UIText.noModelCaption, style: Typography.caption, color: model.surface.muted, lineLimit: 1)
             }
             if model.sessions.isEmpty {
                 ActionButton(
@@ -119,11 +115,9 @@ struct ViewportPanel: View {
         HStack(spacing: 1) {
             LocalRegion(source: model.interaction.viewOptions) {
                 LocalRegion(source: model.interaction.menu) {
-                    Button(action: { toggleViewportPopover(.view, model: model) }) {
+                    PlainButton(action: { toggleViewportPopover(.view, model: model) }) {
                         HStack(spacing: UILayout.pad6) {
-                            Text(UIText.viewMenu)
-                                .textStyle(Typography.buttonSmall, model.surface.text)
-                                .lineLimit(1)
+                            FastText(UIText.viewMenu, style: Typography.buttonSmall, color: model.surface.text, lineLimit: 1)
                             Glyph(model: model, icon: model.viewMenuOpen ? .chevronUp : .chevronDown, points: 11)
                         }
                         .padding(.leading, toolInset)
@@ -131,7 +125,6 @@ struct ViewportPanel: View {
                         .padding(.trailing, toolInset - 2)
                         .frame(height: 30)
                     }
-                    .buttonStyle(.plain)
                     .workspaceFeedback(model, active: model.viewMenuOpen)
                     .pointerMotionTrigger(model)
                     .help(model.viewMenuOpen ? "" : Display.viewSummary(
@@ -160,14 +153,11 @@ struct ViewportPanel: View {
         help: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Text(title)
-                .textStyle(Typography.buttonSmall, model.surface.text)
-                .lineLimit(1)
+        PlainButton(action: action) {
+            FastText(title, style: Typography.buttonSmall, color: model.surface.text, lineLimit: 1)
                 .padding(.horizontal, toolInset)
                 .frame(height: 30)
         }
-        .buttonStyle(.plain)
         .workspaceFeedback(model, active: active)
         .help(help)
     }
@@ -175,7 +165,7 @@ struct ViewportPanel: View {
     private var viewMenu: some View {
         VStack(alignment: .leading, spacing: UILayout.pad12) {
             VStack(alignment: .leading, spacing: UILayout.pad6) {
-                Text(UIText.faceStyleCaps).textStyle(Typography.sectionLabel, model.surface.text.opacity(0.84)).lineLimit(1)
+                FastText(UIText.faceStyleCaps, style: Typography.sectionLabel, color: model.surface.text.opacity(0.84), lineLimit: 1)
                 HStack(spacing: UILayout.pad4) {
                     viewCell(UIText.faceWireframe, width: UILayout.viewMenuCell2, active: model.faceStyle == .wireframe) {
                         model.setFaceStyle(.wireframe)
@@ -195,7 +185,7 @@ struct ViewportPanel: View {
             }
 
             VStack(alignment: .leading, spacing: UILayout.pad6) {
-                Text(UIText.edgeStyleCaps).textStyle(Typography.sectionLabel, model.surface.text.opacity(0.84)).lineLimit(1)
+                FastText(UIText.edgeStyleCaps, style: Typography.sectionLabel, color: model.surface.text.opacity(0.84), lineLimit: 1)
                 HStack(spacing: UILayout.pad4) {
                     viewCell(UIText.xRay, width: UILayout.viewMenuCell2, active: model.xRay) {
                         model.toggleXRay()
@@ -207,7 +197,7 @@ struct ViewportPanel: View {
             }
 
             VStack(alignment: .leading, spacing: UILayout.pad6) {
-                Text(UIText.cameraCaps).textStyle(Typography.sectionLabel, model.surface.text.opacity(0.84)).lineLimit(1)
+                FastText(UIText.cameraCaps, style: Typography.sectionLabel, color: model.surface.text.opacity(0.84), lineLimit: 1)
                 HStack(spacing: UILayout.pad4) {
                     viewCell(UIText.projPerspective, width: UILayout.viewMenuCell3, active: model.projection == .perspective) {
                         model.setProjection(.perspective)
@@ -222,7 +212,7 @@ struct ViewportPanel: View {
             }
 
             VStack(alignment: .leading, spacing: UILayout.pad6) {
-                Text(UIText.standardViewsCaps).textStyle(Typography.sectionLabel, model.surface.text.opacity(0.84)).lineLimit(1)
+                FastText(UIText.standardViewsCaps, style: Typography.sectionLabel, color: model.surface.text.opacity(0.84), lineLimit: 1)
                 HStack(spacing: UILayout.pad4) {
                     viewCell(UIText.viewIso, width: UILayout.viewMenuCell3, active: model.activeStandardView == .iso) {
                         model.applyStandardView(.iso)
@@ -327,9 +317,7 @@ struct ViewportPanel: View {
                 WorkspaceTool(model: model, icon: .minus, label: UIText.zoomOut) {
                     model.zoom(by: 1 / 1.16)
                 }
-                Text("\(model.interaction.dock.wrappedValue.zoomPercent)%")
-                    .textStyle(Typography.caption, model.surface.text)
-                    .lineLimit(1)
+                FastText("\(model.interaction.dock.wrappedValue.zoomPercent)%", style: Typography.caption, color: model.surface.text, lineLimit: 1)
                     .frame(width: 44)
                 WorkspaceTool(model: model, icon: .plus, label: UIText.zoomIn) {
                     model.zoom(by: 1.16)
@@ -379,15 +367,32 @@ struct ViewportPanel: View {
     }
 }
 
+#if canImport(Gtk)
+import Gtk
+#endif
+
 private struct ViewOption: View {
     let model: AppModel
     let title: String
     let width: Double
     let active: Bool
     let action: () -> Void
+    #if !canImport(Gtk)
     @State private var hovering = false
+    #endif
 
     var body: some View {
+        #if canImport(Gtk)
+        PlainButton(action: action) {
+            FastText(title, style: Typography.buttonSmall, color: active ? model.surface.onAccent : model.surface.text, lineLimit: 1)
+                .frame(width: width, height: Metrics.buttonHeightSmall)
+        }
+        .inspect([.onCreate, .afterUpdate]) { (widget: Gtk.Widget) in
+            WorkspaceHoverSkin.applyClass("pangrupa-hover-viewopt", active: active, to: widget.widgetPointer)
+        }
+        .inkFillFocusRing(when: active)
+        .help(title)
+        #else
         Button(action: action) {
             Text(title)
                 .textStyle(Typography.buttonSmall, active ? model.surface.onAccent : model.surface.text)
@@ -409,6 +414,7 @@ private struct ViewOption: View {
         .onHover { hovering = $0 }
         .inkFillFocusRing(when: active)
         .help(title)
+        #endif
     }
 }
 
@@ -418,9 +424,28 @@ struct ExportMenuRow: View {
     let model: AppModel
     let option: ExportOption
     let action: () -> Void
+    #if !canImport(Gtk)
     @State private var hovering = false
+    #endif
 
     var body: some View {
+        #if canImport(Gtk)
+        PlainButton(action: action) {
+            HStack(spacing: UILayout.pad8) {
+                Glyph(model: model, icon: .download, points: 14, role: .muted)
+                FastText(option.title, style: Typography.bodySmall, color: option.available ? model.surface.text : model.surface.muted, lineLimit: 1)
+                Spacer(minLength: UILayout.pad8)
+                FastText(option.available ? option.fileName : UIText.missingFile, style: Typography.monoStats, color: model.surface.text.opacity(0.84), tabular: true, lineLimit: 1)
+            }
+            .padding(.horizontal, UILayout.pad8)
+            .frame(maxWidth: .infinity, minHeight: UILayout.codeHeaderHeight, alignment: .leading)
+        }
+        .disabled(!option.available)
+        .inspect([.onCreate, .afterUpdate]) { (widget: Gtk.Widget) in
+            WorkspaceHoverSkin.applyClass("pangrupa-hover-export", to: widget.widgetPointer)
+        }
+        .help(option.available ? "\(UIText.save) \(option.fileName)" : UIText.missingFile)
+        #else
         Button(action: action) {
             HStack(spacing: UILayout.pad8) {
                 Glyph(model: model, icon: .download, points: 14, role: .muted)
@@ -445,5 +470,6 @@ struct ExportMenuRow: View {
         .disabled(!option.available)
         .onHover { hovering = $0 }
         .help(option.available ? "\(UIText.save) \(option.fileName)" : UIText.missingFile)
+        #endif
     }
 }

@@ -46,7 +46,7 @@ struct SettingsSheet: View {
         .onSubmit { model.saveSettings() }
         // The keyboard must land on the sheet, not on the composer behind the
         // scrim: a keystroke meant for a field here would edit the chat draft.
-        .sheetFocused()
+        .sheetFocused(active: model.overlay == .settings)
     }
 
     // MARK: Sizes
@@ -83,14 +83,10 @@ struct SettingsSheet: View {
     private var header: some View {
         HStack(spacing: UILayout.pad12) {
             Glyph(model: model, icon: .gear, points: 20, role: .muted)
-            Text(UIText.settings)
-                .textStyle(Typography.sectionTitle, model.surface.text)
-                .lineLimit(1)
+            FastText(UIText.settings, style: Typography.sectionTitle, color: model.surface.text, lineLimit: 1)
                 .help(UIText.settingsSubtitle)
             Spacer(minLength: UILayout.pad8)
-            Text(model.settingsDraft.providerSummary)
-                .textStyle(Typography.bodySmall, model.surface.muted)
-                .lineLimit(1)
+            FastText(model.settingsDraft.providerSummary, style: Typography.bodySmall, color: model.surface.muted, lineLimit: 1)
                 .help(model.settingsDraft.providerSummary)
             IconButton(
                 model: model,
@@ -113,8 +109,7 @@ struct SettingsSheet: View {
 
     private var providerColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(UIText.sectionProvider)
-                .textStyle(Typography.label, model.surface.muted)
+            FastText(UIText.sectionProvider, style: Typography.label, color: model.surface.muted)
             SegmentedChoice(
                 surface: model.surface,
                 columnWidth: columnWidth,
@@ -125,9 +120,7 @@ struct SettingsSheet: View {
                 }
             )
             if let error = model.settingsErrors[.provider] {
-                Text(error)
-                    .textStyle(Typography.fieldMessage, model.surface.danger)
-                    .lineLimit(2)
+                FastText(error, style: Typography.fieldMessage, color: model.surface.danger, lineLimit: 2)
             }
             if model.settingsDraft.usesACP {
                 acpRows
@@ -184,9 +177,7 @@ struct SettingsSheet: View {
         VStack(alignment: .leading, spacing: UILayout.pad8) {
             HStack(spacing: UILayout.pad8) {
                 Glyph(model: model, icon: .eye, points: 16, role: .muted)
-                Text(UIText.fieldSeparateVisionModel)
-                    .textStyle(SettingsStyle.label, model.surface.text)
-                    .lineLimit(1)
+                FastText(UIText.fieldSeparateVisionModel, style: SettingsStyle.label, color: model.surface.text, lineLimit: 1)
                     .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: UILayout.pad4)
                 FieldToggle(
@@ -199,8 +190,7 @@ struct SettingsSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .help(UIText.fieldSeparateVisionModelHint)
             if !model.settingsDraft.separateVisionModel {
-                Text(UIText.fieldVisionUsesPrimary)
-                    .textStyle(Typography.caption, model.surface.muted)
+                FastText(UIText.fieldVisionUsesPrimary, style: Typography.caption, color: model.surface.muted)
                     .padding(.leading, 24)
             }
             hairline.opacity(0.55)
@@ -301,21 +291,15 @@ struct SettingsSheet: View {
                 // The record describes the saved configuration; once the draft
                 // leaves it, showing the old verdict would be a lie. Hide it and
                 // say why, until the user saves.
-                Text(UIText.visionStaleDraft)
-                    .textStyle(Typography.fieldMessage, model.surface.muted)
-                    .lineLimit(1)
+                FastText(UIText.visionStaleDraft, style: Typography.fieldMessage, color: model.surface.muted, lineLimit: 1)
             } else {
                 HStack(spacing: UILayout.pad6) {
                     PanelFill(fill: visionStatusColour, radius: 3)
                         .frame(width: 6, height: 6)
-                    Text(visionStatusLabel)
-                        .textStyle(SettingsStyle.label, model.surface.text)
-                        .lineLimit(1)
+                    FastText(visionStatusLabel, style: SettingsStyle.label, color: model.surface.text, lineLimit: 1)
                         .fixedSize(horizontal: true, vertical: false)
                     if let source = visionSourceLabel {
-                        Text(source)
-                            .textStyle(Typography.fieldMessage, model.surface.muted)
-                            .lineLimit(1)
+                        FastText(source, style: Typography.fieldMessage, color: model.surface.muted, lineLimit: 1)
                     }
                     Spacer(minLength: 0)
                 }
@@ -323,9 +307,7 @@ struct SettingsSheet: View {
                     !model.settingsDraft.usesACP,
                     !model.settingsDraft.separateVisionModel
                 {
-                    Text(UIText.visionSuggestSeparate)
-                        .textStyle(Typography.caption, model.surface.muted)
-                        .lineLimit(2)
+                    FastText(UIText.visionSuggestSeparate, style: Typography.caption, color: model.surface.muted, lineLimit: 2)
                 }
             }
             visionActions
@@ -339,9 +321,7 @@ struct SettingsSheet: View {
             // The warning takes its own line and the buttons theirs: beside the
             // text they were squeezed into "Se…" and "…".
             VStack(alignment: .leading, spacing: UILayout.pad6) {
-                Text(UIText.visionTestWarning)
-                    .textStyle(Typography.fieldMessage, model.surface.muted)
-                    .lineLimit(1)
+                FastText(UIText.visionTestWarning, style: Typography.fieldMessage, color: model.surface.muted, lineLimit: 1)
                     .fixedSize(horizontal: true, vertical: false)
                 HStack(spacing: UILayout.pad6) {
                     ActionButton(
@@ -443,27 +423,21 @@ struct SettingsSheet: View {
                 }
             }
             HStack(spacing: UILayout.pad12) {
-                Button(action: { model.updateSettingsDraft { _ = $0.addAgent() } }) {
+                PlainButton(action: { model.updateSettingsDraft { _ = $0.addAgent() } }) {
                     HStack(spacing: UILayout.pad6) {
                         Glyph(model: model, icon: .plus, points: 13, role: .muted)
-                        Text(UIText.acpAddAgent)
-                            .textStyle(Typography.buttonSmall, model.surface.text)
-                            .lineLimit(1)
+                        FastText(UIText.acpAddAgent, style: Typography.buttonSmall, color: model.surface.text, lineLimit: 1)
                         Spacer(minLength: UILayout.pad4)
                     }
                     .frame(
                         minWidth: addAgentWidth, maxWidth: addAgentWidth,
                         minHeight: UILayout.rowCompact, alignment: .leading)
                 }
-                .buttonStyle(.plain)
                 .help(UIText.acpAddAgent)
                 if model.settingsDraft.acpAgents.count > 1 {
-                    Button(action: { model.updateSettingsDraft { $0.removeAgent($0.acpAgentID) } }) {
-                        Text(UIText.acpRemoveAgent)
-                            .textStyle(Typography.buttonSmall, model.surface.muted)
-                            .lineLimit(1)
+                    PlainButton(action: { model.updateSettingsDraft { $0.removeAgent($0.acpAgentID) } }) {
+                        FastText(UIText.acpRemoveAgent, style: Typography.buttonSmall, color: model.surface.muted, lineLimit: 1)
                     }
-                    .buttonStyle(.plain)
                     .help(UIText.acpRemoveAgent)
                 }
             }
@@ -478,7 +452,7 @@ struct SettingsSheet: View {
     private var acpPicker: some View {
         VStack(spacing: UILayout.pad6) {
             ForEach(model.settingsDraft.acpAgents, id: \.id) { profile in
-                Button(action: {
+                PlainButton(action: {
                     model.updateSettingsDraft { $0.selectAgent(profile.id) }
                 }) {
                     HStack(spacing: UILayout.pad8) {
@@ -488,13 +462,8 @@ struct SettingsSheet: View {
                             points: 13,
                             role: profile.id == model.settingsDraft.acpAgentID ? .ink : .muted)
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(profile.displayName)
-                                .textStyle(Typography.bodySmall, model.surface.text)
-                                .lineLimit(1)
-                            Text(profile.command)
-                                .font(.token(Typography.monoStats))
-                                .foregroundColor(model.surface.muted)
-                                .lineLimit(1)
+                            FastText(profile.displayName, style: Typography.bodySmall, color: model.surface.text, lineLimit: 1)
+                            FastText(profile.command, style: Typography.monoStats, color: model.surface.muted, lineLimit: 1)
                         }
                         Spacer(minLength: UILayout.pad4)
                     }
@@ -510,7 +479,6 @@ struct SettingsSheet: View {
                         )
                     )
                 }
-                .buttonStyle(.plain)
                 .help(profile.displayName)
             }
         }
@@ -536,8 +504,7 @@ struct SettingsSheet: View {
 
     private var generationColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(UIText.sectionGeneration)
-                .textStyle(Typography.label, model.surface.muted)
+            FastText(UIText.sectionGeneration, style: Typography.label, color: model.surface.muted)
             VStack(spacing: UILayout.pad8) {
                 SliderRow(
                     model: model, icon: .layers, label: UIText.fieldMaxTokens,
@@ -590,10 +557,9 @@ struct SettingsSheet: View {
             #if canImport(Gtk)
             HStack(spacing: UILayout.pad8) {
                 Glyph(model: model, icon: .cube, points: 16, role: .muted)
-                Text("3D renderer").textStyle(SettingsStyle.label, model.surface.text)
+                FastText("3D renderer", style: SettingsStyle.label, color: model.surface.text)
                 Spacer()
-                Text(model.settingsDraft.useGPU ? "GPU" : "CPU")
-                    .textStyle(Typography.bodySmall, model.surface.muted)
+                FastText(model.settingsDraft.useGPU ? "GPU" : "CPU", style: Typography.bodySmall, color: model.surface.muted)
                 FieldToggle(
                     surface: model.surface, isOn: model.settingsDraft.useGPU,
                     label: "Use GPU for 3D rendering",
@@ -603,8 +569,7 @@ struct SettingsSheet: View {
             .settingsGroup(model)
             .help("Use GPU when available. Turn off for CPU rendering.")
             #endif
-            Text(UIText.storedLocally)
-                .textStyle(Typography.caption, model.surface.muted)
+            FastText(UIText.storedLocally, style: Typography.caption, color: model.surface.muted)
                 .padding(.leading, SettingsStyle.inset)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -619,10 +584,7 @@ struct SettingsSheet: View {
     private var footer: some View {
         HStack(spacing: UILayout.pad8) {
             Glyph(model: model, icon: .code, points: 16, role: .muted)
-            Text(model.settingsPath.count > 52 ? "settings.json" : model.settingsPath)
-                .font(.token(Typography.caption))
-                .foregroundColor(model.surface.muted)
-                .lineLimit(1)
+            FastText(model.settingsPath.count > 52 ? "settings.json" : model.settingsPath, style: Typography.caption, color: model.surface.muted, lineLimit: 1)
                 .help(model.settingsPath)
             Spacer(minLength: UILayout.pad8)
             ActionButton(
@@ -641,10 +603,7 @@ struct SettingsSheet: View {
             )
             if model.settingsSaved {
                 // Keep confirmation legible and in the same slot as Save.
-                Text(UIText.saved)
-                    .font(.token(ActionButton.Size.small.style))
-                    .foregroundColor(model.surface.text)
-                    .lineLimit(1)
+                FastText(UIText.saved, style: ActionButton.Size.small.style, color: model.surface.text, lineLimit: 1)
                     .padding(.horizontal, Int(ActionButton.Size.small.horizontal))
                     .frame(
                         minHeight: ActionButton.Size.small.height,
@@ -793,7 +752,7 @@ struct FieldToggle: View {
         Color(token: surface.isDark ? Palette.white.opacity(0.29) : Palette.black.opacity(0.30))
     }
     var body: some View {
-        Button(action: action) {
+        PlainButton(action: action) {
             ZStack(alignment: .leading) {
                 PanelFill(fill: isOn ? surface.accent : offTrack, radius: FieldToggle.trackRadius)
                     .frame(width: FieldToggle.width, height: FieldToggle.height)
@@ -807,7 +766,6 @@ struct FieldToggle: View {
             }
             .frame(width: FieldToggle.width, height: FieldToggle.height)
         }
-        .buttonStyle(.plain)
         .help(label)
     }
 }
@@ -825,19 +783,13 @@ struct FormRow<Content: View>: View {
         VStack(alignment: .leading, spacing: UILayout.pad4) {
             HStack(spacing: UILayout.pad8) {
                 Glyph(model: model, icon: icon, points: 16, role: .muted)
-                Text(label)
-                    .textStyle(SettingsStyle.label, model.surface.text)
-                    .lineLimit(1)
+                FastText(label, style: SettingsStyle.label, color: model.surface.text, lineLimit: 1)
             }
             content()
             if let error {
-                Text(error)
-                    .textStyle(Typography.fieldMessage, model.surface.danger)
-                    .lineLimit(2)
+                FastText(error, style: Typography.fieldMessage, color: model.surface.danger, lineLimit: 2)
             } else if let hint {
-                Text(hint)
-                    .textStyle(Typography.caption, model.surface.muted)
-                    .lineLimit(2)
+                FastText(hint, style: Typography.caption, color: model.surface.muted, lineLimit: 2)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -869,12 +821,9 @@ struct SliderRow: View {
         VStack(alignment: .leading, spacing: UILayout.pad4) {
             HStack(spacing: UILayout.pad8) {
                 Glyph(model: model, icon: icon, points: 16, role: .muted)
-                Text(label).textStyle(SettingsStyle.label, model.surface.text).lineLimit(1)
+                FastText(label, style: SettingsStyle.label, color: model.surface.text, lineLimit: 1)
                 Spacer(minLength: UILayout.pad4)
-                Text(value)
-                    .font(.token(Typography.bodySmall).tabularDigits())
-                    .foregroundColor(model.surface.text)
-                    .lineLimit(1)
+                FastText(value, style: Typography.bodySmall, color: model.surface.text, tabular: true, lineLimit: 1)
             }
             HStack(spacing: UILayout.pad8) {
                 StepButton(
@@ -904,7 +853,7 @@ struct StepButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        PlainButton(action: action) {
             Glyph(model: model, icon: icon, points: 14, role: .ink)
                 .frame(width: UILayout.stepButton, height: UILayout.stepButton)
                 .background(
@@ -913,7 +862,6 @@ struct StepButton: View {
                         ring: model.surface.hairline, radius: SettingsStyle.innerRadius)
                 )
         }
-        .buttonStyle(.plain)
         .disabled(!enabled)
         .onHover { hovering = $0 }
         .help(label)
@@ -953,28 +901,18 @@ struct AboutPopover: View {
             HStack(spacing: UILayout.pad8) {
                 Image(model.icons.brand(points: UILayout.brandTile, surface: model.surface))
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(UIText.appName)
-                        .textStyle(Typography.buttonLarge, model.surface.text)
-                        .lineLimit(1)
-                    Text(UIText.aboutTagline)
-                        .textStyle(Typography.caption, model.surface.muted)
-                        .lineLimit(1)
+                    FastText(UIText.appName, style: Typography.buttonLarge, color: model.surface.text, lineLimit: 1)
+                    FastText(UIText.aboutTagline, style: Typography.caption, color: model.surface.muted, lineLimit: 1)
                 }
                 Spacer(minLength: UILayout.pad8)
                 StatPill(model: model, icon: nil, text: UIText.version)
             }
             PanelFill(fill: model.surface.hairline, radius: 0)
                 .frame(maxWidth: .infinity, minHeight: Metrics.borderWidth, maxHeight: Metrics.borderWidth)
-            Text(UIText.aboutBody)
-                .textStyle(Typography.bodySmall, model.surface.text)
-                .multilineTextAlignment(.leading)
+            FastText(UIText.aboutBody, style: Typography.bodySmall, color: model.surface.text, alignment: .leading)
             HStack(spacing: UILayout.pad6) {
-                Text(UIText.aboutData)
-                    .sectionLabel(model.surface)
-                Text(model.dataPath)
-                    .font(.token(Typography.caption))
-                    .foregroundColor(model.surface.muted)
-                    .lineLimit(1)
+                FastText(UIText.aboutData, style: Typography.sectionLabel, color: model.surface.muted)
+                FastText(model.dataPath, style: Typography.caption, color: model.surface.muted, lineLimit: 1)
                 Spacer(minLength: 0)
             }
         }
@@ -996,10 +934,10 @@ extension View {
     /// sheet paints a scrim but GTK has no reason to move the focus — so a
     /// keystroke typed at the sheet would land in the chat draft behind it.
     @ViewBuilder
-    func sheetFocused() -> some View {
+    func sheetFocused(active: Bool = true) -> some View {
         #if canImport(Gtk)
             self.inspect(.onCreate) { (widget: Gtk.Widget) in
-                SheetCardFocus.grab(widget)
+                SheetCardFocus.rememberAndGrab(widget, grabNow: active)
             }
         #else
             self
@@ -1022,11 +960,26 @@ enum SheetCardFocus {
         /// retry can never touch a destroyed widget: an unref'd widget reports no
         /// root, which is how the retry notices the sheet has closed.
         private static var pending: UnsafeMutablePointer<GtkWidget>?
+        private static weak var registeredCard: Gtk.Widget?
         private static var attempts = 0
         private static var scheduled = false
 
         /// `true` while an attempt is still queued.
         static var isWaiting: Bool { scheduled && pending != nil }
+
+        static func rememberAndGrab(_ widget: Gtk.Widget, grabNow: Bool = true) {
+            registeredCard = widget
+            let pointer = widget.widgetPointer
+            gtk_widget_set_focusable(pointer, 1)
+            if grabNow {
+                grab(widget)
+            }
+        }
+
+        static func regrab() {
+            guard let card = registeredCard else { return }
+            grab(card)
+        }
 
         /// Makes the sheet's own container focusable and asks for the keyboard.
         /// The container is the one widget that is always there: with it focused
@@ -1055,7 +1008,7 @@ enum SheetCardFocus {
                 scheduled = false
                 return
             }
-            guard let root = gtk_widget_get_root(pointer) else {
+            guard let root = gtk_widget_get_root(pointer), gtk_widget_is_visible(pointer) != 0 else {
                 // The sheet closed (or was never attached): let it go.
                 finish()
                 return

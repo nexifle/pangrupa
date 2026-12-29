@@ -14,7 +14,7 @@ import SwiftCrossUI
 extension AppModel {
     @ViewBuilder var workspacePane: some View {
         if WorkspaceGlass.supported {
-            Color(token: theme.workspacePaneTint)
+            SolidFill(Color(token: theme.workspacePaneTint))
         } else {
             // The horizontal falloff is continuous across the two stacked panels.
             LinearGradient(

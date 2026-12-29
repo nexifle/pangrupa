@@ -27,12 +27,18 @@ public struct AppShell: View {
         // Reading the window size is not a state update: the note is coalesced
         // and delivered after the layout pass (see `WindowNote`).
         WindowNote.schedule(model, width: width, height: height)
+        let isProbe = !width.isFinite || !height.isFinite
+            || width < UILayout.minWindowWidth - 16
+            || height < UILayout.minWindowHeight - 16
+        let layoutW = isProbe ? model.windowWidth : width
+        let layoutH = isProbe ? model.windowHeight : height
         return ZStack {
-            columns
+            columns(width: layoutW, height: layoutH)
             #if canImport(Gtk)
-                OverlayHost(source: model.interaction.overlay, shell: self)
+                AboutOverlayHost(source: model.interaction.overlay, shell: self)
+                SettingsOverlayHost(source: model.interaction.settingsMounted, shell: self, width: layoutW, height: layoutH)
             #else
-                overlays(width: width, height: height)
+                overlays(width: layoutW, height: layoutH)
             #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -40,26 +46,31 @@ public struct AppShell: View {
 
     // MARK: Columns
 
-    private var columns: some View {
+    private func columns(width: Double, height: Double) -> some View {
         HStack(alignment: .top, spacing: 0) {
             if model.leftColumnVisible {
-                GeometryReader { _ in leftColumn }
-                    .frame(width: UILayout.chatColumnWidth(windowWidth: model.windowWidth))
+                GeometryReader { _ in leftColumn(height: height) }
+                    .frame(width: UILayout.chatColumnWidth(windowWidth: width))
                     .frame(maxHeight: .infinity)
             }
             ZStack(alignment: .trailing) {
                 LocalRegion(source: model.interaction.inspectorPinned) {
+                    let viewerW = UILayout.viewerColumnWidth(
+                        windowWidth: width,
+                        leftColumn: model.leftColumnVisible,
+                        inspectorColumn: model.inspectorVisible
+                    )
                     GeometryReader { _ in
                         VStack(spacing: 0) {
                             LocalRegion(source: model.interaction.leftPanels) {
                                 GeometryReader { _ in TopBar(model: model).frame(maxHeight: .infinity) }
                             }
-                            .frame(width: model.viewerWidth, height: UILayout.topBarHeight)
+                            .frame(width: viewerW, height: UILayout.topBarHeight)
                             ViewportPanel(model: model)
-                                .frame(width: model.viewerWidth)
+                                .frame(width: viewerW)
                                 .frame(maxHeight: .infinity)
                         }
-                        .background(model.workspaceCanvas)
+                        .background(SolidFill(model.workspaceCanvas))
                     }
                 }
                 #if canImport(Gtk)
@@ -75,7 +86,7 @@ public struct AppShell: View {
     }
 
     @ViewBuilder
-    private var leftColumn: some View {
+    private func leftColumn(height: Double) -> some View {
         #if canImport(Gtk)
         // Resize both slots together: updating just the chat leaves its parent
         // anchored at the old bottom slot when the navigator disappears.
@@ -86,16 +97,16 @@ public struct AppShell: View {
                         if model.navigatorVisible {
                             SidebarPanel(model: model)
                                 .frame(height: model.chatVisible
-                                    ? UILayout.navigatorHeight(windowHeight: model.windowHeight)
-                                    : model.windowHeight)
+                                    ? UILayout.navigatorHeight(windowHeight: height)
+                                    : height)
                                 .shellEntrance(model, edge: .leading)
                         }
                     }
                 }
                 PanelHost(
                     body: ChatPanel(model: model)
-                        .frame(height: model.windowHeight - (model.navigatorVisible
-                            ? UILayout.navigatorHeight(windowHeight: model.windowHeight) : 0)),
+                        .frame(height: height - (model.navigatorVisible
+                            ? UILayout.navigatorHeight(windowHeight: height) : 0)),
                     model: model, edge: .leading)
             }
         }
@@ -105,8 +116,8 @@ public struct AppShell: View {
                 if model.navigatorVisible {
                     SidebarPanel(model: model)
                         .frame(height: model.chatVisible
-                            ? UILayout.navigatorHeight(windowHeight: model.windowHeight)
-                            : model.windowHeight)
+                            ? UILayout.navigatorHeight(windowHeight: height)
+                            : height)
                 }
                 if model.chatVisible {
                     ChatPanel(model: model)
@@ -131,22 +142,27 @@ public struct AppShell: View {
     }
 
     @ViewBuilder
+    fileprivate var aboutOverlay: some View {
+        if model.overlay == .about {
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    AboutPopover(model: model)
+                        .shellEntrance(model, edge: .about)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(UILayout.pad12)
+            .padding(.top, Int(UILayout.topBarHeight))
+        }
+    }
+
+    @ViewBuilder
     fileprivate func overlays(width: Double, height: Double) -> some View {
         if hasOverlay {
             ZStack {
-                if model.overlay == .about {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            AboutPopover(model: model)
-                                .shellEntrance(model, edge: .about)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .padding(UILayout.pad12)
-                    .padding(.top, Int(UILayout.topBarHeight))
-                }
+                aboutOverlay
                 if model.overlay == .settings {
                     modalSurface {
                         LocalRegion(source: model.interaction.settingsDraft) {
@@ -160,9 +176,9 @@ public struct AppShell: View {
     }
 
     /// Fixed modal card over a scrim; never moves the workspace underneath.
-    private func modalSurface<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    fileprivate func modalSurface<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         ZStack {
-            model.surface.scrim
+            SolidFill(model.surface.scrim)
             content()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -276,18 +292,83 @@ private extension View {
     }
 #endif
 #if canImport(Gtk)
-    /// The host keeps a fixed footprint so showing a sheet never measures the
-    /// transcript and viewport underneath it. An empty GTK container otherwise
-    /// intercepts clicks, so take it out of hit testing when it has no content.
-    private struct OverlayHost: View {
+    @MainActor
+    private enum SettingsVisibility {
+        private final class PrewarmBox {
+            weak var model: AppModel?
+            init(_ model: AppModel) { self.model = model }
+        }
+
+        static func bind(_ widget: UnsafeMutablePointer<GtkWidget>, model: AppModel) {
+            var shown: Bool?
+            func refresh() {
+                let open = model.interaction.overlay.wrappedValue == .settings
+                guard open != shown else { return }
+                let wasClosed = shown == false
+                shown = open
+                gtk_widget_set_visible(widget, open ? 1 : 0)
+                gtk_widget_set_can_target(widget, open ? 1 : 0)
+                gtk_widget_set_can_focus(widget, open ? 1 : 0)
+                if !open, let root = gtk_widget_get_root(widget),
+                    let focus = gtk_root_get_focus(root),
+                    gtk_widget_is_ancestor(focus, widget) != 0
+                {
+                    gtk_root_set_focus(root, nil)
+                } else if open && wasClosed {
+                    SheetCardFocus.regrab()
+                }
+            }
+            refresh()
+            let observation = model.interaction.overlay.didChange.observe { refresh() }
+            let object = UnsafeMutableRawPointer(widget).assumingMemoryBound(to: CGtk.GObject.self)
+            g_object_set_data_full(
+                object,
+                "pangrupa-settings-host",
+                Unmanaged.passRetained(observation).toOpaque()
+            ) { data in
+                if let data { Unmanaged<SwiftCrossUI.Cancellable>.fromOpaque(data).release() }
+            }
+            // Pre-warm the Settings sheet while hidden after first paint so the
+            // user's very first open only toggles visibility instead of building
+            // the entire widget tree synchronously on click.
+            if !model.interaction.settingsMounted.wrappedValue {
+                let box = Unmanaged.passRetained(PrewarmBox(model)).toOpaque()
+                g_timeout_add_full(
+                    G_PRIORITY_DEFAULT_IDLE,
+                    350,
+                    { data in
+                        MainActor.assumeIsolated {
+                            guard let data else { return }
+                            let box = Unmanaged<PrewarmBox>.fromOpaque(data).takeUnretainedValue()
+                            guard let model = box.model,
+                                !model.interaction.settingsMounted.wrappedValue
+                            else { return }
+                            model.interaction.settingsMounted.wrappedValue = true
+                        }
+                        return 0
+                    },
+                    box,
+                    { data in
+                        if let data { Unmanaged<PrewarmBox>.fromOpaque(data).release() }
+                    }
+                )
+            }
+        }
+    }
+
+    /// Tracks `overlay` only for the lightweight About popover and modal focus
+    /// hook. An empty GTK container otherwise intercepts clicks, so take it out
+    /// of hit testing when it has no content.
+    private struct AboutOverlayHost: View {
         @State var source: Published<OverlayKind>
         let shell: AppShell
 
         var body: some View {
-            GeometryReader { proxy in
-                shell.overlays(width: proxy.size.width, height: proxy.size.height)
-            }
-                .shellFocusHook(sheetOpen: SheetFocusState.isModal(shell.model.overlay), reduceMotion: shell.model.reduceMotion)
+            shell.aboutOverlay
+                .shellFocusHook(
+                    sheetOpen: SheetFocusState.isModal(shell.model.overlay),
+                    reduceMotion: shell.model.reduceMotion
+                )
         }
 
         func commit<Backend: BaseAppBackend>(
@@ -296,7 +377,49 @@ private extension View {
         ) {
             defaultCommit(widget, children: children, layout: layout, environment: environment, backend: backend)
             if let widget = widget as? Gtk.Widget {
-                gtk_widget_set_can_target(widget.widgetPointer, shell.hasOverlay ? 1 : 0)
+                gtk_widget_set_can_target(widget.widgetPointer, shell.model.overlay == .about ? 1 : 0)
+            }
+        }
+    }
+
+    /// Mounts `SettingsSheet` once on first open and never re-observes `overlay`,
+    /// so subsequent open/close cycles only toggle GTK visibility and focus.
+    private struct SettingsOverlayHost: View {
+        @State var source: Published<Bool>
+        let shell: AppShell
+        let width: Double
+        let height: Double
+
+        var body: some View {
+            if source.wrappedValue {
+                shell.modalSurface {
+                    LocalRegion(source: shell.model.interaction.settingsDraft) {
+                        SettingsSheet(model: shell.model, availableWidth: width, availableHeight: height)
+                    }
+                }
+            }
+        }
+
+        func asWidget<Backend: BaseAppBackend>(
+            _ children: any ViewGraphNodeChildren, backend: Backend
+        ) -> Backend.Widget {
+            let widget = defaultAsWidget(children, backend: backend)
+            if let root = widget as? Gtk.Widget {
+                SettingsVisibility.bind(root.widgetPointer, model: shell.model)
+            }
+            return widget
+        }
+
+        func commit<Backend: BaseAppBackend>(
+            _ widget: Backend.Widget, children: any ViewGraphNodeChildren,
+            layout: ViewLayoutResult, environment: EnvironmentValues, backend: Backend
+        ) {
+            defaultCommit(widget, children: children, layout: layout, environment: environment, backend: backend)
+            if let root = widget as? Gtk.Widget {
+                let open = shell.model.interaction.overlay.wrappedValue == .settings
+                gtk_widget_set_visible(root.widgetPointer, open ? 1 : 0)
+                gtk_widget_set_can_target(root.widgetPointer, open ? 1 : 0)
+                gtk_widget_set_can_focus(root.widgetPointer, open ? 1 : 0)
             }
         }
     }

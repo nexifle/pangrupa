@@ -157,6 +157,7 @@ final class InteractionState {
     let elapsedSeconds = Published(wrappedValue: 0)
     let preview = Published<PreviewImage?>(wrappedValue: nil)
     let overlay = Published(wrappedValue: OverlayKind.none)
+    let settingsMounted = Published(wrappedValue: false)
     let leftPanels = Published(wrappedValue: LeftPanels())
     let navigatorLayout = Published(wrappedValue: true)
     let inspectorPinned = Published(wrappedValue: true)
@@ -231,8 +232,9 @@ public final class AppModel: ObservableObject {
     // MARK: Theme
 
     @Published public var isDark: Bool
-    @Published public var windowWidth: Double
-    @Published public var windowHeight: Double
+    @Published private var isNarrowLayout: Bool = false
+    public var windowWidth: Double
+    public var windowHeight: Double
 
     // MARK: Parts
 
@@ -354,7 +356,12 @@ public final class AppModel: ObservableObject {
     #if canImport(Gtk)
     public var overlay: OverlayKind {
         get { interaction.overlay.wrappedValue }
-        set { interaction.overlay.wrappedValue = newValue }
+        set {
+            if newValue == .settings && !interaction.settingsMounted.wrappedValue {
+                interaction.settingsMounted.wrappedValue = true
+            }
+            interaction.overlay.wrappedValue = newValue
+        }
     }
     #else
     @Published public var overlay: OverlayKind = .none
@@ -477,6 +484,7 @@ public final class AppModel: ObservableObject {
         self.reduceMotion = reduceMotion
         self.windowWidth = 1440
         self.windowHeight = 900
+        self.isNarrowLayout = windowWidth < UILayout.narrowBreakpoint
         self.interaction = InteractionState(settingsDraft: SettingsDraft(workspace.settings, isDark: isDark))
 
         self.sessions = workspace.sessions()
@@ -1377,7 +1385,9 @@ public final class AppModel: ObservableObject {
         guard width.isFinite, height.isFinite else { return }
         if abs(width - windowWidth) > 0.5 { windowWidth = width }
         if abs(height - windowHeight) > 0.5 { windowHeight = height }
-        if !isNarrow && inspectorOpen { inspectorOpen = false }
+        let narrow = isNarrow
+        if isNarrowLayout != narrow { isNarrowLayout = narrow }
+        if !narrow && inspectorOpen { inspectorOpen = false }
         updateCanvasSize()
     }
 
@@ -1520,7 +1530,8 @@ public final class AppModel: ObservableObject {
 
     public func openOverlay(_ kind: OverlayKind) {
         if kind == .settings {
-            settingsDraft = SettingsDraft(workspace.settings, isDark: isDark)
+            let fresh = SettingsDraft(workspace.settings, isDark: isDark)
+            if settingsDraft != fresh { settingsDraft = fresh }
             let errors = settingsDraft.errors(on: workspace.settings)
             if settingsErrors != errors { settingsErrors = errors }
             if settingsSaved { settingsSaved = false }

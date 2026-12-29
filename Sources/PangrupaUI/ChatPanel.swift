@@ -94,9 +94,9 @@ struct ChatPanel: View {
         VStack(spacing: 0) {
             hairline
             HStack(spacing: 8) {
-                Text("Conversation").textStyle(Typography.label, model.surface.text)
+                FastText("Conversation", style: Typography.label, color: model.surface.text)
                 Spacer(minLength: 0)
-                Text(subtitle).textStyle(Typography.caption, model.surface.muted)
+                FastText(subtitle, style: Typography.caption, color: model.surface.muted)
             }
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40)
@@ -161,13 +161,9 @@ struct ChatPanel: View {
     private var emptyTranscript: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: UILayout.pad12) {
-                Text(UIText.suggestionCaps)
-                    .sectionLabel(model.surface)
-                    .lineLimit(1)
+                FastText(UIText.suggestionCaps, style: Typography.sectionLabel, color: model.surface.muted, lineLimit: 1)
                 suggestionCards
-                Text(UIText.transcriptEmptyCaption)
-                    .textStyle(Typography.caption, model.surface.muted)
-                    .lineLimit(1)
+                FastText(UIText.transcriptEmptyCaption, style: Typography.caption, color: model.surface.muted, lineLimit: 1)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
@@ -210,9 +206,7 @@ struct ChatPanel: View {
     private func noticeRow(_ notice: String) -> some View {
         HStack(spacing: UILayout.pad8) {
             Glyph(model: model, icon: .info, points: 13, role: .muted)
-            Text(notice)
-                .textStyle(Typography.caption, model.surface.text)
-                .lineLimit(2)
+            FastText(notice, style: Typography.caption, color: model.surface.text, lineLimit: 2)
             Spacer(minLength: UILayout.pad4)
         }
         .padding(.horizontal, UILayout.pad12)
@@ -256,9 +250,7 @@ struct ChatPanel: View {
                     raised: false,
                     action: { chooseFiles() }
                 )
-                Text(providerLabel)
-                    .textStyle(Typography.caption, model.surface.muted)
-                    .lineLimit(1)
+                FastText(providerLabel, style: Typography.caption, color: model.surface.muted, lineLimit: 1)
                 Spacer(minLength: 0)
                 LocalRegion(source: model.interaction.composerText) {
                     SendButton(model: model)
@@ -288,13 +280,10 @@ struct ChatPanel: View {
                                 width: AttachmentThumbnails.chipPoints,
                                 height: AttachmentThumbnails.chipPoints)
                     }
-                    Text(attachment.chipLabel)
-                        .textStyle(Typography.caption, model.surface.onAccent)
-                        .lineLimit(1)
-                    Button(action: { model.removeAttachment(attachment.id) }) {
+                    FastText(attachment.chipLabel, style: Typography.caption, color: model.surface.onAccent, lineLimit: 1)
+                    PlainButton(action: { model.removeAttachment(attachment.id) }) {
                         Glyph(model: model, icon: .close, points: 11, role: .onAccent)
                     }
-                    .buttonStyle(.plain)
                     .inkFocusRing()
                     .help(UIText.removeAttachment)
                 }
@@ -306,8 +295,10 @@ struct ChatPanel: View {
                     minHeight: chipHeight(for: attachment), maxHeight: chipHeight(for: attachment)
                 )
                 .background(
-                    RoundedRectangle(cornerRadius: ComposerShape.inner(standalone: Double(UILayout.controlRadius)))
-                        .fill(model.surface.accentFill)
+                    PanelFill(
+                        fill: model.surface.accentFill,
+                        radius: Int(ComposerShape.inner(standalone: Double(UILayout.controlRadius)))
+                    )
                 )
             }
             Spacer(minLength: 0)
@@ -338,18 +329,16 @@ private struct APIKeyAction: View {
     @State private var hovering = false
 
     var body: some View {
-        Button(action: { model.openOverlay(.settings) }) {
+        PlainButton(action: { model.openOverlay(.settings) }) {
             HStack(spacing: 6) {
                 Glyph(model: model, icon: .gear, points: 15, role: hovering ? .ink : .muted)
-                Text("Set up API key")
-                    .textStyle(Typography.bodySmall, hovering ? model.surface.text : model.surface.muted)
+                FastText("Set up API key", style: Typography.bodySmall, color: hovering ? model.surface.text : model.surface.muted)
                 Glyph(model: model, icon: .chevronRight, points: 11, role: hovering ? .ink : .muted)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32, alignment: .leading)
         }
-        .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(UIText.openSettings)
         .padding(.horizontal, 11)
@@ -366,13 +355,10 @@ struct SuggestionCard: View {
     let hint: String
     let action: () -> Void
     var body: some View {
-        Button(action: action) {
+        PlainButton(action: action) {
             HStack(spacing: 6) {
                 Glyph(model: model, icon: .sparkle, points: 15, role: .clay)
-                Text(title)
-                    .textStyle(Typography.bodySmall, model.surface.text)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+                FastText(title, style: Typography.bodySmall, color: model.surface.text, lineLimit: 2, alignment: .leading)
                 Spacer(minLength: 0)
                 Glyph(model: model, icon: .chevronRight, points: 12, role: .muted)
             }
@@ -383,7 +369,6 @@ struct SuggestionCard: View {
             )
             .background(PanelFill(fill: model.workspaceGlass, ring: model.surface.edgeCard, radius: 10))
         }
-        .buttonStyle(.plain)
         .help(hint)
     }
 }
@@ -418,22 +403,21 @@ struct SendButton: View {
     var body: some View {
         let stopping = action == .stop
         let enabled = action != .send(enabled: false)
-        Button(action: {
+        PlainButton(action: {
             if stopping { model.cancelRunning() } else if enabled { model.send() }
         }) {
             HStack(spacing: 6) {
-                Text(stopping ? UIText.stop : UIText.send)
-                    .textStyle(Typography.buttonSmall, model.surface.onAccent)
-                    .lineLimit(1)
+                FastText(stopping ? UIText.stop : UIText.send, style: Typography.buttonSmall, color: model.surface.onAccent, lineLimit: 1)
                 Glyph(model: model, icon: stopping ? .close : .send, points: 15, role: .onAccent)
             }
             .frame(width: 76, height: 28)
             .background(
-                RoundedRectangle(cornerRadius: ComposerShape.inner(standalone: 14))
-                    .fill(model.surface.accentFill)
+                PanelFill(
+                    fill: model.surface.accentFill,
+                    radius: Int(ComposerShape.inner(standalone: 14))
+                )
             )
         }
-        .buttonStyle(.plain)
         .inkFillFocusRing()
         .disabled(!enabled)
         .help(stopping ? UIText.stop : UIText.send)
@@ -499,17 +483,12 @@ struct UserBubble: View {
                 if photos.isEmpty, !badges.isEmpty {
                     HStack(spacing: UILayout.pad8) {
                         ForEach(badges, id: \.self) { badge in
-                            Text(badge)
-                                .textStyle(Typography.caption, model.surface.muted)
-                                .lineLimit(1)
+                            FastText(badge, style: Typography.caption, color: model.surface.muted, lineLimit: 1)
                         }
                     }
                 }
                 if let stl = Display.stlBadge(message.meta) {
-                    Text(stl)
-                        .font(.token(Typography.monoStats).tabularDigits())
-                        .foregroundColor(model.surface.muted)
-                        .lineLimit(1)
+                    FastText(stl, style: Typography.monoStats, color: model.surface.muted, tabular: true, lineLimit: 1)
                 }
             }
             .padding(.horizontal, 11)
@@ -539,9 +518,7 @@ struct PendingBubbleView: View {
                 if !bubble.chips.isEmpty {
                     HStack(spacing: UILayout.pad8) {
                         ForEach(bubble.chips, id: \.self) { chip in
-                            Text(chip)
-                                .textStyle(Typography.caption, model.surface.muted)
-                                .lineLimit(1)
+                            FastText(chip, style: Typography.caption, color: model.surface.muted, lineLimit: 1)
                         }
                     }
                 }
@@ -567,10 +544,10 @@ struct AssistantCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Glyph(model: model, icon: .sparkle, points: 15, role: .clay)
-                Text(UIText.appName).textStyle(Typography.label, model.surface.text)
+                FastText(UIText.appName, style: Typography.label, color: model.surface.text)
                 Spacer(minLength: 0)
                 if let ms = message.meta["exec_ms"]?.intValue, ms > 0 {
-                    Text("\(ms) ms build").textStyle(Typography.caption, model.surface.muted)
+                    FastText("\(ms) ms build", style: Typography.caption, color: model.surface.muted)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 20)
@@ -595,8 +572,7 @@ struct AssistantCard: View {
     @ViewBuilder
     private var metaRows: some View {
         if Display.didRepair(message.meta) {
-            Text(UIText.repairedNote)
-                .textStyle(Typography.caption, model.surface.muted)
+            FastText(UIText.repairedNote, style: Typography.caption, color: model.surface.muted)
         }
         if Display.codeMissing(message.meta) {
             ActionButton(
@@ -639,27 +615,21 @@ struct ProseBlocks: View {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .paragraph(let tokens):
-                    Text(MessageMarkup.plain(tokens))
-                        .textStyle(Typography.bodySmall, model.surface.text)
-                        .multilineTextAlignment(.leading)
+                    FastText(MessageMarkup.plain(tokens), style: Typography.bodySmall, color: model.surface.text, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 case .bullet(let tokens):
                     HStack(alignment: .top, spacing: UILayout.pad8) {
                         PanelFill(fill: model.surface.borderStrong, radius: 2)
                             .frame(width: UILayout.pad4, height: UILayout.pad4)
                             .padding(.top, UILayout.pad8)
-                        Text(MessageMarkup.plain(tokens))
-                            .textStyle(Typography.bodySmall, model.surface.text)
+                        FastText(MessageMarkup.plain(tokens), style: Typography.bodySmall, color: model.surface.text)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 case .numbered(let number, let tokens):
                     HStack(alignment: .top, spacing: UILayout.pad8) {
-                        Text(number)
-                            .font(.token(Typography.monoStats).tabularDigits())
-                            .foregroundColor(model.surface.muted)
+                        FastText(number, style: Typography.monoStats, color: model.surface.muted, tabular: true)
                             .frame(width: UILayout.pad20, alignment: .leading)
-                        Text(MessageMarkup.plain(tokens))
-                            .textStyle(Typography.bodySmall, model.surface.text)
+                        FastText(MessageMarkup.plain(tokens), style: Typography.bodySmall, color: model.surface.text)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -682,29 +652,26 @@ struct DisclosureRow: View {
     var body: some View {
         LocalRegion(source: model.interaction.chatDisclosures) {
             VStack(alignment: .leading, spacing: UILayout.pad8) {
-                Button(action: { model.toggleDisclosure(id) }) {
+                PlainButton(action: { model.toggleDisclosure(id) }) {
                     HStack(spacing: UILayout.pad6) {
                         Glyph(model: model, icon: isOpen ? .chevronDown : .chevronRight, points: 13, role: .muted)
-                        Text(title)
-                            .textStyle(Typography.caption, tone)
-                            .lineLimit(1)
+                        FastText(title, style: Typography.caption, color: tone, lineLimit: 1)
                         Spacer(minLength: 0)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(.plain)
                 .disclosureTrigger(model)
                 .help(title)
 
                 if isOpen {
-                    Text(
+                    FastText(
                         Display.wrapCode(
                             Display.capLines(text, limit: UILayout.disclosureLineLimit),
-                            columns: UILayout.codeColumns(for: model.windowWidth))
+                            columns: UILayout.codeColumns(for: model.windowWidth)),
+                        style: Typography.monoCode,
+                        color: model.surface.text,
+                        alignment: .leading
                     )
-                    .font(.token(Typography.monoCode))
-                    .foregroundColor(model.surface.text)
-                    .multilineTextAlignment(.leading)
                     .padding(UILayout.pad12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
@@ -749,10 +716,7 @@ struct CodeCard: View {
     private var expandedCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             rule
-            Text(visibleText)
-                .font(.token(Typography.monoCode))
-                .foregroundColor(model.surface.text)
-                .multilineTextAlignment(.leading)
+            FastText(visibleText, style: Typography.monoCode, color: model.surface.text, alignment: .leading)
                 .padding(UILayout.pad12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if hiddenLines > 0 {
@@ -769,23 +733,16 @@ struct CodeCard: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Text(language?.uppercased() ?? UIText.bareCodeLanguage)
-                .textStyle(Typography.buttonSmall, model.surface.text)
-                .lineLimit(1)
-            Text(UIText.lines(lineCount))
-                .textStyle(Typography.caption, model.surface.muted)
-                .lineLimit(1)
+            FastText(language?.uppercased() ?? UIText.bareCodeLanguage, style: Typography.buttonSmall, color: model.surface.text, lineLimit: 1)
+            FastText(UIText.lines(lineCount), style: Typography.caption, color: model.surface.muted, lineLimit: 1)
             Spacer(minLength: 0)
-            Button(action: { model.copy(text: text, id: cardID) }) {
+            PlainButton(action: { model.copy(text: text, id: cardID) }) {
                 HStack(spacing: 4) {
                     Glyph(model: model, icon: model.copiedID == cardID ? .check : .copy, points: 14)
-                    Text(model.copiedID == cardID ? UIText.copied : UIText.copy)
-                        .textStyle(Typography.caption, model.surface.text)
-                        .lineLimit(1)
+                    FastText(model.copiedID == cardID ? UIText.copied : UIText.copy, style: Typography.caption, color: model.surface.text, lineLimit: 1)
                 }
                 .frame(minHeight: 28)
             }
-            .buttonStyle(.plain)
             cardAction(isCollapsed ? UIText.show : UIText.hide) { model.toggleDisclosure(cardID) }
         }
         .padding(.leading, 11)
@@ -795,9 +752,7 @@ struct CodeCard: View {
 
     private var footer: some View {
         HStack(spacing: UILayout.pad8) {
-            Text(UIText.moreLines(hiddenLines))
-                .textStyle(Typography.caption, model.surface.muted)
-                .lineLimit(1)
+            FastText(UIText.moreLines(hiddenLines), style: Typography.caption, color: model.surface.muted, lineLimit: 1)
             Spacer(minLength: UILayout.pad4)
             cardAction(UIText.showAll) {
                 TranscriptScroll.holdReadingPosition()
@@ -809,14 +764,11 @@ struct CodeCard: View {
     }
 
     private func cardAction(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .textStyle(Typography.caption, model.surface.text)
-                .lineLimit(1)
+        PlainButton(action: action) {
+            FastText(title, style: Typography.caption, color: model.surface.text, lineLimit: 1)
                 .padding(.horizontal, Int(Metrics.controlPaddingHorizontalSmall))
                 .frame(minHeight: Metrics.buttonHeightSmall, maxHeight: Metrics.buttonHeightSmall)
         }
-        .buttonStyle(.plain)
         .disclosureTrigger(model)
     }
 }
@@ -839,15 +791,10 @@ struct RunningCard: View {
                         }
                     }
                 }
-                Text(model.turn.stage ?? UIText.stageWorking)
-                    .textStyle(Typography.bodySmall, model.surface.text)
-                    .lineLimit(1)
-                Text("·")
-                    .textStyle(Typography.bodySmall, model.surface.muted)
+                FastText(model.turn.stage ?? UIText.stageWorking, style: Typography.bodySmall, color: model.surface.text, lineLimit: 1)
+                FastText("·", style: Typography.bodySmall, color: model.surface.muted)
                 LocalRegion(source: model.interaction.elapsedSeconds) {
-                    Text(Display.elapsed(model.elapsedSeconds))
-                        .font(.token(Typography.monoStats).tabularDigits())
-                        .foregroundColor(model.surface.muted)
+                    FastText(Display.elapsed(model.elapsedSeconds), style: Typography.monoStats, color: model.surface.muted, tabular: true)
                         .frame(minWidth: UILayout.elapsedWidth, alignment: .leading)
                 }
                 Spacer(minLength: UILayout.pad8)
@@ -880,9 +827,7 @@ struct BannerView: View {
         VStack(alignment: .leading, spacing: UILayout.pad8) {
             HStack(spacing: UILayout.pad8) {
                 Glyph(model: model, icon: .alert, points: 16, role: .danger)
-                Text(banner.message)
-                    .textStyle(Typography.bodySmall, model.surface.danger)
-                    .lineLimit(3)
+                FastText(banner.message, style: Typography.bodySmall, color: model.surface.danger, lineLimit: 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if banner.retry {
                     ActionButton(

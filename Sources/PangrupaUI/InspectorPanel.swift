@@ -27,8 +27,7 @@ struct InspectorPanel: View {
                             }
                         }
                     } else {
-                        Text(UIText.inspectorEmpty)
-                            .textStyle(Typography.bodySmall, model.surface.muted)
+                        FastText(UIText.inspectorEmpty, style: Typography.bodySmall, color: model.surface.muted)
                             .padding(.horizontal, UILayout.pad6)
                     }
                 }
@@ -46,9 +45,7 @@ struct InspectorPanel: View {
 
     private var header: some View {
         HStack(spacing: UILayout.pad8) {
-            Text(UIText.inspector)
-                .textStyle(Typography.label, model.surface.text)
-                .lineLimit(1)
+            FastText(UIText.inspector, style: Typography.label, color: model.surface.text, lineLimit: 1)
             Spacer(minLength: 0)
             HStack(spacing: 0) {
                 if model.model?.mesh.isComplete == true {
@@ -199,14 +196,10 @@ struct InspectorPanel: View {
     private var footer: some View {
         HStack(spacing: UILayout.pad4) {
             Glyph(model: model, icon: .dot, points: 12, role: .clay)
-            Text(model.turn.stage?.capitalized ?? "Ready")
-                .textStyle(Typography.caption, model.surface.muted)
-                .lineLimit(1)
+            FastText(model.turn.stage?.capitalized ?? "Ready", style: Typography.caption, color: model.surface.muted, lineLimit: 1)
             Spacer(minLength: 0)
             if let built = model.model?.insertedAt {
-                Text("\(UIText.created) \(model.relativeTime(built))")
-                    .textStyle(Typography.caption, model.surface.muted)
-                    .lineLimit(1)
+                FastText("\(UIText.created) \(model.relativeTime(built))", style: Typography.caption, color: model.surface.muted, lineLimit: 1)
             }
         }
         .padding(.horizontal, UILayout.pad16)
@@ -256,18 +249,15 @@ struct InspectorSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button(action: { model.toggleDisclosure(id) }) {
+            PlainButton(action: { model.toggleDisclosure(id) }) {
                 HStack(spacing: UILayout.pad6) {
-                    Text(title)
-                        .textStyle(InspectorStyle.label, model.surface.muted)
-                        .lineLimit(1)
+                    FastText(title, style: InspectorStyle.label, color: model.surface.muted, lineLimit: 1)
                     Spacer(minLength: 0)
                     Glyph(model: model, icon: isOpen ? .chevronDown : .chevronRight, points: 12, role: .muted)
                 }
                 .padding(.horizontal, InspectorStyle.inset)
                 .frame(maxWidth: .infinity, minHeight: 31, maxHeight: 31, alignment: .leading)
             }
-            .buttonStyle(.plain)
             .help(title)
             .disclosureTrigger(model)
 
@@ -307,14 +297,14 @@ private struct InspectorRow: View {
     var body: some View {
         HStack(spacing: InspectorStyle.gap) {
             Glyph(model: model, icon: icon, points: Double(InspectorStyle.icon), role: .muted)
-            Text(title)
-                .textStyle(InspectorStyle.label, model.surface.text)
-                .lineLimit(1)
+            FastText(title, style: InspectorStyle.label, color: model.surface.text, lineLimit: 1)
             Spacer(minLength: 0)
-            Text(value)
-                .textStyle(prominent ? Typography.buttonLarge : Typography.bodySmall, model.surface.text)
-                .opacity(prominent ? 1 : 0.8)
-                .lineLimit(1)
+            FastText(
+                value,
+                style: prominent ? Typography.buttonLarge : Typography.bodySmall,
+                color: prominent ? model.surface.text : model.surface.text.opacity(0.8),
+                lineLimit: 1
+            )
         }
         .inspectorLine(model.surface, first: first, height: prominent ? 42 : 36)
         .help("\(title): \(value)")
@@ -333,17 +323,15 @@ private struct InspectorActionRow: View {
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
+        PlainButton(action: action) {
             HStack(spacing: InspectorStyle.gap) {
                 Glyph(model: model, icon: icon, points: Double(InspectorStyle.icon), role: .muted)
-                Text(title)
-                    .textStyle(InspectorStyle.label, enabled ? model.surface.text : model.surface.muted)
-                    .lineLimit(1)
+                FastText(title, style: InspectorStyle.label, color: enabled ? model.surface.text : model.surface.muted, lineLimit: 1)
                 Spacer(minLength: 0)
                 if enabled {
                     Glyph(model: model, icon: trailing, points: 15, role: hovering ? .ink : .muted)
                 } else {
-                    Text(UIText.missingFile).textStyle(Typography.caption, model.surface.muted)
+                    FastText(UIText.missingFile, style: Typography.caption, color: model.surface.muted)
                 }
             }
             .inspectorLine(model.surface, first: first)
@@ -354,7 +342,6 @@ private struct InspectorActionRow: View {
                 ).padding(3)
             )
         }
-        .buttonStyle(.plain)
         .disabled(!enabled)
         .onHover { hovering = $0 }
         .help(enabled ? help : UIText.missingFile)

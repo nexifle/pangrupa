@@ -33,14 +33,12 @@ struct PanelFill: View {
     var radius: Int = UILayout.panelRadius
 
     var body: some View {
-        RoundedRectangle(cornerRadius: Double(radius))
-            .fill(fill)
-            .overlay {
-                if let ring {
-                    RoundedRectangle(cornerRadius: Double(radius))
-                        .stroke(ring, style: StrokeStyle(width: Metrics.raisedRingWidth))
-                }
-            }
+        FastPanelFill(
+            fill: fill,
+            ring: ring,
+            radius: Double(radius),
+            lineWidth: Metrics.raisedRingWidth
+        )
     }
 }
 
@@ -251,11 +249,8 @@ struct ActionButton: View {
     private var ringStyle: Ring { Self.ring(kind: kind) }
 
     private var core: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.token(size.style))
-                .foregroundColor(ink)
-                .lineLimit(1)
+        PlainButton(action: action) {
+            FastText(title, style: size.style, color: ink, lineLimit: 1)
                 .padding(.horizontal, Int(size.horizontal))
                 .frame(
                     minWidth: fillsWidth ? 0 : nil,
@@ -265,7 +260,6 @@ struct ActionButton: View {
                 )
                 .background(PanelFill(fill: fill, ring: ring, radius: UILayout.controlRadius))
         }
-        .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : Metrics.disabledOpacity)
     }
@@ -306,7 +300,7 @@ struct IconButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        PlainButton(action: action) {
             Glyph(
                 model: model, icon: icon, points: points,
                 role: active ? .onClay : role
@@ -322,7 +316,6 @@ struct IconButton: View {
                 )
             )
         }
-        .buttonStyle(.plain)
         .disabled(!enabled)
         .help(label)
         .opacity(enabled || !dimmedWhenDisabled ? 1 : Metrics.disabledOpacity)
@@ -355,10 +348,7 @@ struct StatPill: View {
             if let icon {
                 Glyph(model: model, icon: icon, points: 14, role: role)
             }
-            Text(text)
-                .font(.token(Typography.monoStats).tabularDigits())
-                .foregroundColor(model.surface.muted)
-                .lineLimit(1)
+            FastText(text, style: Typography.monoStats, color: model.surface.muted, tabular: true, lineLimit: 1)
         }
         .padding(.horizontal, UILayout.pad12)
         .frame(maxWidth: maxWidth, minHeight: height, maxHeight: height)
@@ -383,10 +373,7 @@ struct Chip: View {
     var mono: Bool = false
 
     var body: some View {
-        Text(text)
-            .font(.token(mono ? Typography.monoStats : Typography.label))
-            .foregroundColor(surface.muted)
-            .lineLimit(1)
+        FastText(text, style: mono ? Typography.monoStats : Typography.label, color: surface.muted, lineLimit: 1)
             .padding(.horizontal, UILayout.pad8)
             .frame(minHeight: Metrics.chipHeight, maxHeight: Metrics.chipHeight)
             .background(PanelFill(fill: surface.secondary, ring: surface.edgeChip, radius: UILayout.controlRadius))
@@ -407,25 +394,18 @@ struct QuietRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        PlainButton(action: action) {
             HStack(spacing: UILayout.pad8) {
                 if let icon, let model {
                     Glyph(model: model, icon: icon, points: 15, role: .muted)
                 }
-                Text(title)
-                    .textStyle(Typography.bodySmall, surface.text)
-                    .lineLimit(1)
+                FastText(title, style: Typography.bodySmall, color: surface.text, lineLimit: 1)
                 Spacer(minLength: UILayout.pad4)
                 if let detail {
-                    Text(detail)
-                        .font(.token(Typography.monoStats).tabularDigits())
-                        .foregroundColor(surface.muted)
-                        .lineLimit(1)
+                    FastText(detail, style: Typography.monoStats, color: surface.muted, tabular: true, lineLimit: 1)
                 }
                 if let trailing {
-                    Text(trailing)
-                        .textStyle(Typography.buttonSmall, surface.muted)
-                        .lineLimit(1)
+                    FastText(trailing, style: Typography.buttonSmall, color: surface.muted, lineLimit: 1)
                 }
             }
             .padding(.horizontal, UILayout.pad12)
@@ -437,6 +417,5 @@ struct QuietRow: View {
                     radius: UILayout.controlRadius)
             )
         }
-        .buttonStyle(.plain)
     }
 }

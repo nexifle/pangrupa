@@ -339,6 +339,7 @@ public enum FieldSkin {
     @MainActor
     public static func apply(isDark: Bool) {
         appliedCSS = css(isDark: isDark)
+        WorkspaceHoverSkin.apply(isDark: isDark)
         #if canImport(Gtk)
         applyOnDisplay()
         #endif
@@ -700,6 +701,18 @@ extension View {
     func applyRingClass(
         _ cssClass: String, _ on: Bool, to widget: UnsafeMutablePointer<GtkWidget>
     ) {
+        let isButton = g_type_check_instance_is_a(
+            UnsafeMutableRawPointer(widget).assumingMemoryBound(to: GTypeInstance.self),
+            gtk_button_get_type()) != 0
+        if isButton {
+            let has = gtk_widget_has_css_class(widget, cssClass) != 0
+            if on && !has {
+                gtk_widget_add_css_class(widget, cssClass)
+            } else if !on && has {
+                gtk_widget_remove_css_class(widget, cssClass)
+            }
+            return
+        }
         let nodes = inkSubtree(below: widget)
         let flags = nodes.map { node in
             g_type_check_instance_is_a(
@@ -707,10 +720,12 @@ extension View {
                 gtk_button_get_type()) != 0
         }
         for index in InkRing.targets(buttonFlags: flags) {
-            if on {
-                gtk_widget_add_css_class(nodes[index], cssClass)
-            } else {
-                gtk_widget_remove_css_class(nodes[index], cssClass)
+            let target = nodes[index]
+            let has = gtk_widget_has_css_class(target, cssClass) != 0
+            if on && !has {
+                gtk_widget_add_css_class(target, cssClass)
+            } else if !on && has {
+                gtk_widget_remove_css_class(target, cssClass)
             }
         }
     }
@@ -757,6 +772,7 @@ extension View {
             // `loadCss` skips an identical string, so re-applying the same
             // theme on every render pass costs a comparison and nothing else.
             provider.loadCss(from: sheet)
+            WorkspaceHoverSkin.installIfNeeded()
             return true
         }
 

@@ -32,9 +32,20 @@ struct PromptText: GtkWidgetRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Label, context: Context) -> ViewSize {
         let width = proposal.width ?? .infinity
         guard width > 1 else { return ViewSize(width, 0) }
-        let size = Gtk.Pango(for: gtkWidget).getTextSize(
-            text, ellipsize: .none, proposedWidth: width.isFinite ? width : nil)
-        return ViewSize(min(width, Double(size.width)), Double(size.height))
+        let fontKey = FastPangoCache.FontKey(
+            sizeBits: Typography.bodySmall.size.bitPattern,
+            weight: PangoWeight(rawValue: 400),
+            isMono: false
+        )
+        let size = FastPangoCache.measure(
+            text: text,
+            fontKey: fontKey,
+            lineLimit: nil,
+            proposedWidth: width.isFinite ? max(1, Int(width.rounded())) : nil,
+            proposedHeight: nil,
+            widget: gtkWidget.widgetPointer
+        )
+        return ViewSize(min(width, Double(size.x)), Double(size.y))
     }
 }
 #else
@@ -56,9 +67,7 @@ struct ComposerEditor: View {
     var body: some View {
         ZStack(alignment: .leading) {
             if model.composerText.isEmpty {
-                Text(UIText.composerPlaceholder)
-                    .textStyle(Typography.bodySmall, model.surface.muted)
-                    .lineLimit(1)
+                FastText(UIText.composerPlaceholder, style: Typography.bodySmall, color: model.surface.muted, lineLimit: 1)
             }
             #if canImport(Gtk)
             DraftEditor(model: model)
@@ -123,9 +132,21 @@ private struct DraftEditor: GtkWidgetRepresentable {
         let minimum = UILayout.composerFieldHeight
         guard width.isFinite, width > 1 else { return ViewSize(width, minimum) }
         let editor = context.coordinator
-        let size = Gtk.Pango(for: editor).getTextSize(
-            model.composerText, ellipsize: .none, proposedWidth: max(1, width - Double(editor.rightMargin)))
-        let height = Double(size.height + editor.topMargin + editor.bottomMargin)
+        let fontKey = FastPangoCache.FontKey(
+            sizeBits: Typography.bodySmall.size.bitPattern,
+            weight: PangoWeight(rawValue: 400),
+            isMono: false
+        )
+        let proposed = max(1, Int((width - Double(editor.rightMargin)).rounded()))
+        let size = FastPangoCache.measure(
+            text: model.composerText,
+            fontKey: fontKey,
+            lineLimit: nil,
+            proposedWidth: proposed,
+            proposedHeight: nil,
+            widget: editor.widgetPointer
+        )
+        let height = Double(size.y + editor.topMargin + editor.bottomMargin)
         return ViewSize(width, min(UILayout.composerMaxHeight, max(minimum, height)))
     }
 }
