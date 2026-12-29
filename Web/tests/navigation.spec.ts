@@ -17,6 +17,71 @@ for (const [label, test, native] of [
   ['Local', local, true],
   ['Web', web, false],
 ] as const) {
+  test(`${label}: Settings restores its opener and history does not replay motion`, async ({
+    page,
+  }) => {
+    const setup = page.getByRole('link', { name: 'Set up API key' })
+    const sheet = page.getByRole('dialog')
+    const transition = () => sheet.evaluate((node) => getComputedStyle(node).transitionDuration)
+    await page.getByLabel('Part name').fill('Untouched draft')
+    await setup.focus()
+    await page.keyboard.press('Enter')
+    await expect(sheet.getByLabel('API key')).toBeVisible()
+    expect(await transition()).toBe('0s')
+    await page.keyboard.press('Escape')
+    await expect(setup).toBeFocused()
+    await page.locator('#settings-trigger').click()
+    await sheet.getByLabel('API key').fill('discard-on-back')
+    await sheet.getByRole('button', { name: 'Responses' }).click()
+    await page.goBack()
+    await expect(sheet).toHaveCount(0)
+    await page.goForward()
+    await expect(sheet.getByLabel('API key')).toHaveValue('')
+    expect(await transition()).toBe('0s')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('#settings-trigger')).toBeFocused()
+    await expect(page.getByLabel('Part name')).toHaveValue('Untouched draft')
+  })
+
+  test(`${label}: a new pointer click reverses the Settings exit without retaining its secret`, async ({
+    page,
+  }) => {
+    const trigger = page.locator('#settings-trigger')
+    const bounds = (await trigger.boundingBox())!
+    await trigger.click()
+    const sheet = page.locator('.sheet')
+    const key = sheet.getByLabel('API key')
+    await key.fill('discard-on-exit')
+    const original = await sheet.elementHandle()
+    // Hold the real CSS exit at its midpoint, without Playwright's stability wait.
+    await sheet.evaluate(async (node) => {
+      await Promise.allSettled(node.getAnimations().map((a) => a.finished))
+      node.addEventListener(
+        'transitionrun',
+        () => {
+          if (!node.hasAttribute('data-ending-style')) return
+          for (const animation of node.getAnimations()) {
+            animation.pause()
+            animation.currentTime = Number(animation.effect!.getTiming().duration) / 2
+          }
+        },
+        { once: true },
+      )
+    })
+    const click = () => page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    await click()
+    await expect(page).not.toHaveURL(/#\/settings/)
+    await expect(sheet).toHaveAttribute('data-ending-style', '')
+    await expect(key).toHaveValue('')
+    await click()
+    await expect(page).toHaveURL(/#\/settings\/providers/)
+    await expect(sheet).toHaveCount(1)
+    expect(await sheet.evaluate((node, before) => node === before, original)).toBe(true)
+    await expect(key).toHaveValue('')
+    await expect(sheet).toHaveCSS('opacity', '1')
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+  })
   test(`${label} production: direct project and settings URLs, refresh, back and forward`, async ({
     page,
   }) => {

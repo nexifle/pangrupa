@@ -22,7 +22,7 @@
   box-shadow: var(--glass-inner);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .drag-modes:not(:has(:focus-visible)) .drag-lens {
+  :root[data-input='pointer'] .drag-lens {
     transition: transform var(--glass-travel) var(--glass-ease);
   }
 }

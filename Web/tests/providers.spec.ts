@@ -8,6 +8,33 @@ for (const [label, test, native] of [
   ['Local', local, true],
   ['Web', web, false],
 ] as const) {
+  test(`${label}: reopening Settings discards unsaved credentials and provider changes`, async ({
+    page,
+  }) => {
+    const trigger = page.locator('#settings-trigger')
+    const sheet = page.getByRole('dialog')
+    const key = sheet.getByLabel('API key')
+    await trigger.click()
+    for (const name of ['Responses', 'Anthropic']) {
+      await key.fill('discard-when-switching')
+      await sheet.getByRole('button', { name }).click()
+      await expect(key).toHaveValue('')
+    }
+    await key.fill('discard-when-closing')
+    if (!native) {
+      await sheet.getByRole('switch', { name: 'Remember with password' }).click()
+      await sheet.getByLabel('Encryption password').fill('test-only-discard')
+    }
+    await sheet.getByRole('button', { name: 'Cancel' }).click()
+    await trigger.click()
+    await expect(key).toHaveValue('')
+    await expect(sheet.getByRole('button', { name: 'OpenAI' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await expect(sheet.getByLabel('Encryption password')).toHaveCount(0)
+    await expect(page.locator('.sheet')).toHaveCount(1)
+  })
   test(`${label}: provider destination binding, session, replace and clear`, async ({ page }) => {
     const keys: (string | string[] | undefined)[] = []
     const server = createServer((req, res) => {
@@ -105,6 +132,72 @@ for (const [label, test, native] of [
     }
   })
 }
+
+local(
+  'pending Settings reserves geometry and a stale read error cannot replace a newer form',
+  async ({ page }) => {
+    const trigger = page.locator('#settings-trigger')
+    const sheet = page.getByRole('dialog')
+    const model = sheet.getByLabel('Model', { exact: true })
+    await expect(page.getByText('gpt-4.1', { exact: true })).toBeVisible()
+    const release = Promise.withResolvers<void>()
+    const late = Promise.withResolvers<void>()
+    await page.route(
+      '**/api/v1/provider',
+      async (route) => {
+        await release.promise
+        await route.fulfill({ status: 500, json: { message: 'Stale response' } })
+        late.resolve()
+      },
+      { times: 1 },
+    )
+    await trigger.click()
+    await expect(sheet.locator('[aria-busy=true]')).toBeVisible()
+    const height = await sheet.evaluate((node: HTMLElement) => node.offsetHeight)
+    await page.keyboard.press('Escape')
+    await trigger.click()
+    await model.fill('current-model')
+    expect(await sheet.evaluate((node: HTMLElement) => node.offsetHeight)).toBe(height)
+    release.resolve()
+    await late.promise
+    await expect(model).toBeFocused()
+    await expect(model).toHaveValue('current-model')
+    await expect(sheet.getByRole('alert')).toHaveCount(0)
+  },
+)
+
+local(
+  'late provider save cannot close a newer Settings session or restore stale focus',
+  async ({ page }) => {
+    const requested = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const trigger = page.locator('#settings-trigger')
+    const sheet = page.getByRole('dialog')
+    const model = sheet.getByLabel('Model', { exact: true })
+    await trigger.click()
+    await model.fill('previous-model')
+    await page.route('**/api/v1/provider', async (route) => {
+      if (route.request().method() === 'POST') {
+        requested.resolve()
+        await release.promise
+      }
+      await route.continue()
+    })
+    await sheet.getByRole('button', { name: 'Save', exact: true }).click()
+    await requested.promise
+    await page.keyboard.press('Escape')
+    await trigger.click()
+    await model.fill('new-draft')
+    const refreshed = page.waitForResponse(
+      (r) => r.url().endsWith('/api/v1/provider') && r.request().method() === 'GET',
+    )
+    release.resolve()
+    await refreshed
+    await expect(model).toBeFocused()
+    await expect(model).toHaveValue('new-draft')
+    await expect(page).toHaveURL(/#\/settings\/providers/)
+  },
+)
 
 web('encrypted Web settings survive reload; wrong password, clear and forget', async ({ page }) => {
   const dialog = page.getByRole('dialog')

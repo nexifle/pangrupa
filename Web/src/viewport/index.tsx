@@ -164,6 +164,10 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
     setSpin(false)
     setCamera((c) => ({ ...c, azimuthDegrees: (c.azimuthDegrees + by) % 360 }))
   }
+  const zoomBy = (factor: number) => {
+    setSpin(false)
+    setCamera((c) => zoom(c, factor))
+  }
   const reset = () => {
     setSpin(false)
     setCamera(home)
@@ -254,8 +258,8 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
             View <Icon icon={ChevronDownIcon} size={11} aria-hidden="true" />
           </Popover.Trigger>
           <Popover.Portal className={theme === 'dark' ? 'dark' : ''}>
-            <Popover.Positioner sideOffset={8} className="z-40">
-              <Popover.Popup className="glass-menu rounded-2xl p-3 text-ui text-popover-foreground">
+            <Popover.Positioner sideOffset={8} className="glass-positioner z-40">
+              <Popover.Popup className="glass-menu glass-popup rounded-2xl p-3 text-ui text-popover-foreground">
                 <h3 className="mb-1.5 text-xs font-bold uppercase">Standard views</h3>
                 <div className="grid grid-cols-12 gap-1">
                   {Object.entries(views).map(([name, [azimuthDegrees, elevationDegrees]], i) => (
@@ -306,9 +310,9 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
         {tool('Rotate left', UndoIcon, () => turn(-15))}
         {tool('Rotate right', RedoIcon, () => turn(15))}
         {separator}
-        {tool('Zoom out', MinusSignIcon, () => setCamera((c) => zoom(c, 1 / 1.16)))}
+        {tool('Zoom out', MinusSignIcon, () => zoomBy(1 / 1.16))}
         <span className="w-11 text-center text-xs">{Math.round(camera.zoom * 100)}%</span>
-        {tool('Zoom in', PlusSignIcon, () => setCamera((c) => zoom(c, 1.16)))}
+        {tool('Zoom in', PlusSignIcon, () => zoomBy(1.16))}
         {tool('Fit model', FitToScreenIcon, reset)}
         {separator}
         {tool('Edges', ViewIcon, () => setEdges((v) => !v), showEdges)}

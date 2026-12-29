@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from 'react'
+import { useRef, useLayoutEffect, useState } from 'react'
 import { Switch } from '@base-ui/react/switch'
 import { Dialog } from '@base-ui/react/dialog'
 import { panels } from './state'
@@ -23,45 +23,91 @@ import {
   type Status,
 } from './runtime'
 
-export function Settings({ projectId }: { projectId?: string }) {
+export function Settings({ open, projectId }: { open: boolean; projectId?: string }) {
   const { runtime, queryClient } = useRouteContext({ from: '__root__' })
   const navigate = useNavigate()
   const dark = useSelector(panels, (s) => s.dark)
-  const [data, setData] = useState<Status>()
-  const [error, setError] = useState('')
+  const popup = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLElement | null>(null)
+  const [instant, setInstant] = useState(false)
   const [version, setVersion] = useState(0)
-  function refresh() {
-    setVersion((n) => n + 1)
-  }
-  useEffect(() => {
-    let active = true
+  const [loaded, setLoaded] = useState<{ data: Status; signal: AbortSignal }>()
+  const [error, setError] = useState(false)
+  const wasOpen = useRef(false)
+  const data = loaded?.data
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const source = document.activeElement
+    trigger.current =
+      source instanceof HTMLAnchorElement && source.hash.startsWith('#/settings/providers')
+        ? source
+        : null
+    wasOpen.current = true
+    setInstant(false)
+    return () => {
+      // Base UI keeps the fading form mounted. Never retain a typed secret in it.
+      popup.current?.querySelectorAll<HTMLInputElement>('input[type=password]').forEach((field) => {
+        field.value = ''
+      })
+    }
+  }, [open])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const read = new AbortController()
+    setLoaded(undefined)
+    setError(false)
     runtime.settings.read().then(
       (value) => {
-        if (active) setData(value)
+        if (!read.signal.aborted) setLoaded({ data: value, signal: read.signal })
       },
-      () => setError('Unable to load provider settings.'),
+      () => {
+        if (!read.signal.aborted) setError(true)
+      },
     )
-    return () => {
-      active = false
-    }
-  }, [runtime, version])
-  async function close() {
-    void queryClient.invalidateQueries({ queryKey: ['provider'] })
-    await (projectId
+    return () => read.abort()
+  }, [open, runtime, version])
+
+  useLayoutEffect(() => {
+    if (open || !wasOpen.current) return
+    wasOpen.current = false
+    const focused = document.activeElement
+    if (focused !== document.body && !popup.current?.contains(focused)) return
+    const origin = trigger.current
+    const target =
+      origin?.isConnected && origin.getClientRects().length
+        ? origin
+        : document.querySelector<HTMLElement>('#settings-trigger, #show-parts')
+    target?.focus({ preventScroll: true })
+  }, [open])
+
+  function close() {
+    if (!open) return
+    void (projectId
       ? navigate({ to: '/projects/$projectId', params: { projectId }, replace: true })
       : navigate({ to: '/', replace: true }))
-    document.querySelector<HTMLElement>('#settings-trigger')?.focus()
   }
+  const skipMotion = (!open && instant) || undefined
   return (
     <Dialog.Root
-      open
-      onOpenChange={(open) => {
-        if (!open) void close()
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) close()
       }}
     >
       <Dialog.Portal className={dark ? 'dark' : ''}>
-        <Dialog.Backdrop className="fixed inset-0 z-40 bg-overlay" />
-        <Dialog.Popup finalFocus={false} className="sheet h-fit">
+        <Dialog.Backdrop
+          data-instant={skipMotion}
+          className="sheet-backdrop fixed inset-0 z-40 bg-overlay"
+        />
+        <Dialog.Popup
+          ref={popup}
+          inert={!open}
+          data-instant={skipMotion}
+          finalFocus={false}
+          className="sheet h-fit"
+        >
           <header className="flex items-center gap-3 border-b border-line px-5 py-4">
             <Icon icon={Settings01Icon} size={19} />
             <Dialog.Title className="grow text-heading font-bold">Settings</Dialog.Title>
@@ -74,19 +120,38 @@ export function Settings({ projectId }: { projectId?: string }) {
               <Icon icon={MultiplicationSignIcon} size={16} />
             </button>
           </header>
-          {error && (
+          {error ? (
             <p className="m-5" role="alert">
-              {error}
+              Unable to load provider settings.
             </p>
-          )}
-          {data && (
+          ) : data ? (
             <ProviderForm
-              key={version}
               initial={data}
               runtime={runtime}
               close={close}
-              refresh={refresh}
+              onSaved={() => {
+                void queryClient.invalidateQueries({ queryKey: ['provider'] })
+                if (loaded.signal.aborted) return
+                setInstant(true)
+                close()
+              }}
+              refresh={() => {
+                void queryClient.invalidateQueries({ queryKey: ['provider'] })
+                if (!loaded.signal.aborted) setVersion((n) => n + 1)
+              }}
             />
+          ) : runtime.credentials.vault?.state() === 'locked' ? (
+            <div aria-busy="true" inert className="grid gap-4 p-5">
+              <div className="h-14" />
+              <div className="h-9" />
+            </div>
+          ) : (
+            <div aria-busy="true" inert>
+              <div className="h-dvh sm:h-auto sm:min-h-134" />
+              <div className="border-t border-line py-3">
+                <div className="h-compact" />
+              </div>
+            </div>
           )}
         </Dialog.Popup>
       </Dialog.Portal>
@@ -98,11 +163,13 @@ export function ProviderForm({
   runtime,
   initial,
   close,
+  onSaved = close,
   refresh,
 }: {
   runtime: Runtime
   initial: Status
   close: () => void
+  onSaved?: () => void
   refresh: () => void
 }) {
   const vault = runtime.credentials.vault
@@ -131,7 +198,7 @@ export function ProviderForm({
     },
     onSubmit: async ({ value }) => {
       await runtime.settings.save(value, secret(), encrypt ? password.current?.value : undefined)
-      close()
+      onSaved()
     },
   })
   const value = useSelector(form.store, (s) => s.values)

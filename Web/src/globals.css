@@ -63,6 +63,7 @@
   --viewport-shadow: #49362842;
   --radius: 0.5rem;
   --glass-travel: 210ms;
+  --glass-exit: 140ms;
   --glass-ease: cubic-bezier(0.23, 1, 0.32, 1);
   --glass-light: #fff;
   --glass-low: #bda59077;
@@ -249,23 +250,41 @@
     --top-extension: var(--spacing-header);
   }
   @media (width >= 51.25rem) {
-    .workspace:has(> .pane:not(.inspector)) {
+    .workspace:has(> .pane:not(.inspector, [inert])) {
       --left-extension: var(--spacing-sidebar);
     }
   }
   @media (51.25rem <= width < 68.75rem) {
-    .workspace:has(> .inspector) {
+    .workspace:has(> .inspector:not([inert])) {
       --left-extension: var(--spacing-sidebar);
     }
   }
   @media (width >= 68.75rem) {
-    .workspace:has(> .inspector) {
+    .workspace:has(> .inspector:not([inert])) {
       --right-extension: var(--spacing-inspector);
     }
   }
   .pane {
+    --offset: -12px;
     @apply relative z-10 text-ui;
     --tint: var(--glass-pane);
+  }
+  .pane[inert] {
+    opacity: 0;
+    transform: translateX(var(--offset));
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    pointer-events: none;
+  }
+  @media (width >= 68.75rem) {
+    .inspector {
+      --offset: 12px;
+    }
+    .inspector[inert] {
+      left: auto;
+      right: 0;
+    }
   }
   .model-header {
     @apply relative z-10;
@@ -334,7 +353,7 @@
     background-color: var(--glass-selection);
     box-shadow: var(--glass-inner);
   }
-  @media (hover: hover) and (pointer: fine) {
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
     :is(.capsule:not(:disabled), .glass-search):hover {
       background-image: radial-gradient(
         ellipse 48px 28px at var(--glint, center),
@@ -347,35 +366,66 @@
     background-color: var(--glass-selection);
     box-shadow: var(--glass-inner);
   }
+  .glass-positioner[data-closed],
+  :is(.glass-popup, .sheet, .sheet-backdrop):is([data-ending-style], [data-closed]) {
+    pointer-events: none;
+  }
+  /* Escape can leave a portal mounted until the next frame. A pointer
+     press in that frame must not start its exit from full opacity. */
+  :is(.glass-popup, .sheet, .sheet-backdrop)[data-ending-style] {
+    opacity: 0;
+  }
+  .glass-popup[data-ending-style] {
+    transform: scale(0.95);
+  }
+  .sheet[data-ending-style] {
+    transform: scale(0.97);
+  }
   @media (prefers-reduced-motion: no-preference) {
-    :is(button.tool, a.tool, .glass-button, button.capsule):not(:focus-visible) {
-      transition: scale 140ms var(--glass-ease);
-      &:not(:disabled):active {
-        scale: 0.94;
-        transition-duration: 90ms;
+    :root[data-input='pointer'] {
+      & :is(button.tool, a.tool, .glass-button, button.capsule):not(:disabled, :focus-visible) {
+        transition: scale var(--glass-exit) var(--glass-ease);
+        &:active {
+          scale: 0.97;
+          transition-duration: 100ms;
+        }
       }
-    }
-    .glass-menu {
-      transform-origin: var(--transform-origin, top center);
-      transition:
-        transform var(--glass-travel) var(--glass-ease),
-        opacity 120ms ease-out;
-      &[data-starting-style],
-      &[data-ending-style] {
-        transform: scale(0.92);
+      & .glass-popup {
+        transform-origin: var(--transform-origin, top center);
+        transition:
+          transform var(--glass-travel) var(--glass-ease),
+          opacity var(--glass-exit) var(--glass-ease);
+        &[data-starting-style] {
+          transform: scale(0.95);
+          opacity: 0;
+        }
+        &[data-ending-style] {
+          transition-duration: 100ms;
+        }
+      }
+      & :is(.sheet, .sheet-backdrop, .pane):not([data-instant]) {
+        transition:
+          opacity var(--glass-travel) var(--glass-ease),
+          transform var(--glass-travel) var(--glass-ease);
+        &:is([data-ending-style], [inert]) {
+          transition-duration: var(--glass-exit);
+        }
+      }
+      & :is(.sheet, .sheet-backdrop):not([data-instant])[data-starting-style] {
         opacity: 0;
+        &.sheet {
+          transform: scale(0.97);
+        }
       }
-      &[data-ending-style] {
-        pointer-events: none;
-        transition-duration: 100ms;
+      & .pane:not([data-instant]) {
+        @starting-style {
+          opacity: 0;
+          transform: translateX(var(--offset));
+        }
       }
-      &:has(:focus-visible),
-      &:focus-visible {
-        transition: none;
+      & .switch-thumb {
+        transition: translate var(--glass-travel) var(--glass-ease);
       }
-    }
-    .switch:not(:focus-visible) .switch-thumb {
-      transition: translate var(--glass-travel) var(--glass-ease);
     }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
@@ -402,6 +452,25 @@
   }
   .switch-thumb {
     @apply absolute top-0.5 left-0.5 size-4 rounded-full bg-background shadow-sm data-checked:translate-x-4;
+  }
+  @media (forced-colors: active) {
+    .sheet button[aria-pressed='true'] {
+      border: 2px solid Highlight;
+      text-decoration: underline;
+    }
+    .switch::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border: 1px solid ButtonText;
+      border-radius: inherit;
+    }
+    .switch-thumb {
+      background-color: ButtonText;
+    }
+    .switch[data-checked] .switch-thumb {
+      background-color: Highlight;
+    }
   }
   .sheet {
     @apply fixed inset-0 z-50 m-auto max-h-dialog w-dialog max-w-dialog overflow-y-auto rounded-pane text-ui text-popover-foreground;

@@ -17,5 +17,9 @@ esac
 # Re-plan even when only the names of Vite's hashed chunks changed.
 swift build --disable-build-manifest-caching -c "$configuration" --product pangrupa-local
 mkdir -p Packaging/out/local
-cp ".build/$configuration/pangrupa-local" Packaging/out/local/pangrupa-local
+# Replace atomically: a running Local server may still be using the previous inode.
+stage=$(mktemp Packaging/out/local/.pangrupa-local.XXXXXX)
+trap 'rm -f "$stage"' EXIT
+cp -p ".build/$configuration/pangrupa-local" "$stage"
+mv -f "$stage" Packaging/out/local/pangrupa-local
 printf '%s\n' 'Built Packaging/out/local/pangrupa-local'

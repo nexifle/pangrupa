@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { useState, useLayoutEffect, useEffect, useRef, type ReactNode } from 'react'
 import { useRouteContext, useNavigate } from '@tanstack/react-router'
 import { useSelector } from '@tanstack/react-store'
 import { useMutation, useQuery, useSuspenseQuery, useIsMutating } from '@tanstack/react-query'
@@ -25,7 +25,7 @@ import tag from '../../examples/name-tag.pgs?raw'
 import type { AIService, Draft, Model } from './runtime'
 import { listOptions, readOptions, panel, panels, edit, edits } from './state'
 import { Parts, Rows } from './Parts'
-import { ModelPanel } from './Model'
+import { ModelPanel, Pane } from './Model'
 import example from '../../examples/scandi-nightstand.pgs?raw'
 
 const blank = { name: 'New part', script: 'let part = Box(40, 30, 20)' }
@@ -45,7 +45,97 @@ function lineCount(script: string) {
   return `${count} ${count === 1 ? 'line' : 'lines'}`
 }
 
+// Capture before Base UI moves focus (including across a portal). History,
+// resizing and assistive activation should not replay the last pointer action.
+function useInputMode() {
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const controller = new AbortController()
+    const options = { capture: true, signal: controller.signal }
+    function set(input: 'pointer' | 'keyboard') {
+      if (root.dataset.input !== input) root.dataset.input = input
+    }
+    const reset = () => {
+      if (root.dataset.input) delete root.dataset.input
+    }
+    window.addEventListener('pointerdown', () => set('pointer'), options)
+    window.addEventListener('keydown', () => set('keyboard'), options)
+    window.addEventListener(
+      'click',
+      (e) => {
+        if (!e.detail) set('keyboard')
+      },
+      options,
+    )
+    window.addEventListener('popstate', reset, options)
+    window.addEventListener('resize', reset, options)
+    return () => {
+      controller.abort()
+      reset()
+    }
+  }, [])
+}
+
+function useCatchlight() {
+  const main = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const root = main.current!
+    const enabled = matchMedia(
+      '(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (not (prefers-reduced-transparency: reduce)) and (not (prefers-contrast: more)) and (forced-colors: none)',
+    )
+    let frame = 0
+    let target: HTMLElement | null = null
+    let x = 0,
+      y = 0
+    function cancel() {
+      if (frame) cancelAnimationFrame(frame)
+      frame = 0
+      target = null
+    }
+    function paint() {
+      frame = 0
+      if (!target?.isConnected || !enabled.matches) return
+      const rect = target.getBoundingClientRect()
+      target.style.setProperty('--glint', `${x - rect.left}px ${y - rect.top}px`)
+    }
+    function move(event: PointerEvent) {
+      if (
+        !enabled.matches ||
+        event.buttons ||
+        event.pointerType !== 'mouse' ||
+        !(event.target instanceof Element)
+      )
+        return cancel()
+      target = event.target.closest('.capsule:not(:disabled),.glass-search')
+      if (!target) return cancel()
+      x = event.clientX
+      y = event.clientY
+      if (!frame) frame = requestAnimationFrame(paint)
+    }
+    function leave(event: PointerEvent) {
+      if (
+        target &&
+        (!(event.relatedTarget instanceof Node) || !target.contains(event.relatedTarget))
+      )
+        cancel()
+    }
+    const controller = new AbortController()
+    const options = { signal: controller.signal, passive: true }
+    root.addEventListener('pointermove', move, options)
+    root.addEventListener('pointerout', leave, options)
+    root.addEventListener('pointerdown', cancel, options)
+    enabled.addEventListener('change', cancel, options)
+    return () => {
+      cancel()
+      controller.abort()
+    }
+  }, [])
+  return main
+}
+
 export function Workspace({ projectId, children }: { projectId?: string; children?: ReactNode }) {
+  useInputMode()
+  const main = useCatchlight()
   const { runtime, queryClient } = useRouteContext({ from: '__root__' })
   const navigate = useNavigate()
   const { data: projects } = useSuspenseQuery(listOptions(runtime))
@@ -59,11 +149,37 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   const [editor, setEditor] = useState(false)
   const wide = useSyncExternalStore(subscribe, () => wideScreen.matches)
   const inspector = wide ? pinned : temporary
-  const toggle = () => panel(wide ? { pinned: !pinned } : { temporary: !temporary })
+  const handoff = useRef('')
+  function changePane(update: Parameters<typeof panel>[0], destination: string) {
+    const active = document.activeElement
+    if (active?.matches('[data-pane-toggle]') || active?.closest('.inspector'))
+      handoff.current = destination
+    panel(update)
+  }
+  useLayoutEffect(() => {
+    if (!handoff.current) return
+    const target = document.getElementById(handoff.current)
+    handoff.current = ''
+    if (document.activeElement === document.body || document.activeElement?.closest('[inert]'))
+      target?.focus({ preventScroll: true })
+  })
+  const toggle = () =>
+    changePane(
+      wide ? { pinned: !pinned } : { temporary: !temporary },
+      inspector ? 'show-inspector' : 'hide-inspector',
+    )
+  const [filter, setFilter] = useState('')
+  const [prompt, setPrompt] = useState('')
+  const sidebar = parts || chat
   useEffect(() => {
     if (wide || !temporary || editor) return
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !event.defaultPrevented) panel({ temporary: false })
+      if (
+        event.key === 'Escape' &&
+        !event.defaultPrevented &&
+        !document.querySelector('.glass-popup, .sheet')
+      )
+        changePane({ temporary: false }, 'show-inspector')
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
@@ -147,6 +263,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   }, [saved])
   async function build() {
     const token = ++generation.current
+    const pointer = document.documentElement.dataset.input === 'pointer'
     panel({ selected: '' })
     const result = await job.refetch()
     if (
@@ -154,8 +271,10 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
       mounted.current &&
       generation.current === token &&
       edits.state[id] === patch
-    )
+    ) {
+      if (!pointer) document.documentElement.dataset.input = 'keyboard'
       show(false)
+    }
   }
   const ready = Boolean(script.trim() && name.trim() && (!runtime.cad || model))
   const status = job.isFetching
@@ -195,7 +314,13 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   const header = (
     <>
       {!parts && (wide || !temporary) && (
-        <button className="tool" aria-label="Show parts" onClick={() => panel({ parts: true })}>
+        <button
+          className="tool"
+          aria-label="Show parts"
+          id="show-parts"
+          data-pane-toggle
+          onClick={() => changePane({ parts: true }, 'hide-parts')}
+        >
           <Icon icon={SidebarLeftIcon} size={17} />
         </button>
       )}
@@ -215,7 +340,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
         )}
       </div>
       {(patch || (!projectId && (model || !runtime.cad))) && saveButton}
-      <div className="capsule">
+      <div className="capsule gap-1">
         {(!chat || (!wide && inspector)) && (
           <button aria-label="Edit script" title="Edit script" onClick={open} className="tool">
             <Icon icon={CodeIcon} size={17} />
@@ -228,7 +353,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           aria-pressed={chat}
           onClick={() => panel({ chat: !chat, temporary: false })}
         >
-          <Icon icon={Chat01Icon} size={17} />
+          <Icon icon={Chat01Icon} size={18} />
         </button>
         <button
           className="tool"
@@ -236,7 +361,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           aria-label="Toggle theme"
           onClick={() => panel({ dark: !dark })}
         >
-          <Icon icon={dark ? Sun03Icon : Moon02Icon} size={17} />
+          <Icon icon={dark ? Sun03Icon : Moon02Icon} size={18} />
         </button>
       </div>
     </>
@@ -244,49 +369,51 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   const error = (job.error ?? save.error)?.message
   return (
     <main
-      onPointerMove={(event) => {
-        // Keep the catchlight local to the hovered control; never update React state or the scene.
-        if (event.pointerType !== 'mouse' || event.target instanceof HTMLCanvasElement) return
-        const control = (event.target as Element).closest<HTMLElement>('.capsule, .glass-search')
-        if (!control) return
-        const { left, top } = control.getBoundingClientRect()
-        control.style.setProperty('--glint', `${event.clientX - left}px ${event.clientY - top}px`)
-      }}
+      ref={main}
       className={`workspace relative isolate flex h-dvh overflow-hidden bg-background text-foreground ${dark ? 'dark' : ''}`}
     >
-      {(wide || !inspector) && (parts || chat) && (
-        <aside className="pane flex w-sidebar shrink-0 flex-col max-split:absolute max-split:inset-y-0 max-split:z-20 max-split:max-w-full">
-          <button
-            className="tool absolute top-16 right-3 z-10 bg-sidebar split:hidden"
-            aria-label="Close sidebar"
-            onClick={() => panel({ parts: false, chat: false })}
-          >
-            <Icon icon={MultiplicationSignIcon} size={16} />
-          </button>
-          {parts && (
-            <Parts
-              onNewPart={open}
-              projects={projects}
-              storage={runtime.storage}
-              projectId={projectId}
-            />
-          )}
-          {chat && (
-            <Chat
-              ai={runtime.ai}
-              id={id}
-              projectId={projectId}
-              draft={draft}
-              show={open}
-              load={load}
-              modelName={provider?.model}
-              hasKey={provider?.hasKey}
-              changed={Boolean(patch || model || original)}
-              saving={saving}
-            />
-          )}
-        </aside>
-      )}
+      <Pane
+        open={(wide || !inspector) && sidebar}
+        replacing={!wide && inspector}
+        className="pane flex w-sidebar shrink-0 flex-col max-split:absolute max-split:inset-y-0 max-split:z-20 max-split:max-w-full"
+      >
+        <button
+          className="tool absolute top-16 right-3 z-10 bg-sidebar split:hidden"
+          aria-label="Close sidebar"
+          data-pane-toggle
+          onClick={() => changePane({ parts: false, chat: false }, 'show-parts')}
+        >
+          <Icon icon={MultiplicationSignIcon} size={16} />
+        </button>
+        {parts && (
+          <Parts
+            onNewPart={open}
+            hide={() => changePane({ parts: false }, 'show-parts')}
+            filter={filter}
+            setFilter={setFilter}
+            chat={chat}
+            projects={projects}
+            storage={runtime.storage}
+            projectId={projectId}
+          />
+        )}
+        {chat && (
+          <Chat
+            ai={runtime.ai}
+            prompt={prompt}
+            setPrompt={setPrompt}
+            id={id}
+            projectId={projectId}
+            draft={draft}
+            show={open}
+            load={load}
+            modelName={provider?.model}
+            hasKey={provider?.hasKey}
+            changed={Boolean(patch || model || original)}
+            saving={saving}
+          />
+        )}
+      </Pane>
       <ModelPanel
         header={header}
         runtime={runtime}
@@ -294,6 +421,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
         draft={draft}
         editScript={open}
         inspector={inspector}
+        replacing={!wide && sidebar}
         toggle={toggle}
         status={status}
       />
@@ -323,8 +451,8 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
       )}
       <Dialog.Root open={editor} onOpenChange={show}>
         <Dialog.Portal className={dark ? 'dark' : ''}>
-          <Dialog.Backdrop className="fixed inset-0 z-40 bg-overlay" />
-          <Dialog.Popup className="sheet flex h-sheet flex-col gap-3 p-5">
+          <Dialog.Backdrop className="sheet-backdrop fixed inset-0 z-40 bg-overlay" />
+          <Dialog.Popup inert={!editor} className="sheet flex h-sheet flex-col gap-3 p-5">
             <header className="flex items-center gap-3">
               <Icon icon={CodeIcon} size={18} />
               <Dialog.Title className="grow truncate text-heading font-bold">
@@ -382,6 +510,8 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
 }
 function Chat({
   ai,
+  prompt,
+  setPrompt,
   id,
   projectId,
   draft,
@@ -393,6 +523,8 @@ function Chat({
   saving,
 }: {
   ai: AIService
+  prompt: string
+  setPrompt: (text: string) => void
   id: string
   projectId?: string
   draft: Draft
@@ -404,7 +536,6 @@ function Chat({
   saving: boolean
 }) {
   const { queryClient } = useRouteContext({ from: '__root__' })
-  const [prompt, setPrompt] = useState('')
   const queryKey = ['history', id]
   const mutationKey = ['turn', id]
   const { data } = useQuery<string[]>({

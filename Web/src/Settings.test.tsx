@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { defaults } from './runtime'
 import { webRuntime } from './runtime/web'
 
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 it('switches destination, clears a typed key and leaves only the selected provider in the saved form', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const { ProviderForm } = await import('./Settings')
@@ -19,5 +23,30 @@ it('switches destination, clears a typed key and leaves only the selected provid
   expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('')
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(save).toHaveBeenCalledWith(defaults('anthropic'), '', undefined))
-  vi.unstubAllGlobals()
+})
+
+it('routes completed saves separately from immediate Cancel actions', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  const { ProviderForm } = await import('./Settings')
+  const runtime = webRuntime()
+  const pending = Promise.withResolvers<void>()
+  const save = vi.spyOn(runtime.settings, 'save').mockReturnValue(pending.promise)
+  const close = vi.fn()
+  const saved = vi.fn()
+  const initial = { ...defaults('openai'), hasKey: false }
+  render(
+    <ProviderForm
+      initial={initial}
+      runtime={runtime}
+      refresh={() => {}}
+      close={close}
+      onSaved={saved}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(save).toHaveBeenCalledOnce())
+  expect(saved).not.toHaveBeenCalled()
+  pending.resolve()
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  expect(close).not.toHaveBeenCalled()
 })

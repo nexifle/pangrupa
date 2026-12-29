@@ -146,6 +146,85 @@ test('View presets and automatic rotation can be interrupted', async ({ page }) 
     .poll(() => last)
     .toMatchObject({ azimuthDegrees: -58, elevationDegrees: 20, showGrid: false, showEdges: false })
 })
+
+test('View and the drag lens follow input modality, not popup autofocus', async ({ page }) => {
+  await build(page)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const view = button('View')
+  const popup = page.locator('.glass-popup')
+  const lens = page.locator('.drag-lens')
+  const rect = (await view.boundingBox())!
+  const trigger = () => page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  await trigger()
+  await page.keyboard.press('Escape')
+  await expect(view).toHaveAttribute('aria-expanded', 'false')
+  await expect(view).toBeFocused()
+  await trigger()
+  await expect(button('Iso')).toBeFocused()
+  await expect(popup).toHaveCSS('transition-duration', '0.21s, 0.14s')
+  await page.keyboard.press('Escape')
+  await expect(popup).toHaveCount(0)
+  const orbit = button('Orbit')
+  await button('Pan').click()
+  const point = (await orbit.boundingBox())!
+  // Sample in the next click, before Base UI can unmount the keyboard-dismissed popup.
+  const clicks = await orbit.evaluateHandle((el) => {
+    const counts: number[] = []
+    el.addEventListener('click', () => {
+      counts.push(document.querySelector('.glass-popup')?.getAnimations().length ?? 0)
+    })
+    return counts
+  })
+  await view.press('Enter')
+  await expect(popup).toHaveCSS('transition-duration', '0s')
+  await page.keyboard.press('Escape')
+  await page.mouse.click(point.x + point.width / 2, point.y + point.height / 2)
+  expect(await clicks.jsonValue()).toEqual([0])
+  await expect(orbit).toHaveAttribute('aria-pressed', 'true')
+  await expect(lens).toHaveCSS('transition-duration', '0.21s')
+  await button('Pan').press('Space')
+  await expect(button('Pan')).toHaveAttribute('aria-pressed', 'true')
+  await expect(lens).toHaveCSS('transition-duration', '0s')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await orbit.click()
+  await expect(lens).toHaveCSS('transition-duration', '0s')
+  await trigger()
+  await expect(popup).toHaveCSS('transition-duration', '0s')
+})
+
+test('manual camera commands take over automatic rotation, including reduced motion', async ({
+  page,
+}) => {
+  await page.evaluate(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await build(page)
+  await expect(renderer(page)).toHaveAttribute('data-renderer', 'raster')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const spin = button('Auto rotate')
+  const interrupt = async (command: () => Promise<void>) => {
+    await spin.click()
+    await expect(spin).toHaveAttribute('aria-pressed', 'true')
+    await command()
+    await expect(spin).toHaveAttribute('aria-pressed', 'false')
+  }
+  for (const name of ['Zoom in', 'Zoom out', 'Rotate left', 'Rotate right', 'Fit model']) {
+    await interrupt(() => button(name).click())
+    if (name.startsWith('Zoom'))
+      await expect(page.getByRole('group', { name: 'Camera' })).toContainText(
+        name === 'Zoom in' ? '116%' : '100%',
+      )
+  }
+  await interrupt(async () => {
+    await button('View').click()
+    await button('Front').click()
+  })
+  await interrupt(async () => {
+    await canvas(page).hover()
+    await page.mouse.wheel(0, -80)
+  })
+  for (const key of ['=', '-', 'Home', 'ArrowLeft', 'Escape'])
+    await interrupt(() => canvas(page).press(key))
+})
 test('a delayed raster cannot paint over the new selection', async ({ page }) => {
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'gpu', {

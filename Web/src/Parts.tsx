@@ -1,7 +1,6 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Link } from '@tanstack/react-router'
-import { useSelector } from '@tanstack/react-store'
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
 import {
   Add01Icon,
@@ -11,7 +10,7 @@ import {
   SidebarLeftIcon,
 } from '@hugeicons/core-free-icons'
 import type { Project } from './runtime'
-import { panels, panel } from './state'
+import { panel } from './state'
 
 export function Rows<T>({
   items,
@@ -53,14 +52,20 @@ export function Parts({
   projectId,
   storage,
   onNewPart,
+  hide,
+  chat,
+  filter,
+  setFilter,
 }: {
   projects: Project[]
   projectId?: string
   storage: string
   onNewPart: () => void
+  hide: () => void
+  chat: boolean
+  filter: string
+  setFilter: (value: string) => void
 }) {
-  const chat = useSelector(panels, (s) => s.chat)
-  const [filter, setFilter] = useState('')
   const results = projects.filter((p) => p.name.toLowerCase().includes(filter.toLowerCase()))
   return (
     <section
@@ -81,7 +86,7 @@ export function Parts({
             }}
             className="tool"
           >
-            <Icon icon={Add01Icon} size={17} />
+            <Icon icon={Add01Icon} size={18} />
           </Link>
           <Link
             id="settings-trigger"
@@ -91,17 +96,19 @@ export function Parts({
             title="Settings"
             className="tool"
           >
-            <Icon icon={Settings01Icon} size={17} />
+            <Icon icon={Settings01Icon} size={18} />
           </Link>
         </div>
         <button
           className="capsule"
           aria-label="Hide parts"
           title="Hide parts"
-          onClick={() => panel({ parts: false })}
+          data-pane-toggle
+          id="hide-parts"
+          onClick={hide}
         >
           <span className="tool">
-            <Icon icon={SidebarLeftIcon} size={17} />
+            <Icon icon={SidebarLeftIcon} size={18} />
           </span>
         </button>
       </header>

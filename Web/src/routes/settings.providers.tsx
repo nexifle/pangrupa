@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Settings } from '../Settings'
 import { readOptions } from '../state'
 export const Route = createFileRoute('/settings/providers')({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -10,9 +9,6 @@ export const Route = createFileRoute('/settings/providers')({
     deps.project
       ? context.queryClient.ensureQueryData(readOptions(context.runtime, deps.project))
       : undefined,
-  component: Providers,
+  // Shell owns the dialog so Base UI can finish its exit after navigation.
+  component: () => null,
 })
-function Providers() {
-  const { project } = Route.useSearch()
-  return <Settings projectId={project} />
-}

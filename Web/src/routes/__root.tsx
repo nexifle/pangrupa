@@ -1,5 +1,6 @@
 import { createRootRouteWithContext, Outlet, useMatches } from '@tanstack/react-router'
 import { Workspace } from '../Workspace'
+import { Settings } from '../Settings'
 import { type Context, listOptions } from '../state'
 export const Route = createRootRouteWithContext<Context>()({
   loader: ({ context }) => context.queryClient.ensureQueryData(listOptions(context.runtime)),
@@ -19,6 +20,7 @@ function Shell() {
   return (
     <Workspace key={projectId} projectId={projectId}>
       <Outlet />
+      <Settings open={leaf.routeId === '/settings/providers'} projectId={projectId} />
     </Workspace>
   )
 }
