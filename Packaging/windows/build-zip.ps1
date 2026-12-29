@@ -1,4 +1,4 @@
-# Pangrupa — assemble the Windows release folder and zip it.
+﻿# Pangrupa — assemble the Windows release folder and zip it.
 #
 #   pwsh -File Packaging\windows\build-zip.ps1
 #   $env:SKIP_BUILD = "1"; pwsh -File Packaging\windows\build-zip.ps1
@@ -207,7 +207,7 @@ function New-PangrupaShortcut($folder) {
     $link.TargetPath = $exe
     $link.WorkingDirectory = $here
     if (Test-Path $icon) { $link.IconLocation = $icon }
-    $link.Description = "Pangrupa - Chat to CAD"
+    $link.Description = "Pangrupa - Parametric 3D Modeling"
     $link.Save()
     Write-Host "  $path"
 }

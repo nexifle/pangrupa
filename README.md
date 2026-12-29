@@ -2,9 +2,9 @@
 
 English | [Bahasa Indonesia](README.id.md)
 
-**Describe a part in plain words. Get a 3D model you can print.**
+**Conversational parametric 3D modeling on your desktop.**
 
-Pangrupa is a cross-platform desktop application and CLI for chat-to-CAD. You describe what you need (for example, "a cable clip for a 5 mm cable" or "a 40 mm hex pen holder, 90 mm tall"), a language model responds with a parametric **Pangrupa Modeling Script (`.pgs`)**, and Pangrupa builds and verifies the solid in-process using its Swift geometry layer and a vendored **Manifold v3.5.5** CSG kernel (C++17). After inspecting the model in an interactive 3D viewport, you can export **STL**, **3MF**, **STEP**, **GLB**, and the `.pgs` script itself.
+Pangrupa is a cross-platform desktop application and CLI for conversational parametric 3D modeling. You describe what you need (for example, "a Canon EF to Fujifilm X lens mount adapter" or "a 350 mm Scandinavian nightstand"), a language model responds with a parametric **Pangrupa Modeling Script (`.pgs`)**, and Pangrupa builds and verifies the solid in-process using its Swift geometry layer and a vendored **Manifold v3.5.5** CSG kernel (C++17). After inspecting the model in an interactive 3D viewport, you can export **STL**, **3MF**, **STEP**, **GLB**, and the `.pgs` script itself.
 
 Everything executes locally with no external CAD suite and no worker subprocess. Network requests are only sent to the LLM provider you configure, the ACP agent you point it at, or reference links you paste into a prompt.
 
@@ -35,7 +35,7 @@ All twelve screenshots are real captures of the built desktop app produced by `P
 
 ## Features
 
-- **Chat-to-CAD workspace.** Multi-turn history is kept per part, so follow-ups like "make it 10 mm taller" work in a single message. Long messages wrap cleanly and the composer grows automatically across multiple lines.
+- **Conversational CAD workspace.** Multi-turn history is kept per part, so follow-ups like "make it 10 mm taller" work in a single message. Long messages wrap cleanly and the composer grows automatically across multiple lines.
 - **Parametric modeling script (`.pgs`).**
   - Solids: `Box`, `ChamferedBox`, `RoundedBox`, `Cylinder`, `Cone`, `Sphere`, `Torus`, `Wedge`.
   - 2D profiles: `Rectangle`, `RoundedRectangle`, `Circle`, `Ellipse`, `Slot`, `RegularPolygon`, `Polygon`, with sketch `.filleted(...)` and `.chamfered(...)` operations.
@@ -114,11 +114,11 @@ Changes take effect on the next turn without restarting. Two optional environmen
 `pangrupa-cli` exposes the same engine and workspace store without a window. Every subcommand supports `--help`; report commands also support `--json`.
 
 ```console
-$ pangrupa-cli run examples/hex-holder.pgs --out build/
-hex-holder — 298 triangles
-  bbox    50.81 x 44 x 90 mm
-  volume  41635.037 mm³
-  engine  24 ms
+$ pangrupa-cli run examples/scandi-nightstand.pgs --out build/
+scandi-nightstand — 724 triangles
+  bbox    350 x 300 x 550 mm
+  volume  10157223.631 mm³
+  engine  76 ms
   wrote   5 files in /path/to/pangrupa/build
 
   stl   /path/to/pangrupa/build/model.stl
@@ -131,7 +131,7 @@ hex-holder — 298 triangles
 Run a full chat turn locally with no API key or network using `--offline-demo`:
 
 ```console
-$ pangrupa-cli ask "a 40 mm hex pen holder, 90 mm tall" --out build/ --offline-demo
+$ pangrupa-cli ask "a minimalist Scandinavian nightstand, 350 x 300 x 550 mm" --out build/ --offline-demo
 ```
 
 Drop `--offline-demo` to send the prompt to your configured provider.
@@ -152,28 +152,44 @@ Drop `--offline-demo` to send the prompt to your configured provider.
 
 A `.pgs` script is written in millimetres with Z up. The final solid is bound to the variable `part`:
 
+```pgs
+// Minimalist Scandinavian nightstand — 350 x 300 x 550 mm, open 3-tier shelves and angled tapered legs.
+let width = 350
+let depth = 300
+let height = 550
+let thickness = 18
+let legHeight = 100
+let bodyHeight = height - legHeight
+let shelfWidth = width - 2 * thickness
+let shelfInset = 2
+
+let panel = Box(thickness, depth, bodyHeight)
+let panelX = (width - thickness) / 2
+let panelZ = legHeight + bodyHeight / 2
+let leftPanel = panel.translated(x: -panelX, z: panelZ)
+let rightPanel = panel.translated(x: panelX, z: panelZ)
+
+let shelf = Box(shelfWidth + 2, depth - shelfInset * 2, thickness)
+let bottomShelf = shelf.translated(z: legHeight + thickness / 2 + 1)
+let midShelf = shelf.translated(z: legHeight + bodyHeight / 2)
+let topShelf = shelf.translated(z: height - thickness / 2 - 1)
+let body = leftPanel + bottomShelf + rightPanel + midShelf + topShelf
+
+let tilt = 9
+let baseLeg = Cone(bottomRadius: 10, topRadius: 19, height: 114, segments: 40)
+let angledLeg = baseLeg.rotated(y: -tilt)
+    .rotated(x: tilt)
+    .translated(x: width / 2 - 40, y: depth / 2 - 40, z: 51)
+let floorClip = Box(width + 40, depth + 40, 130).translated(z: 65)
+let leg1 = angledLeg & floorClip
+let leg2 = leg1.mirrored(axis: "x")
+let leg3 = leg1.mirrored(axis: "y")
+let leg4 = leg2.mirrored(axis: "y")
+
+let part = (body + leg1 + leg2 + leg3 + leg4).baseAtZ()
 ```
-// Hex pen holder — 40 mm across the flats, 90 mm tall, 3 mm wall, 4 mm floor.
-// A hexagonal cup with a wider foot and a ring collar near the top.
-let flats = RegularPolygon(20, 6, majorRadius: false)
 
-// The cup: the outer prism minus a bore that stops 4 mm above the base and
-// overshoots the rim by 2 mm, so the boolean has clean, closed faces.
-let body = extrude(flats, 90)
-let bore = extrude(RegularPolygon(17, 6, majorRadius: false), 88).translated(z: 4)
-let cup = body - bore
-
-// The foot (44 mm across the flats) sits on the desk; the collar (42 mm)
-// is a ring, not a solid, so the holder stays open at the top.
-let foot = extrude(RegularPolygon(22, 6, majorRadius: false), 5)
-let collarOuter = extrude(RegularPolygon(21, 6, majorRadius: false), 4).translated(z: 86)
-let collarInner = extrude(RegularPolygon(17, 6, majorRadius: false), 6).translated(z: 85)
-let collar = collarOuter - collarInner
-
-let part = (cup + foot + collar).baseAtZ()
-```
-
-Full language specifications, built-ins, optional arguments, error messages, and execution limits are documented in [docs/script-language.md](docs/script-language.md). Complete examples are available in [examples/hex-holder.pgs](examples/hex-holder.pgs) and [examples/pcb-case.pgs](examples/pcb-case.pgs).
+Full language specifications, built-ins, optional arguments, error messages, and execution limits are documented in [docs/script-language.md](docs/script-language.md). Complete examples are available in [examples/scandi-nightstand.pgs](examples/scandi-nightstand.pgs), [examples/lens-adapter.pgs](examples/lens-adapter.pgs), [examples/name-tag.pgs](examples/name-tag.pgs), and [examples/study-desk.pgs](examples/study-desk.pgs).
 
 ## Architecture
 
@@ -221,10 +237,10 @@ swift build                  # debug build
 swift build -c release       # release build
 swift test                   # run the full test suite
 swift run pangrupa-cli doctor
-swift run pangrupa-cli run examples/hex-holder.pgs --out build/
-swift run pangrupa-cli ask "a 40 mm hex pen holder" --offline-demo
+swift run pangrupa-cli run examples/scandi-nightstand.pgs --out build/
+swift run pangrupa-cli ask "a minimalist Scandinavian nightstand, 350 x 300 x 550 mm" --offline-demo
 swift run pangrupa-cli profile build/model.stl
-swift run pangrupa-cli render examples/hex-holder.pgs --out build/preview.png --ortho build/views
+swift run pangrupa-cli render examples/scandi-nightstand.pgs --out build/preview.png --ortho build/views
 ```
 
 Preview and demo flags for the desktop app:

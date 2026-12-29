@@ -15,9 +15,9 @@ public enum PangrupaProduct {
     /// Display name (also the app bundle / desktop entry name).
     public static let name = "Pangrupa"
     /// One-line description used by the `.desktop` entry and the plist.
-    public static let tagline = "Chat to CAD"
+    public static let tagline = "Parametric 3D Modeling"
     /// Comment shown by desktop menus and package metadata.
-    public static let summary = "Describe a part in words and get a 3D model"
+    public static let summary = "Conversational parametric 3D modeling on your desktop"
     /// Release version.
     public static let version = "0.1.0"
     /// Reverse-DNS identifier (macOS bundle id, Linux app id, Windows AppUserModelID).
@@ -31,7 +31,7 @@ public enum PangrupaProduct {
     /// Oldest macOS the app supports.
     public static let minimumMacOS = "14.0"
     /// SPDX licence identifier.
-    public static let license = "Apache-2.0"
+    public static let license = "MIT"
 }
 
 /// The generated release assets.
@@ -134,8 +134,7 @@ public enum BundleAssets {
 
     /// The `Info.plist` of `Pangrupa.app`.
     public static func infoPlist() -> String {
-        let copyright = "Copyright © 2026 \(PangrupaProduct.name) contributors. "
-            + "Licensed under the Apache License, Version 2.0."
+        let copyright = "Copyright © 2026 Satria Aji Putra. Licensed under the MIT License."
         return """
             <?xml version="1.0" encoding="UTF-8"?>
             <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

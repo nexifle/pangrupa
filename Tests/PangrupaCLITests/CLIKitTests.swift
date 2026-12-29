@@ -417,7 +417,7 @@ final class BundleAssetTests: XCTestCase {
         XCTAssertEqual(PangrupaProduct.name, "Pangrupa")
         XCTAssertEqual(PangrupaProduct.executableName, "pangrupa")
         XCTAssertEqual(PangrupaProduct.cliName, "pangrupa-cli")
-        XCTAssertEqual(PangrupaProduct.license, "Apache-2.0")
+        XCTAssertEqual(PangrupaProduct.license, "MIT")
     }
 }
 
@@ -426,13 +426,12 @@ final class SamplePartTests: XCTestCase {
         let mesh = try ScriptEngine.run(SamplePart.source, timeoutSeconds: 30).mesh
         XCTAssertGreaterThan(mesh.triangles.count, 100)
         let size = mesh.bbox.size
-        // 44 mm across the flats (the foot) — 50.8 mm across the corners.
-        XCTAssertEqual(size.x, 50.807, accuracy: 0.5)
-        XCTAssertEqual(size.y, 44, accuracy: 0.5)
-        XCTAssertEqual(size.z, 90, accuracy: 0.01)
+        XCTAssertEqual(size.x, 350, accuracy: 0.5)
+        XCTAssertEqual(size.y, 300, accuracy: 0.5)
+        XCTAssertEqual(size.z, 550, accuracy: 0.5)
         XCTAssertTrue(mesh.isWatertight)
-        XCTAssertEqual(mesh.componentCount, 1, "the holder should be one solid, not a sealed void")
-        XCTAssertEqual(mesh.volume, 41635, accuracy: 50)
+        XCTAssertEqual(mesh.componentCount, 1, "the nightstand should be one solid")
+        XCTAssertEqual(mesh.volume, 10_157_223.6, accuracy: 100)
     }
 
     func testSamplePartIsTheExampleOnDisk() throws {
@@ -440,7 +439,7 @@ final class SamplePartTests: XCTestCase {
             .deletingLastPathComponent()  // PangrupaCLITests
             .deletingLastPathComponent()  // Tests
             .deletingLastPathComponent()  // repo root
-            .appendingPathComponent("examples/hex-holder.pgs")
+            .appendingPathComponent("examples/scandi-nightstand.pgs")
         let text = try String(contentsOf: example, encoding: .utf8)
         XCTAssertEqual(
             text.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -461,25 +460,24 @@ final class SamplePartTests: XCTestCase {
             .deletingLastPathComponent()  // PangrupaCLITests
             .deletingLastPathComponent()  // Tests
             .deletingLastPathComponent()  // repo root
-            .appendingPathComponent("examples/pcb-case.pgs")
+            .appendingPathComponent("examples/lens-adapter.pgs")
         let text = try String(contentsOf: example, encoding: .utf8)
         XCTAssertEqual(
             text.trimmingCharacters(in: .whitespacesAndNewlines),
             SamplePart.guideSource.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    func testTheGuideSampleBuildsAClosedSleeveWithGuides() throws {
+    func testTheGuideSampleBuildsAClosedAdapterWithGuides() throws {
         let result = try ScriptEngine.run(SamplePart.guideSource, timeoutSeconds: 30)
         let mesh = result.mesh
         let size = mesh.bbox.size
-        XCTAssertEqual(size.x, 25, accuracy: 0.01)   // 20 + 2 * 0.5 + 2 * 2
-        XCTAssertEqual(size.y, 45, accuracy: 0.01)   // 40 + 2 * 0.5 + 2 * 2
-        XCTAssertEqual(size.z, 82.5, accuracy: 0.01) // 80 + 0.5 clearance + 2 floor
+        XCTAssertEqual(size.x, 67.5, accuracy: 0.05)
+        XCTAssertEqual(size.y, 67.5, accuracy: 0.05)
+        XCTAssertEqual(size.z, 29.8, accuracy: 0.05)
         XCTAssertTrue(mesh.isWatertight)
-        XCTAssertEqual(mesh.componentCount, 1, "the sleeve should be one solid")
-        // Two guide boxes, one axis line, three overall dimensions — and the
-        // guides never change the solid.
-        XCTAssertEqual(result.guides.count, 6)
+        XCTAssertEqual(mesh.componentCount, 1, "the lens adapter should be one solid")
+        // Two custom rulers plus three overall dimensions — display-only.
+        XCTAssertEqual(result.guides.count, 5)
     }
 
     func testTheGuideReplyCarriesExactlyOneScriptFence() {

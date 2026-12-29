@@ -1,4 +1,4 @@
-# PangrupaCore — the chat-to-CAD engine
+# PangrupaCore — the conversational 3D modeling engine
 
 `Sources/PangrupaCore` is the whole engine behind Pangrupa's chat: it turns one
 user message into a checked Pangrupa Modeling Script, runs it on the in-process
@@ -308,7 +308,7 @@ let workspace = Workspace(paths: paths)      // optional settingsStore:, transpo
 workspace.settings                            // get/set, persists
 let session = workspace.newSession()          // sessions are scoped by workspace.ownerID
 let result = await workspace.send(
-    sessionID: session.id, message: "a 30 mm cube with a 12 mm hole",
+    sessionID: session.id, message: "a rounded 70 x 40 mm name tag",
     photos: [], stl: nil, current: nil,
     onEvent: { event in /* TurnEvent */ })
 workspace.cancelTurn(sessionID: session.id)   // cooperative Stop; nothing persisted

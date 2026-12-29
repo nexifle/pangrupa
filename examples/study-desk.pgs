@@ -1,0 +1,59 @@
+// Study desk with 3-tier open shelves (1000 x 440 x 740 mm) and precision ruler guides
+let length = 1000
+let depth = 440
+let height = 740
+let topT = 17
+let boardT = 16
+let shelfDepth = 400
+let clearH = 225
+let bottomShelfW = 185
+let postT = 20
+let postW = 55
+let leftInset = 15
+let rightInset = 5
+
+let underTopZ = height - topT
+let shelfOuterX = length / 2 - rightInset
+let innerRightX = shelfOuterX - bottomShelfW
+let innerPanelX = innerRightX - boardT / 2
+let leftLegX = -length / 2 + leftInset + boardT / 2
+
+let spanLeftX = leftLegX + boardT / 2
+let spanRightX = innerRightX - boardT
+let spanW = spanRightX - spanLeftX + 2
+let spanCenterX = (spanLeftX + spanRightX) / 2
+
+let tabletop = Box(length, depth, topT).translated(z: height - topT / 2)
+let leftLeg = Box(boardT, shelfDepth, underTopZ + 1).translated(x: leftLegX, z: (underTopZ + 1) / 2)
+let innerPanel = Box(boardT, shelfDepth, underTopZ + 1).translated(x: innerPanelX, z: (underTopZ + 1) / 2)
+let bottomShelf = Box(bottomShelfW + 1, shelfDepth, boardT).translated(x: shelfOuterX - (bottomShelfW + 1) / 2, z: boardT / 2)
+
+let midShelfW = bottomShelfW - postT
+let midShelfX = innerRightX + midShelfW / 2
+let shelf1Z = boardT + clearH + boardT / 2
+let shelf2Z = boardT + 2 * clearH + 1.5 * boardT
+let shelf1 = Box(midShelfW + 2, shelfDepth, boardT).translated(x: midShelfX, z: shelf1Z)
+let shelf2 = Box(midShelfW + 2, shelfDepth, boardT).translated(x: midShelfX, z: shelf2Z)
+
+let postH = underTopZ - boardT + 2
+let postZ = boardT - 1 + postH / 2
+let postX = shelfOuterX - postT / 2
+let postY = shelfDepth / 2 - postW / 2
+let frontPost = Box(postT, postW, postH).translated(x: postX, y: -postY, z: postZ)
+let backPost = Box(postT, postW, postH).translated(x: postX, y: postY, z: postZ)
+
+let modestyPanel = Box(spanW, boardT, 140).translated(x: spanCenterX, y: shelfDepth / 2 - boardT / 2, z: 350)
+let frontRail = Box(spanW, boardT, 29).translated(x: spanCenterX, y: -shelfDepth / 2 + boardT / 2, z: underTopZ + 1 - 14.5)
+
+let part = (tabletop + [leftLeg, innerPanel, bottomShelf, shelf1, shelf2, frontPost, backPost, modestyPanel, frontRail]).baseAtZ()
+
+// Precision ruler guides (display-only)
+let yFront = -shelfDepth / 2
+let yBack = shelfDepth / 2
+ruler(from: [innerRightX, yFront, boardT], to: [innerRightX, yFront, boardT + clearH], offset: -35)
+ruler(from: [innerRightX, yFront, shelf1Z + boardT / 2], to: [innerRightX, yFront, shelf2Z - boardT / 2], offset: -35)
+ruler(from: [innerRightX, yFront, shelf2Z + boardT / 2], to: [innerRightX, yFront, underTopZ], offset: -35)
+ruler(from: [innerRightX, yFront, boardT], to: [shelfOuterX, yFront, boardT], offset: -35)
+ruler(from: [innerRightX, yFront, shelf2Z + boardT / 2], to: [innerRightX + midShelfW, yFront, shelf2Z + boardT / 2], offset: -35)
+ruler(from: [shelfOuterX, yFront, boardT], to: [shelfOuterX, yBack, boardT], offset: 35)
+dimensions(offset: 40)

@@ -8,7 +8,7 @@ import Foundation
 public enum UIText {
     // MARK: Product
     public static let appName = "Pangrupa"
-    public static let appSubtitle = "Chat to CAD"
+    public static let appSubtitle = "Parametric 3D"
     public static let version = "0.1.0"
 
     // MARK: Parts
@@ -27,7 +27,7 @@ public enum UIText {
     // MARK: Transcript
     /// The one heading above the three suggestion cards on an empty transcript.
     public static let suggestionCaps = "TRY A SUGGESTION"
-    public static let transcriptEmptyCaption = "Dimensions in millimetres work best."
+    public static let transcriptEmptyCaption = "Tip: include dimensions in mm for precise builds."
     public static let noTurnsYet = "No turns yet"
     public static let repairedNote = "Fixed automatically after a first failed attempt."
     public static let retryLower = "try again"
@@ -44,7 +44,7 @@ public enum UIText {
     public static let bareCodeLanguage = "code"
 
     // MARK: Composer
-    public static let composerPlaceholder = "Describe a part…"
+    public static let composerPlaceholder = "What would you like to model?"
     public static let send = "Send"
     public static let stop = "Stop"
     public static let attach = "Attach a photo or STL"
@@ -70,7 +70,7 @@ public enum UIText {
     /// The studio's one empty-state headline. The invitation line under it is the
     /// caption, and the only button is the ink primary CTA.
     public static let noModel = "No model yet."
-    public static let noModelCaption = "Describe a part to begin."
+    public static let noModelCaption = "Start a conversation to generate your first solid."
     public static func increase(_ label: String) -> String { "Increase \(label)" }
     public static func decrease(_ label: String) -> String { "Decrease \(label)" }
     public static let rendering = "Rendering…"
@@ -247,9 +247,9 @@ public enum UIText {
 
     // MARK: About
     public static let about = "About"
-    public static let aboutTagline = "Chat to CAD, one script at a time."
+    public static let aboutTagline = "Conversational parametric 3D"
     public static let aboutBody =
-        "Describe a part in plain words. Pangrupa writes a short script, runs it and shows the solid. Ask for changes in the same conversation; every turn rebuilds the part."
+        "Conversational parametric 3D modeling on your desktop. Pangrupa generates a parametric script, builds and verifies the solid locally, and updates the model as you refine it in conversation."
     public static let aboutData = "Data"
 
     // MARK: Status
@@ -296,13 +296,13 @@ public struct Suggestion: Equatable, Sendable {
 public enum Suggestions {
     public static let all: [Suggestion] = [
         Suggestion(
-            label: "40 mm hex pen holder, 3 mm wall",
-            prompt: "a 40 mm hexagonal pen holder with a 3 mm wall"),
+            label: "Canon EF to Fuji X lens adapter",
+            prompt: "a Canon EF to Fujifilm X lens mount adapter with 26.2 mm flange distance and anti-reflection ribs"),
         Suggestion(
-            label: "30 mm cube, 12 mm hole",
-            prompt: "a 30 mm cube with a 12 mm hole through the middle"),
+            label: "Scandinavian nightstand, 350 mm",
+            prompt: "a minimalist Scandinavian nightstand, 350 x 300 x 550 mm, with open shelves and angled tapered legs"),
         Suggestion(
-            label: "cable clip for 5 mm cable",
-            prompt: "a cable clip for a 5 mm cable"),
+            label: "rounded 70 x 40 mm name tag",
+            prompt: "a 70 x 40 x 5 mm rounded 3D-printable name tag with raised border and safety-pin mount"),
     ]
 }

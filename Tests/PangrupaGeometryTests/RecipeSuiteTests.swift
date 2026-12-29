@@ -22,7 +22,7 @@ final class RecipeSuiteTests: XCTestCase {
 
     /// One example script.
     struct Recipe {
-        /// File stem, e.g. `hex-holder`.
+        /// File stem, e.g. `scandi-nightstand`.
         let name: String
         /// Absolute file URL.
         let url: URL
@@ -158,7 +158,7 @@ final class RecipeSuiteTests: XCTestCase {
             for (axis, extent) in [("x", size.x), ("y", size.y), ("z", size.z)] {
                 XCTAssertTrue(extent.isFinite, "\(recipe.name): \(axis) extent is not finite")
                 XCTAssertGreaterThanOrEqual(extent, 4, "\(recipe.name): \(axis) extent \(extent) mm is too small")
-                XCTAssertLessThanOrEqual(extent, 400, "\(recipe.name): \(axis) extent \(extent) mm is suspiciously large")
+                XCTAssertLessThanOrEqual(extent, 1200, "\(recipe.name): \(axis) extent \(extent) mm is suspiciously large")
             }
             // Positive volume, outward wound.
             XCTAssertGreaterThan(mesh.volume, 0, "\(recipe.name): zero volume")

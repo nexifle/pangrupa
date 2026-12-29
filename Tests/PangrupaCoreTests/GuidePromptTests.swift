@@ -46,16 +46,13 @@ final class GuidePromptTests: XCTestCase {
         }
     }
 
-    func testPcbCaseExampleIsTheUsersCaseWithGuides() throws {
-        let url = Self.examples.appendingPathComponent("pcb-case.pgs")
+    func testLensAdapterExampleHasPrecisionGuides() throws {
+        let url = Self.examples.appendingPathComponent("lens-adapter.pgs")
         let source = try String(contentsOf: url, encoding: .utf8)
-        // A 20 x 40 x 80 mm board case.
-        XCTAssertTrue(source.contains("let boardX = 20"))
-        XCTAssertTrue(source.contains("let boardY = 40"))
-        XCTAssertTrue(source.contains("let boardZ = 80"))
-        // The board envelope guide and the automatic overall dimensions.
-        XCTAssertTrue(source.contains("guideBox("))
-        XCTAssertTrue(source.contains("20.0 × 40.0 × 80.0 mm"))
+        XCTAssertTrue(source.contains("let ffd = 26.20"))
+        XCTAssertTrue(source.contains("ruler("))
+        XCTAssertTrue(source.contains("26.20 mm"))
+        XCTAssertTrue(source.contains("54.20 mm"))
         XCTAssertTrue(source.contains("dimensions()"))
         XCTAssertTrue(source.hasSuffix("\n") || source.hasSuffix("dimensions()"))
     }

@@ -148,8 +148,8 @@ public struct DemoTransport: LLMTransport {
     /// named, and anything else gets the seeded reply.
     static func reply(to prompt: String) -> String {
         let words = prompt.lowercased()
-        if words.contains("110") { return FollowUpDemo.tallReply }
-        if words.contains("cube") { return FollowUpDemo.cubeReply }
+        if words.contains("620") { return FollowUpDemo.tallReply }
+        if words.contains("name tag") || words.contains("badge") { return FollowUpDemo.badgeReply }
         return SamplePart.reply
     }
 
@@ -198,128 +198,201 @@ public enum RepairDemo {
     /// The user's request for this turn. Distinct from the sample prompt so the
     /// canned provider can tell the two apart.
     public static let prompt =
-        "a 44 mm hexagonal pen holder, 90 mm tall, with a 3 mm wall, a wider foot and a ring collar"
+        "a 380 x 300 x 550 mm Scandinavian nightstand with open shelves and tapered legs"
 
     /// The part's title in the workspace list.
-    public static let title = "44 mm hex pen holder"
+    public static let title = "380 mm nightstand"
 
     /// The marker the repair request carries: the engine's message, which the
     /// provider answers with the script that works.
     public static let firstFailure = "Your Pangrupa modeling script failed."
 
-    /// The first answer. Its script bores the cup with a variable it never
-    /// declares, so the engine refuses it — the failure a real model makes.
+    /// The first answer. Its script joins `leg1` without declaring it, so the
+    /// engine refuses it — the failure a real model makes.
     public static let brokenReply = """
-        A hexagonal pen holder: 44 mm across the flats, 90 mm tall, 3 mm wall and a 4 mm floor.
+        A minimalist Scandinavian nightstand: 380 × 300 × 550 mm, 18 mm panels and open shelves.
 
-        - Cup: a hex prism 44 mm across the flats, 90 mm tall
-        - Bore: a hexagonal opening 38 mm across the flats, so the wall is 3 mm all round
-        - Foot: 48 mm across the flats, 5 mm tall, so the holder sits flat
+        - Body: open 3-tier cabinet above 100 mm splayed legs
+        - Shelves: overlapping side panels by 1 mm per side
 
         ```pgs
-        // Hex pen holder — 44 mm across the flats, 90 mm tall, 3 mm wall, 4 mm floor.
-        let flats = RegularPolygon(22, 6, majorRadius: false)
-        let body = extrude(flats, 90)
+        // Minimalist Scandinavian nightstand — 380 x 300 x 550 mm.
+        let width = 380
+        let depth = 300
+        let height = 550
+        let thickness = 18
+        let legHeight = 100
+        let bodyHeight = height - legHeight
+        let panel = Box(thickness, depth, bodyHeight)
+        let panelX = (width - thickness) / 2
+        let panelZ = legHeight + bodyHeight / 2
+        let body = panel.translated(x: -panelX, z: panelZ) + panel.translated(x: panelX, z: panelZ)
 
-        // The cup: the outer prism minus the bore.
-        let cup = body - bore
-
-        let foot = extrude(RegularPolygon(24, 6, majorRadius: false), 5)
-        let part = (cup + foot).baseAtZ()
+        let part = (body + leg1).baseAtZ()
         ```
         """
 
-    /// The repair round's answer: the same 44 mm holder, this time with the bore
-    /// declared, so the static check passes and the mesh matches the prompt.
+    /// The repair round's answer: the same 380 mm nightstand, this time with
+    /// all four legs declared, so the static check passes and the mesh builds.
     public static let goodReply = """
-        A hexagonal pen holder: 44 mm across the flats, 90 mm tall, a 3 mm wall and a 4 mm floor.
+        A minimalist Scandinavian nightstand: 380 × 300 × 550 mm, 18 mm panels, open shelves and four splayed tapered legs.
 
-        - Cup: a hex prism 44 mm across the flats, 90 mm tall
-        - Bore: 38 mm across the flats, stopping 4 mm above the base, so the floor is solid
-        - Foot: 48 mm across the flats, 5 mm tall, so the holder sits flat
-        - Collar: a 46 mm hex ring around the rim, 4 mm tall
+        - Cabinet: open 3-tier body (450 mm tall) above 100 mm legs
+        - Shelves: bottom, middle and top boards overlapping side panels by 1 mm
+        - Legs: tapered cones splayed outward at 9°, trimmed flat against the floor plane
 
         ```pgs
-        // Hex pen holder — 44 mm across the flats, 90 mm tall, 3 mm wall, 4 mm floor.
-        // A hexagonal cup with a wider foot and a ring collar near the top.
-        let flats = RegularPolygon(22, 6, majorRadius: false)
+        // Minimalist Scandinavian nightstand — 380 x 300 x 550 mm, open 3-tier shelves and angled tapered legs.
+        let width = 380
+        let depth = 300
+        let height = 550
+        let thickness = 18
+        let legHeight = 100
+        let bodyHeight = height - legHeight
+        let shelfWidth = width - 2 * thickness
+        let shelfInset = 2
 
-        // The cup: the outer prism minus a bore that stops 4 mm above the base and
-        // overshoots the rim by 2 mm, so the boolean has clean, closed faces.
-        let body = extrude(flats, 90)
-        let bore = extrude(RegularPolygon(19, 6, majorRadius: false), 88).translated(z: 4)
-        let cup = body - bore
+        let panel = Box(thickness, depth, bodyHeight)
+        let panelX = (width - thickness) / 2
+        let panelZ = legHeight + bodyHeight / 2
+        let leftPanel = panel.translated(x: -panelX, z: panelZ)
+        let rightPanel = panel.translated(x: panelX, z: panelZ)
 
-        // The foot (48 mm across the flats) sits on the desk; the collar (46 mm)
-        // is a ring, not a solid, so the holder stays open at the top.
-        let foot = extrude(RegularPolygon(24, 6, majorRadius: false), 5)
-        let collarOuter = extrude(RegularPolygon(23, 6, majorRadius: false), 4).translated(z: 86)
-        let collarInner = extrude(RegularPolygon(19, 6, majorRadius: false), 6).translated(z: 85)
-        let collar = collarOuter - collarInner
+        let shelf = Box(shelfWidth + 2, depth - shelfInset * 2, thickness)
+        let bottomShelf = shelf.translated(z: legHeight + thickness / 2 + 1)
+        let midShelf = shelf.translated(z: legHeight + bodyHeight / 2)
+        let topShelf = shelf.translated(z: height - thickness / 2 - 1)
+        let body = leftPanel + bottomShelf + rightPanel + midShelf + topShelf
 
-        let part = (cup + foot + collar).baseAtZ()
+        let tilt = 9
+        let baseLeg = Cone(bottomRadius: 10, topRadius: 19, height: 114, segments: 40)
+        let angledLeg = baseLeg.rotated(y: -tilt)
+            .rotated(x: tilt)
+            .translated(x: width / 2 - 40, y: depth / 2 - 40, z: 51)
+        let floorClip = Box(width + 40, depth + 40, 130).translated(z: 65)
+        let leg1 = angledLeg & floorClip
+        let leg2 = leg1.mirrored(axis: "x")
+        let leg3 = leg1.mirrored(axis: "y")
+        let leg4 = leg2.mirrored(axis: "y")
+
+        let part = (body + leg1 + leg2 + leg3 + leg4).baseAtZ()
         ```
 
-        Say "make it 110 mm tall" or "add a 6 mm drain hole in the floor" and I will rebuild it.
+        Say "make it 620 mm tall" or "make a rounded 70 x 40 mm name tag" and I will rebuild it.
         """
 }
 
 // MARK: - The follow-up turns
 
-/// The two parts a follow-up turn asks for: the seeded holder made taller (the
-/// invitation the seeded reply prints) and a cube (the first suggestion chip).
-/// Both are real scripts the engine builds, answered the way a model would: a
-/// short description, one `pgs` fence, and the next invitation.
+/// The two parts a follow-up turn asks for: a taller nightstand and the rounded
+/// 3D-printable name tag.
 public enum FollowUpDemo {
-    /// The taller holder: the seeded part 20 mm up, same wall, floor, foot and
-    /// collar proportions. Answers "make it 110 mm tall".
+    /// A taller Scandinavian nightstand (620 mm tall). Answers "make it 620 mm tall".
     public static let tallReply = """
-        A taller hexagonal pen holder: 40 mm across the flats, 110 mm tall, 3 mm wall and a 4 mm floor.
+        A taller Scandinavian nightstand: 350 × 300 × 620 mm, 18 mm panels, open shelves and four splayed tapered legs.
 
-        - Cup: a hex prism 40 mm across the flats, 110 mm tall
-        - Bore: 34 mm across the flats (17 mm inradius), 108 mm tall, so the wall is 3 mm all round
-        - Floor: 4 mm thick, so it still holds pens
-        - Foot: 44 mm across the flats, 5 mm tall, so the holder sits flat
-        - Collar: a ring 42 mm across the flats, 4 mm tall, 106 mm up from the base
+        - Cabinet: open 3-tier body (520 mm tall) above 100 mm legs
+        - Shelves: bottom, middle and top boards overlapping side panels by 1 mm
+        - Legs: tapered cones splayed outward at 9°, trimmed flat against the floor plane
 
         ```pgs
-        // Hex pen holder — 40 mm across the flats, 110 mm tall, 3 mm wall, 4 mm floor.
-        // A hexagonal cup with a wider foot and a ring collar near the top.
-        let flats = RegularPolygon(20, 6, majorRadius: false)
+        // Minimalist Scandinavian nightstand — 350 x 300 x 620 mm, open 3-tier shelves and angled tapered legs.
+        let width = 350
+        let depth = 300
+        let height = 620
+        let thickness = 18
+        let legHeight = 100
+        let bodyHeight = height - legHeight
+        let shelfWidth = width - 2 * thickness
+        let shelfInset = 2
 
-        // The cup: the outer prism minus a bore that stops 4 mm above the base and
-        // overshoots the rim by 2 mm, so the boolean has clean, closed faces.
-        let body = extrude(flats, 110)
-        let bore = extrude(RegularPolygon(17, 6, majorRadius: false), 108).translated(z: 4)
-        let cup = body - bore
+        let panel = Box(thickness, depth, bodyHeight)
+        let panelX = (width - thickness) / 2
+        let panelZ = legHeight + bodyHeight / 2
+        let leftPanel = panel.translated(x: -panelX, z: panelZ)
+        let rightPanel = panel.translated(x: panelX, z: panelZ)
 
-        // The foot (44 mm across the flats) sits on the desk; the collar (42 mm)
-        // is a ring, not a solid, so the holder stays open at the top.
-        let foot = extrude(RegularPolygon(22, 6, majorRadius: false), 5)
-        let collarOuter = extrude(RegularPolygon(21, 6, majorRadius: false), 4).translated(z: 106)
-        let collarInner = extrude(RegularPolygon(17, 6, majorRadius: false), 6).translated(z: 105)
-        let collar = collarOuter - collarInner
+        let shelf = Box(shelfWidth + 2, depth - shelfInset * 2, thickness)
+        let bottomShelf = shelf.translated(z: legHeight + thickness / 2 + 1)
+        let midShelf = shelf.translated(z: legHeight + bodyHeight / 2)
+        let topShelf = shelf.translated(z: height - thickness / 2 - 1)
+        let body = leftPanel + bottomShelf + rightPanel + midShelf + topShelf
 
-        let part = (cup + foot + collar).baseAtZ()
+        let tilt = 9
+        let baseLeg = Cone(bottomRadius: 10, topRadius: 19, height: 114, segments: 40)
+        let angledLeg = baseLeg.rotated(y: -tilt)
+            .rotated(x: tilt)
+            .translated(x: width / 2 - 40, y: depth / 2 - 40, z: 51)
+        let floorClip = Box(width + 40, depth + 40, 130).translated(z: 65)
+        let leg1 = angledLeg & floorClip
+        let leg2 = leg1.mirrored(axis: "x")
+        let leg3 = leg1.mirrored(axis: "y")
+        let leg4 = leg2.mirrored(axis: "y")
+
+        let part = (body + leg1 + leg2 + leg3 + leg4).baseAtZ()
         ```
 
-        Say "make it 90 mm tall" or "add a 6 mm drain hole in the floor" and I will rebuild it.
+        Say "make a rounded 70 x 40 mm name tag" and I will switch parts.
         """
 
-    /// The cube: 30 mm on every side, solid, sitting on the desk. Answers the
-    /// first suggestion chip ("a 30 mm cube with a 12 mm hole through the middle").
-    public static let cubeReply = """
-        A 30 mm cube: 30 × 30 × 30 mm, solid, sitting flat on the desk.
+    /// Rounded 3D-printable name tag (70 × 40 × 5 mm). Answers requests
+    /// mentioning "name tag" or "badge".
+    public static let badgeReply = """
+        A rounded 70 × 40 × 5 mm 3D-printable name tag with a raised 2.5 mm border, embossed lettering and rear safety-pin pockets.
 
-        - Body: a box 30 × 30 × 30 mm, centred on the origin and set down on z = 0
-        - Openings: none, the part is the solid itself
+        - Body: 3.8 mm thick rounded plate with 6 mm corner radius
+        - Relief: 1.2 mm raised perimeter border and embossed text ("RIKSA BOT")
+        - Mount: two rear pin pockets and a 1.7 mm tunnel
 
         ```pgs
-        // 30 mm cube — a solid box, 30 mm on every side, sitting on z = 0.
-        let part = Box(30, 30, 30).baseAtZ()
+        // Rounded name tag (70 x 40 x 5 mm) with raised border, embossed text and rear safety-pin mount
+        let tagW = 70
+        let tagH = 40
+        let cornerR = 6
+        let baseH = 3.8
+        let relief = 1.2
+        let borderW = 2.5
+        let ov = 0.3
+        let zRel = baseH - ov
+        let relH = relief + ov
+        let zCut = zRel - 1
+        let cutH = relH + 2
+        let zBox = zRel + relH / 2
+
+        func glyph(pts, x, z0, h) {
+            return extrude(Polygon(pts).translated(x: x - 26.4, y: -5.5), h).translated(z: z0)
+        }
+        func hole(x, y, w, d, zc, h) {
+            return Box(w, d, h).translated(x: x + w / 2 - 26.4, y: y + d / 2 - 5.5, z: zc)
+        }
+
+        let base = extrude(RoundedRectangle(tagW, tagH, cornerR), baseH)
+        let pinLeft = Box(13, 6, 3.6).translated(x: -11.5, z: 0.8)
+        let pinRight = Box(13, 6, 3.6).translated(x: 11.5, z: 0.8)
+        let pinTunnel = Cylinder(radius: 0.85, height: 14, segments: 24).rotated(y: 90).translated(z: 1.65)
+
+        let borderOuter = extrude(RoundedRectangle(tagW, tagH, cornerR), relH).translated(z: zRel)
+        let borderCut = extrude(RoundedRectangle(tagW - 2 * borderW, tagH - 2 * borderW, cornerR - borderW), cutH).translated(z: zCut)
+        let border = borderOuter - borderCut
+
+        let lR = (glyph([[0, 0], [1.4, 0], [1.4, 4.8], [2.2, 4.8], [3.6, 0], [5, 0], [3.6, 4.9], [4.4, 5.4], [5, 6.2], [5, 9.8], [4.2, 11], [0, 11]], 0, zRel, relH)
+            - hole(1.4, 6.2, 2.2, 3.4, zBox, cutH))
+        let lI = glyph([[0, 0], [3.6, 0], [3.6, 1.4], [2.5, 1.4], [2.5, 9.6], [3.6, 9.6], [3.6, 11], [0, 11], [0, 9.6], [1.1, 9.6], [1.1, 1.4], [0, 1.4]], 6.5, zRel, relH)
+        let lK = glyph([[0, 0], [1.4, 0], [1.4, 4.2], [2.1, 4.9], [3.5, 0], [5, 0], [3.2, 6.1], [5, 11], [3.4, 11], [1.4, 6], [1.4, 11], [0, 11]], 11.6, zRel, relH)
+        let lS = glyph([[0, 0], [5, 0], [5, 6.2], [1.4, 6.2], [1.4, 9.6], [5, 9.6], [5, 11], [0, 11], [0, 4.8], [3.6, 4.8], [3.6, 1.4], [0, 1.4]], 18.1, zRel, relH)
+        let lA = (glyph([[0, 0], [1.45, 0], [1.92, 2.6], [3.68, 2.6], [4.15, 0], [5.6, 0], [3.6, 11], [2, 11]], 24.6, zRel, relH)
+            - glyph([[2.1, 4], [3.5, 4], [2.8, 8.2]], 24.6, zCut, cutH))
+        let lB = (glyph([[0, 0], [4.2, 0], [5, 1], [5, 4.7], [4.3, 5.6], [4.8, 6.4], [4.8, 10], [4, 11], [0, 11]], 34.6, zRel, relH)
+            - hole(36, 1.4, 2.2, 3.4, zBox, cutH)
+            - hole(36, 6.2, 2.0, 3.4, zBox, cutH))
+        let lO = (extrude(RoundedRectangle(5, 11, 2).translated(x: 17.2, y: 0), relH).translated(z: zRel)
+            - extrude(RoundedRectangle(2.2, 8.2, 0.6).translated(x: 17.2, y: 0), cutH).translated(z: zCut))
+        let lT = glyph([[1.9, 0], [3.3, 0], [3.3, 9.6], [5.2, 9.6], [5.2, 11], [0, 11], [0, 9.6], [1.9, 9.6]], 47.6, zRel, relH)
+
+        let part = ((base - pinLeft - pinRight - pinTunnel) + [border, lR, lI, lK, lS, lA, lB, lO, lT]).baseAtZ()
         ```
 
-        Say "a 40 mm hexagonal pen holder" for the pen cup, or "make it 110 mm tall" for a taller one.
+        Say "a minimalist Scandinavian nightstand" or "make it 620 mm tall" to switch back.
         """
 }
 

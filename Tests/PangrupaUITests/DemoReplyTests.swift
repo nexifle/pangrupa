@@ -86,48 +86,44 @@ final class DemoReplyTests: XCTestCase {
 
     // MARK: The follow-ups
 
-    func testTallInvitationAnswersWithTheTallHolder() async throws {
-        let text = try await reply(to: "make it 110 mm tall")
+    func testTallInvitationAnswersWithTheTallNightstand() async throws {
+        let text = try await reply(to: "make it 620 mm tall")
         XCTAssertEqual(text, FollowUpDemo.tallReply)
         XCTAssertNotEqual(text, SamplePart.reply)
         let code = try XCTUnwrap(CodeGen.extractCode(text))
-        XCTAssertTrue(code.contains("extrude(flats, 110)"))
+        XCTAssertTrue(code.contains("let height = 620"))
     }
 
-    func testCubePromptAnswersWithTheCube() async throws {
-        let text = try await reply(to: "a 30 mm cube")
-        XCTAssertEqual(text, FollowUpDemo.cubeReply)
+    func testNameTagPromptAnswersWithTheNameTag() async throws {
+        let text = try await reply(to: "a rounded 70 x 40 mm name tag")
+        XCTAssertEqual(text, FollowUpDemo.badgeReply)
         let code = try XCTUnwrap(CodeGen.extractCode(text))
-        XCTAssertTrue(code.contains("Box(30, 30, 30)"))
+        XCTAssertTrue(code.contains("let tagW = 70"))
     }
 
     func testAnyOtherPromptStillGetsTheSeededReply() async throws {
-        let text = try await reply(to: "a cable clip for a 5 mm cable")
+        let text = try await reply(to: "a 60 x 40 mm enclosure box")
         XCTAssertEqual(text, SamplePart.reply)
     }
 
     // MARK: The last user message decides
 
-    func testAnEarlierCubeTurnDoesNotWinOverTheLastUserMessage() async throws {
-        // A two-turn session: the history holds "a 30 mm cube" and the cube
-        // reply, and the reader now asks for the taller holder.
+    func testAnEarlierNameTagTurnDoesNotWinOverTheLastUserMessage() async throws {
         let text = try await reply(
             chatBody([
-                ("user", "a 30 mm cube"),
-                ("assistant", FollowUpDemo.cubeReply),
-                ("user", "make it 110 mm tall"),
+                ("user", "a rounded 70 x 40 mm name tag"),
+                ("assistant", FollowUpDemo.badgeReply),
+                ("user", "make it 620 mm tall"),
             ]))
         XCTAssertEqual(text, FollowUpDemo.tallReply)
     }
 
-    func testTheSeededReplysOwnWordsInTheHistoryDoNotTriggerTheTallHolder() async throws {
-        // The seeded reply prints `make it 110 mm tall`; a follow-up that is
-        // none of the invitations must still get the seeded reply.
+    func testTheSeededReplysOwnWordsInTheHistoryDoNotTriggerTheTallNightstand() async throws {
         let text = try await reply(
             chatBody([
                 ("user", SamplePart.prompt),
                 ("assistant", SamplePart.reply),
-                ("user", "add a 6 mm drain hole in the floor"),
+                ("user", "add a drawer front"),
             ]))
         XCTAssertEqual(text, SamplePart.reply)
     }
@@ -138,12 +134,12 @@ final class DemoReplyTests: XCTestCase {
             "input": [
                 [
                     "role": "user",
-                    "content": [["type": "input_text", "text": "a 30 mm cube"]],
+                    "content": [["type": "input_text", "text": "a rounded 70 x 40 mm name tag"]],
                 ]
             ],
         ]
         let text = try await reply(body.encoded())
-        XCTAssertEqual(text, FollowUpDemo.cubeReply)
+        XCTAssertEqual(text, FollowUpDemo.badgeReply)
     }
 
     func testAnImagePartCarriesNoWordsAndTheTextPartDoes() async throws {
@@ -153,7 +149,7 @@ final class DemoReplyTests: XCTestCase {
                 [
                     "role": "user",
                     "content": [
-                        ["type": "text", "text": "make it 110 mm tall"],
+                        ["type": "text", "text": "make it 620 mm tall"],
                         [
                             "type": "image_url",
                             "image_url": ["url": "data:image/png;base64,AAAA"],
@@ -173,28 +169,25 @@ final class DemoReplyTests: XCTestCase {
 
     // MARK: The scripts the engine builds
 
-    func testTheTallHolderBuildsAt110Millimetres() throws {
+    func testTheTallNightstandBuildsAt620Millimetres() throws {
         let code = try XCTUnwrap(CodeGen.extractCode(FollowUpDemo.tallReply))
         let run = engine.execute(code: code, ownerID: "demo")
-        XCTAssertTrue(run.ok, "expected the tall holder to build, got \(run.error ?? "nil")")
+        XCTAssertTrue(run.ok, "expected the tall nightstand to build, got \(run.error ?? "nil")")
         let figures = try XCTUnwrap(run.mesh)
-        XCTAssertEqual(figures.bboxMM[2], 110, accuracy: 0.01)
-        // Across the flats the collar is 42 mm and the foot 44 mm; a hexagon's
-        // bounding box is wider across its corners (44 / cos 30° = 50.8).
-        XCTAssertEqual(figures.bboxMM[1], 44, accuracy: 0.01)
-        XCTAssertEqual(figures.bboxMM[0], 44 / cos(Double.pi / 6), accuracy: 0.05)
+        XCTAssertEqual(figures.bboxMM[0], 350, accuracy: 0.5)
+        XCTAssertEqual(figures.bboxMM[1], 300, accuracy: 0.5)
+        XCTAssertEqual(figures.bboxMM[2], 620, accuracy: 0.5)
         XCTAssertGreaterThan(figures.volumeMM3, 0)
     }
 
-    func testTheCubeBuildsAsA30MillimetreCube() throws {
-        let code = try XCTUnwrap(CodeGen.extractCode(FollowUpDemo.cubeReply))
+    func testTheNameTagBuildsAt70By40By5Millimetres() throws {
+        let code = try XCTUnwrap(CodeGen.extractCode(FollowUpDemo.badgeReply))
         let run = engine.execute(code: code, ownerID: "demo")
-        XCTAssertTrue(run.ok, "expected the cube to build, got \(run.error ?? "nil")")
+        XCTAssertTrue(run.ok, "expected the name tag to build, got \(run.error ?? "nil")")
         let figures = try XCTUnwrap(run.mesh)
-        XCTAssertEqual(figures.bboxMM[0], 30, accuracy: 0.01)
-        XCTAssertEqual(figures.bboxMM[1], 30, accuracy: 0.01)
-        XCTAssertEqual(figures.bboxMM[2], 30, accuracy: 0.01)
-        XCTAssertEqual(figures.triangles, 12)
-        XCTAssertEqual(figures.volumeMM3, 27_000, accuracy: 1)
+        XCTAssertEqual(figures.bboxMM[0], 70, accuracy: 0.05)
+        XCTAssertEqual(figures.bboxMM[1], 40, accuracy: 0.05)
+        XCTAssertEqual(figures.bboxMM[2], 5, accuracy: 0.05)
+        XCTAssertGreaterThan(figures.volumeMM3, 0)
     }
 }

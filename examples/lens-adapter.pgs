@@ -1,0 +1,68 @@
+// Canon EF/EF-S female -> Fujifilm X male lens mount adapter
+// Dimensions in mm | Canon EF mount at bottom | Fujifilm X mount at top
+let ffd = 26.20
+let neckH = 3.60
+let bodyR = 67.50 / 2
+let frontR = 65.00 / 2
+let rearR = 59.80 / 2
+let throatR = 54.20 / 2
+let grooveR = 58.60 / 2
+let baffleR = 51.00 / 2
+let boreR = 42.00 / 2
+let neckR = 43.80 / 2
+let tabR = 47.70 / 2
+let lipH = 2.15
+let grooveH = 3.40
+let tabGap = 1.75
+let tabH = 1.60
+
+// Outer barrel profile with rear flange, neck and 0.50 mm chamfer
+let outer = [[frontR, 0], [bodyR, 1.25], [bodyR, 21.50],
+    [rearR, 25.35], [rearR, ffd], [neckR, ffd],
+    [neckR, ffd + neckH - 0.50], [neckR - 0.50, ffd + neckH]]
+
+// Inner bore with 7 concentric anti-reflection baffle ribs
+var inner = [[boreR, ffd + neckH], [boreR, 22.0]]
+for i in 0..<7 {
+    let z = 21.5 - i * 2
+    inner = inner + [[21.60, z], [boreR, z - 0.6], [boreR, z - 1.5]]
+}
+inner = inner + [[boreR, 7.0], [baffleR, 6.0],
+    [baffleR, grooveH], [grooveR, grooveH],
+    [grooveR, lipH], [throatR, lipH], [throatR, 0.40],
+    [throatR + 0.40, 0]]
+let shell = revolve(Polygon(outer + inner).on(Plane.XZ), 360, segments: 192)
+
+// Annular sector helper centered at `angle` with angular width `span`
+func sector(ri, ro, z0, z1, angle, span) {
+    let p = Polygon([[ri, z0], [ro, z0], [ro, z1], [ri, z1]])
+    return revolve(p.on(Plane.XZ), span, segments: 40).rotated(z: angle - span / 2)
+}
+
+// Three Canon EF bayonet entry cutouts (viewed from bottom)
+let ef1 = sector(26.0, grooveR - 0.02, -1, 2.70, 90 + 0, 60)
+let ef2 = sector(26.0, grooveR - 0.02, -1, 2.70, 90 + 125, 54)
+let ef3 = sector(26.0, grooveR - 0.02, -1, 2.70, 90 + 242, 50)
+let efBody = shell - [ef1, ef2, ef3]
+
+// Canon EF locking pin hole (diameter 2.20 mm, pitch radius 29.50 mm)
+let pinEF = Cylinder(radius: 1.10, height: 6, segments: 48)
+    .translated(x: 29.50, z: 2).rotated(z: 90 + 300)
+let lockedBody = efBody - pinEF
+
+// Three Fujifilm X bayonet tabs (viewed from top)
+let zTab = ffd + tabGap
+let fx1 = sector(neckR - 0.35, tabR, zTab, zTab + tabH, 90 - 10, 54)
+let fx2 = sector(neckR - 0.35, tabR, zTab, zTab + tabH, 90 - 132, 48)
+let fx3 = sector(neckR - 0.35, tabR, zTab, zTab + tabH, 90 - 248, 46)
+let mount = lockedBody + [fx1, fx2, fx3]
+
+// Fujifilm X locking notch (2.60 mm wide, 1.60 mm deep)
+let notch = extrude(Slot(3.40, 2.60), 2.60)
+    .translated(x: 25, z: ffd - 1.60).rotated(z: 90 - 135)
+let part = (mount - notch).baseAtZ()
+
+// Display-only flange distance, throat diameter and overall dimension guides
+ruler(from: [32.5, 0, 0], to: [32.5, 0, ffd], offset: 6, label: "26.20 mm")
+ruler(from: [-27.1, 0, 0], to: [27.1, 0, 0], offset: 8, label: "54.20 mm")
+dimensions()

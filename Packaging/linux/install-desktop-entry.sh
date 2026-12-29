@@ -155,8 +155,8 @@ else
 Type=Application
 Version=1.0
 Name=Pangrupa
-GenericName=Chat to CAD
-Comment=Describe a part in words and get a 3D model
+GenericName=Parametric 3D Modeling
+Comment=Conversational parametric 3D modeling on your desktop
 Exec="$escaped_exec"
 Icon=$entry_icon
 Terminal=false

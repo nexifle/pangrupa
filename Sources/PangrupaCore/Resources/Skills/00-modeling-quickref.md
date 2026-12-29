@@ -144,29 +144,29 @@ let part = (plate
     - hole.translated(x: hx, y: hy)).baseAtZ()
 ```
 
-## Recipe 2 — hexagonal pen holder (40 mm across flats, 3 mm wall)
+## Recipe 2 — hexagonal hollow spacer (36 mm across flats, 4 mm wall, 25 mm tall)
 
 ```pgs
-// 40 mm across flats, 3 mm wall, 100 mm tall
-let acrossFlats = 40
-let wall = 3
-let height = 100
+// 36 mm across flats, 4 mm wall, 25 mm tall
+let acrossFlats = 36
+let wall = 4
+let height = 25
 let outer = extrude(RegularPolygon(acrossFlats / 2, 6, majorRadius: false), height)
 let bore = extrude(RegularPolygon((acrossFlats - 2 * wall) / 2, 6, majorRadius: false), height + 2)
     .translated(z: -1)
 let part = (outer - bore).baseAtZ()
-// bbox is 46.188 x 40 x 100 mm: the X extent is the across-corners width (derived)
+// bbox is 41.569 x 36 x 25 mm: the X extent is the across-corners width (derived)
 ```
 
-## Recipe 3 — cable clip for a 5 mm cable
+## Recipe 3 — pipe saddle clamp (12 mm pipe)
 
 ```pgs
-// 5 mm cable saddle clip: 16 x 8 x 3 mm base with a snapped C clamp
-let cableRadius = 2.5
-let base = Box(16, 8, 3).translated(z: 1.5)                                 // z 0..3
-let outer = Cylinder(radius: 6, height: 8).rotated(x: 90).translated(z: 8.5) // axis along Y, 0.5 mm into the base
-let bore = Cylinder(radius: cableRadius, height: 10).rotated(x: 90).translated(z: 8.5)
-let slot = Box(4, 10, 9).translated(z: 12.75)                               // snap opening at the top
+// 12 mm pipe saddle clamp: 24 x 12 x 4 mm base with a snapped C clamp
+let pipeRadius = 6
+let base = Box(24, 12, 4).translated(z: 2)                                   // z 0..4
+let outer = Cylinder(radius: 9, height: 12).rotated(x: 90).translated(z: 12.5) // axis along Y, 0.5 mm into the base
+let bore = Cylinder(radius: pipeRadius, height: 14).rotated(x: 90).translated(z: 12.5)
+let slot = Box(8, 14, 12).translated(z: 18)                                  // snap opening at the top
 let part = (base + (outer - bore - slot)).baseAtZ()
 ```
 

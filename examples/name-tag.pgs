@@ -1,0 +1,48 @@
+// Rounded name tag (70 x 40 x 5 mm) with raised border, embossed text and rear safety-pin mount
+let tagW = 70
+let tagH = 40
+let cornerR = 6
+let baseH = 3.8
+let relief = 1.2
+let borderW = 2.5
+let ov = 0.3
+let zRel = baseH - ov
+let relH = relief + ov
+let zCut = zRel - 1
+let cutH = relH + 2
+let zBox = zRel + relH / 2
+
+func glyph(pts, x, z0, h) {
+    return extrude(Polygon(pts).translated(x: x - 26.4, y: -5.5), h).translated(z: z0)
+}
+func hole(x, y, w, d, zc, h) {
+    return Box(w, d, h).translated(x: x + w / 2 - 26.4, y: y + d / 2 - 5.5, z: zc)
+}
+
+// Rounded base body and rear safety-pin pockets with 1.7 mm tunnel
+let base = extrude(RoundedRectangle(tagW, tagH, cornerR), baseH)
+let pinLeft = Box(13, 6, 3.6).translated(x: -11.5, z: 0.8)
+let pinRight = Box(13, 6, 3.6).translated(x: 11.5, z: 0.8)
+let pinTunnel = Cylinder(radius: 0.85, height: 14, segments: 24).rotated(y: 90).translated(z: 1.65)
+
+// Raised 2.5 mm perimeter border for easy two-colour printing
+let borderOuter = extrude(RoundedRectangle(tagW, tagH, cornerR), relH).translated(z: zRel)
+let borderCut = extrude(RoundedRectangle(tagW - 2 * borderW, tagH - 2 * borderW, cornerR - borderW), cutH).translated(z: zCut)
+let border = borderOuter - borderCut
+
+// Embossed lettering: "RIKSA BOT" (11 mm cap height, 1.2 mm relief)
+let lR = (glyph([[0, 0], [1.4, 0], [1.4, 4.8], [2.2, 4.8], [3.6, 0], [5, 0], [3.6, 4.9], [4.4, 5.4], [5, 6.2], [5, 9.8], [4.2, 11], [0, 11]], 0, zRel, relH)
+    - hole(1.4, 6.2, 2.2, 3.4, zBox, cutH))
+let lI = glyph([[0, 0], [3.6, 0], [3.6, 1.4], [2.5, 1.4], [2.5, 9.6], [3.6, 9.6], [3.6, 11], [0, 11], [0, 9.6], [1.1, 9.6], [1.1, 1.4], [0, 1.4]], 6.5, zRel, relH)
+let lK = glyph([[0, 0], [1.4, 0], [1.4, 4.2], [2.1, 4.9], [3.5, 0], [5, 0], [3.2, 6.1], [5, 11], [3.4, 11], [1.4, 6], [1.4, 11], [0, 11]], 11.6, zRel, relH)
+let lS = glyph([[0, 0], [5, 0], [5, 6.2], [1.4, 6.2], [1.4, 9.6], [5, 9.6], [5, 11], [0, 11], [0, 4.8], [3.6, 4.8], [3.6, 1.4], [0, 1.4]], 18.1, zRel, relH)
+let lA = (glyph([[0, 0], [1.45, 0], [1.92, 2.6], [3.68, 2.6], [4.15, 0], [5.6, 0], [3.6, 11], [2, 11]], 24.6, zRel, relH)
+    - glyph([[2.1, 4], [3.5, 4], [2.8, 8.2]], 24.6, zCut, cutH))
+let lB = (glyph([[0, 0], [4.2, 0], [5, 1], [5, 4.7], [4.3, 5.6], [4.8, 6.4], [4.8, 10], [4, 11], [0, 11]], 34.6, zRel, relH)
+    - hole(36, 1.4, 2.2, 3.4, zBox, cutH)
+    - hole(36, 6.2, 2.0, 3.4, zBox, cutH))
+let lO = (extrude(RoundedRectangle(5, 11, 2).translated(x: 17.2, y: 0), relH).translated(z: zRel)
+    - extrude(RoundedRectangle(2.2, 8.2, 0.6).translated(x: 17.2, y: 0), cutH).translated(z: zCut))
+let lT = glyph([[1.9, 0], [3.3, 0], [3.3, 9.6], [5.2, 9.6], [5.2, 11], [0, 11], [0, 9.6], [1.9, 9.6]], 47.6, zRel, relH)
+
+let part = ((base - pinLeft - pinRight - pinTunnel) + [border, lR, lI, lK, lS, lA, lB, lO, lT]).baseAtZ()

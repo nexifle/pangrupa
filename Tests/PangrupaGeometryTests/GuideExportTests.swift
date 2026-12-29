@@ -167,32 +167,30 @@ final class GuideExportTests: XCTestCase {
 
     // MARK: - The shipped PCB-case example
 
-    func testPcbCaseExampleHasGuidesAndLeaksNothing() throws {
+    func testLensAdapterExampleHasGuidesAndLeaksNothing() throws {
         let examples = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()      // …/Tests/PangrupaGeometryTests
             .deletingLastPathComponent()      // …/Tests
             .deletingLastPathComponent()      // package root
             .appendingPathComponent("examples", isDirectory: true)
-        let url = examples.appendingPathComponent("pcb-case.pgs")
+        let url = examples.appendingPathComponent("lens-adapter.pgs")
         let source = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertTrue(source.contains("guideBox("))
+        XCTAssertTrue(source.contains("ruler("))
         XCTAssertTrue(source.contains("dimensions()"))
 
         let withGuides = try run(source)
-        XCTAssertGreaterThanOrEqual(withGuides.guides.count, 6)
-        XCTAssertTrue(
-            withGuides.guides.contains { $0.kind == .box && $0.label == "20.0 × 40.0 × 80.0 mm" },
-            "the board envelope guide box carries its size label")
-        XCTAssertTrue(withGuides.guides.contains { $0.label == "25.0 mm" })
-        XCTAssertTrue(withGuides.guides.contains { $0.label == "82.5 mm" })
+        XCTAssertEqual(withGuides.guides.count, 5)
+        XCTAssertTrue(withGuides.guides.contains { $0.label == "26.20 mm" })
+        XCTAssertTrue(withGuides.guides.contains { $0.label == "54.20 mm" })
+        XCTAssertTrue(withGuides.guides.contains { $0.label == "67.5 mm" })
+        XCTAssertTrue(withGuides.guides.contains { $0.label == "29.8 mm" })
 
         // The same recipe with the guide statements removed exports identical bytes.
         let stripped = source
             .split(separator: "\n", omittingEmptySubsequences: false)
             .filter { line in
                 let trimmed = line.drop(while: { $0 == " " })
-                return !trimmed.hasPrefix("guideBox(") && !trimmed.hasPrefix("guideLine(")
-                    && !trimmed.hasPrefix("dimensions(")
+                return !trimmed.hasPrefix("ruler(") && !trimmed.hasPrefix("dimensions(")
             }
             .joined(separator: "\n")
         let plain = try run(stripped)
@@ -200,8 +198,11 @@ final class GuideExportTests: XCTestCase {
         XCTAssertEqual(plain.mesh.triangles.count, withGuides.mesh.triangles.count)
         XCTAssertEqual(STLExport.binaryData(plain.mesh), STLExport.binaryData(withGuides.mesh))
         XCTAssertEqual(
-            STEPExport.data(plain.mesh, name: "pcb-case"),
-            STEPExport.data(withGuides.mesh, name: "pcb-case"))
+            ThreeMFExport.data(plain.mesh, name: "lens-adapter"),
+            ThreeMFExport.data(withGuides.mesh, name: "lens-adapter"))
+        XCTAssertEqual(
+            STEPExport.data(plain.mesh, name: "lens-adapter"),
+            STEPExport.data(withGuides.mesh, name: "lens-adapter"))
         XCTAssertEqual(GLBExport.data(plain.mesh), GLBExport.data(withGuides.mesh))
         XCTAssertEqual(
             ScriptCadEngine.meshFigures(for: plain.mesh),

@@ -268,9 +268,9 @@ Architecture: $debarch
 Depends: libgtk-4-1, libgl1, libcurl4 | libcurl4t64, libxml2
 Installed-Size: $installed_kb
 Maintainer: Pangrupa contributors <pangrupa@localhost>
-Description: Chat to CAD — describe a part, get a 3D model
+Description: Conversational parametric 3D modeling on your desktop
  Pangrupa turns a plain-language description into a parametric 3D part and
- exports it as STL, STEP, GLB and a readable modelling script. The modelling
+ exports it as STL, 3MF, STEP, GLB and a readable modelling script. The modelling
  engine runs on your machine; the only network traffic is the model provider
  you configure in the app's Settings screen.
 EOF

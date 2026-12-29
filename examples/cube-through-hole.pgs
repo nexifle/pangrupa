@@ -1,7 +1,0 @@
-// A 30 mm cube with a 12 mm through hole drilled along Z.
-// The drill is 2 mm longer than the cube in each direction so the boolean has
-// clean, closed faces at both ends.
-let block = Box(30, 30, 30)
-let drill = Cylinder(6, 34)
-
-let part = (block - drill).baseAtZ()

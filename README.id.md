@@ -2,9 +2,9 @@
 
 [English](README.md) | Bahasa Indonesia
 
-**Tuliskan deskripsi komponen dalam bahasa biasa, lalu dapatkan model 3D yang siap dicetak.**
+**Pemodelan 3D parametrik lewat percakapan, langsung di desktop Anda.**
 
-Pangrupa adalah aplikasi desktop lintas platform dan antarmuka baris perintah (CLI) untuk *chat-to-CAD*. Anda menjelaskan bentuk yang dibutuhkan (misalnya, "klip kabel untuk kabel 5 mm" atau "tempat pena heksagonal 40 mm setinggi 90 mm"), model bahasa membalas dengan **Pangrupa Modeling Script (`.pgs`)** parametrik, lalu Pangrupa membangun dan memeriksa bentuk padat tersebut langsung di dalam proses memakai lapisan geometri Swift dan kernel CSG **Manifold v3.5.5** (C++17) yang dibundel. Setelah memeriksa hasilnya di tampilan 3D interaktif, Anda dapat mengekspor berkas **STL**, **3MF**, **STEP**, **GLB**, dan skrip `.pgs` aslinya.
+Pangrupa adalah aplikasi desktop lintas platform dan antarmuka baris perintah (CLI) untuk pemodelan 3D parametrik lewat percakapan. Anda menjelaskan bentuk yang dibutuhkan (misalnya, "adaptor lensa Canon EF ke Fujifilm X" atau "nakas Scandinavian 350 mm"), model bahasa membalas dengan **Pangrupa Modeling Script (`.pgs`)** parametrik, lalu Pangrupa membangun dan memeriksa bentuk padat tersebut langsung di dalam proses memakai lapisan geometri Swift dan kernel CSG **Manifold v3.5.5** (C++17) yang dibundel. Setelah memeriksa hasilnya di tampilan 3D interaktif, Anda dapat mengekspor berkas **STL**, **3MF**, **STEP**, **GLB**, dan skrip `.pgs` aslinya.
 
 Seluruh proses berjalan secara lokal tanpa aplikasi CAD tambahan dan tanpa subproses pekerja. Lalu lintas jaringan hanya dikirim ke penyedia model bahasa (LLM) pilihan Anda, agen ACP yang dikonfigurasi, atau tautan referensi yang Anda tempelkan di pesan.
 
@@ -35,7 +35,7 @@ Kedua belas tangkapan layar tersebut diambil langsung dari aplikasi desktop hasi
 
 ## Fitur utama
 
-- **Ruang kerja percakapan ke CAD.** Riwayat percakapan disimpan per komponen, jadi revisi seperti "buat lebih tinggi 10 mm" cukup ditulis dalam satu pesan singkat. Pesan panjang terbungkus rapi dan kotak tulis otomatis memanjang untuk beberapa baris.
+- **Ruang kerja pemodelan lewat percakapan.** Riwayat percakapan disimpan per komponen, jadi revisi seperti "buat lebih tinggi 10 mm" cukup ditulis dalam satu pesan singkat. Pesan panjang terbungkus rapi dan kotak tulis otomatis memanjang untuk beberapa baris.
 - **Bahasa skrip parametrik (`.pgs`).**
   - Bentuk padat: `Box`, `ChamferedBox`, `RoundedBox`, `Cylinder`, `Cone`, `Sphere`, `Torus`, `Wedge`.
   - Profil 2D: `Rectangle`, `RoundedRectangle`, `Circle`, `Ellipse`, `Slot`, `RegularPolygon`, `Polygon`, lengkap dengan operasi sketsa `.filleted(...)` dan `.chamfered(...)`.
@@ -114,11 +114,11 @@ Perubahan pengaturan langsung berlaku pada giliran berikutnya tanpa mulai ulang 
 `pangrupa-cli` menjalankan mesin dan penyimpanan ruang kerja yang sama tanpa jendela desktop. Setiap subperintah menyediakan `--help`, dan perintah laporan mendukung `--json`.
 
 ```console
-$ pangrupa-cli run examples/hex-holder.pgs --out build/
-hex-holder — 298 triangles
-  bbox    50.81 x 44 x 90 mm
-  volume  41635.037 mm³
-  engine  24 ms
+$ pangrupa-cli run examples/scandi-nightstand.pgs --out build/
+scandi-nightstand — 724 triangles
+  bbox    350 x 300 x 550 mm
+  volume  10157223.631 mm³
+  engine  76 ms
   wrote   5 files in /path/to/pangrupa/build
 
   stl   /path/to/pangrupa/build/model.stl
@@ -131,7 +131,7 @@ hex-holder — 298 triangles
 Untuk mencoba alur percakapan secara luring tanpa kunci API dan tanpa jaringan, tambahkan `--offline-demo`:
 
 ```console
-$ pangrupa-cli ask "a 40 mm hex pen holder, 90 mm tall" --out build/ --offline-demo
+$ pangrupa-cli ask "a minimalist Scandinavian nightstand, 350 x 300 x 550 mm" --out build/ --offline-demo
 ```
 
 Hapus opsi `--offline-demo` bila Anda ingin mengirim permintaan ke penyedia yang aktif.
@@ -152,28 +152,44 @@ Hapus opsi `--offline-demo` bila Anda ingin mengirim permintaan ke penyedia yang
 
 Skrip `.pgs` memakai satuan milimeter dengan sumbu Z ke atas. Objek akhir selalu disimpan di variabel `part`:
 
+```pgs
+// Minimalist Scandinavian nightstand — 350 x 300 x 550 mm, open 3-tier shelves and angled tapered legs.
+let width = 350
+let depth = 300
+let height = 550
+let thickness = 18
+let legHeight = 100
+let bodyHeight = height - legHeight
+let shelfWidth = width - 2 * thickness
+let shelfInset = 2
+
+let panel = Box(thickness, depth, bodyHeight)
+let panelX = (width - thickness) / 2
+let panelZ = legHeight + bodyHeight / 2
+let leftPanel = panel.translated(x: -panelX, z: panelZ)
+let rightPanel = panel.translated(x: panelX, z: panelZ)
+
+let shelf = Box(shelfWidth + 2, depth - shelfInset * 2, thickness)
+let bottomShelf = shelf.translated(z: legHeight + thickness / 2 + 1)
+let midShelf = shelf.translated(z: legHeight + bodyHeight / 2)
+let topShelf = shelf.translated(z: height - thickness / 2 - 1)
+let body = leftPanel + bottomShelf + rightPanel + midShelf + topShelf
+
+let tilt = 9
+let baseLeg = Cone(bottomRadius: 10, topRadius: 19, height: 114, segments: 40)
+let angledLeg = baseLeg.rotated(y: -tilt)
+    .rotated(x: tilt)
+    .translated(x: width / 2 - 40, y: depth / 2 - 40, z: 51)
+let floorClip = Box(width + 40, depth + 40, 130).translated(z: 65)
+let leg1 = angledLeg & floorClip
+let leg2 = leg1.mirrored(axis: "x")
+let leg3 = leg1.mirrored(axis: "y")
+let leg4 = leg2.mirrored(axis: "y")
+
+let part = (body + leg1 + leg2 + leg3 + leg4).baseAtZ()
 ```
-// Hex pen holder — 40 mm across the flats, 90 mm tall, 3 mm wall, 4 mm floor.
-// A hexagonal cup with a wider foot and a ring collar near the top.
-let flats = RegularPolygon(20, 6, majorRadius: false)
 
-// The cup: the outer prism minus a bore that stops 4 mm above the base and
-// overshoots the rim by 2 mm, so the boolean has clean, closed faces.
-let body = extrude(flats, 90)
-let bore = extrude(RegularPolygon(17, 6, majorRadius: false), 88).translated(z: 4)
-let cup = body - bore
-
-// The foot (44 mm across the flats) sits on the desk; the collar (42 mm)
-// is a ring, not a solid, so the holder stays open at the top.
-let foot = extrude(RegularPolygon(22, 6, majorRadius: false), 5)
-let collarOuter = extrude(RegularPolygon(21, 6, majorRadius: false), 4).translated(z: 86)
-let collarInner = extrude(RegularPolygon(17, 6, majorRadius: false), 6).translated(z: 85)
-let collar = collarOuter - collarInner
-
-let part = (cup + foot + collar).baseAtZ()
-```
-
-Spesifikasi bahasa, daftar fungsi bawaan, argumen opsional, pesan galat, dan batas eksekusi tercantum di [docs/script-language.md](docs/script-language.md). Contoh lengkap tersedia di [examples/hex-holder.pgs](examples/hex-holder.pgs) dan [examples/pcb-case.pgs](examples/pcb-case.pgs).
+Spesifikasi bahasa, daftar fungsi bawaan, argumen opsional, pesan galat, dan batas eksekusi tercantum di [docs/script-language.md](docs/script-language.md). Contoh lengkap tersedia di [examples/scandi-nightstand.pgs](examples/scandi-nightstand.pgs), [examples/lens-adapter.pgs](examples/lens-adapter.pgs), [examples/name-tag.pgs](examples/name-tag.pgs), dan [examples/study-desk.pgs](examples/study-desk.pgs).
 
 ## Arsitektur
 
@@ -221,10 +237,10 @@ swift build                  # kompilasi mode debug
 swift build -c release       # kompilasi mode rilis
 swift test                   # menjalankan seluruh pengujian
 swift run pangrupa-cli doctor
-swift run pangrupa-cli run examples/hex-holder.pgs --out build/
-swift run pangrupa-cli ask "a 40 mm hex pen holder" --offline-demo
+swift run pangrupa-cli run examples/scandi-nightstand.pgs --out build/
+swift run pangrupa-cli ask "a minimalist Scandinavian nightstand, 350 x 300 x 550 mm" --offline-demo
 swift run pangrupa-cli profile build/model.stl
-swift run pangrupa-cli render examples/hex-holder.pgs --out build/preview.png --ortho build/views
+swift run pangrupa-cli render examples/scandi-nightstand.pgs --out build/preview.png --ortho build/views
 ```
 
 Flag demo dan pratinjau untuk aplikasi desktop:

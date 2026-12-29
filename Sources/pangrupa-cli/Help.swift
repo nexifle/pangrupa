@@ -61,7 +61,7 @@ enum Help {
           2  the command line was wrong
 
         EXAMPLE
-          pangrupa-cli run examples/hex-holder.pgs --out build/
+          pangrupa-cli run examples/scandi-nightstand.pgs --out build/
         """
 
     static let ask = """
@@ -100,8 +100,8 @@ enum Help {
           2  the command line was wrong
 
         EXAMPLE
-          pangrupa-cli ask "a 40 mm hex pen holder, 90 mm tall" --out build/
-          pangrupa-cli ask "a cable clip for a 5 mm cable" --offline-demo
+          pangrupa-cli ask "a minimalist Scandinavian nightstand, 350 x 300 x 550 mm" --out build/
+          pangrupa-cli ask "a Canon EF to Fujifilm X lens mount adapter" --offline-demo
         """
 
     static let profile = """
@@ -143,7 +143,7 @@ enum Help {
           -h, --help       Show this help
 
         EXAMPLE
-          pangrupa-cli render examples/hex-holder.pgs --out preview.png --ortho views/
+          pangrupa-cli render examples/scandi-nightstand.pgs --out preview.png --ortho views/
         """
 
     static let sessions = """

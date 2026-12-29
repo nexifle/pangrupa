@@ -1,6 +1,6 @@
 # Pangrupa — UX plan
 
-The desktop client for Pangrupa: a chat-to-CAD workbench in one window. Parts on
+The desktop client for Pangrupa: a conversational parametric 3D workbench in one window. Parts on
 the left, the conversation beside them, the built solid as the hero canvas, and
 an inspector that answers "what is this solid?" without a wall of text.
 
@@ -85,7 +85,7 @@ Area budget, measured per frame with the ΔE classifier
 ```
 Pangrupa (one window, 1440 × 900 default, min 820 × 700)
 ├─ Top bar (56 pt on `surface`, 1 pt hairline below) — one row:
-│   leading cluster (brand emblem + "Pangrupa" / "Chat to CAD", 1 pt divider
+│   leading cluster (brand emblem + "Pangrupa" / "Parametric 3D", 1 pt divider
 │   or the parts button, breadcrumb `Parts › <part>`), trailing cluster
 │   (`Chat | Model` switch · status pill `Idle` | `● <stage> · Ns` · theme
 │   toggle), both sized to their content — nothing full-width sits over them
@@ -114,7 +114,7 @@ Pangrupa (one window, 1440 × 900 default, min 820 × 700)
 │   ├─ tool dock (bottom-centre, raised tray; **only with a model**): orbit ⟲ ⟳
 │   │   · zoom − + · fit · edges · auto-rotate · grid · guides (bare glyphs,
 │   │   clay tile when active; the ruler appears only when the model has guides)
-│   ├─ empty state: emblem + `No model yet.` + `Describe a part to begin.` +
+│   ├─ empty state: emblem + `No model yet.` + `Start a conversation to generate your first solid.` +
 │   │   `New part` (only while the workspace has no part)
 │   └─ running chip (bottom-left, wash): `● building · 4s`
 └─ Inspector (260 pt, `surface` + card ring; a column ≥ 1100 pt, else a panel)
@@ -145,8 +145,8 @@ container in GTK is the topmost widget everywhere and eats every click):
 ### 3.1 First launch (no parts, no key)
 
 The parts panel says `No parts yet.` with one raised `Start a part` button. The
-chat panel shows its empty transcript — `Describe a part to begin.` /
-`Dimensions in millimetres work best.` — the three suggestion rows and a quiet
+chat panel shows its empty transcript — `Start a conversation to generate your first solid.` /
+`Tip: include dimensions in mm for precise builds.` — the three suggestion rows and a quiet
 banner `No API key yet · Open settings` above the composer. The studio shows its
 emblem, `No model yet.`, one caption and the one action that helps (`Open
 settings` without a key, `Try a suggestion` with one). No modal, no tour.
@@ -158,9 +158,9 @@ settings` without a key, `Try a suggestion` with one). No modal, no tour.
 
   | row | prompt |
   |---|---|
-  | `40 mm hex pen holder, 3 mm wall` | `a 40 mm hexagonal pen holder with a 3 mm wall` |
-  | `30 mm cube, 12 mm hole` | `a 30 mm cube with a 12 mm hole through the middle` |
-  | `cable clip for 5 mm cable` | `a cable clip for a 5 mm cable` |
+  | `Canon EF to Fuji X lens adapter` | `a Canon EF to Fujifilm X lens mount adapter with 26.2 mm flange distance and anti-reflection ribs` |
+  | `Scandinavian nightstand, 350 mm` | `a minimalist Scandinavian nightstand, 350 x 300 x 550 mm, with open shelves and angled tapered legs` |
+  | `rounded 70 x 40 mm name tag` | `a 70 x 40 x 5 mm rounded 3D-printable name tag with raised border and safety-pin mount` |
 
   A row fills the composer; it never sends. Rows are shown only while the part
   has no user message and no turn is running.
@@ -272,8 +272,8 @@ makes a request.
 
 ### 3.7 About
 
-A 320 pt popover under the top bar: emblem, `Pangrupa`, `Chat to CAD, one
-script at a time.`, the version pill, one short paragraph, the data path.
+A 320 pt popover under the top bar: emblem, `Pangrupa`, `Conversational
+parametric 3D`, the version pill, one short paragraph, the data path.
 
 ### 3.8 Attach
 
@@ -509,8 +509,8 @@ for the pane, not for a leftover sliver.
 |---|---|---|---|
 | parts rail | one quiet line `No parts yet.` (the rail's `+ New` sits right above it) | — | — |
 | parts search | `Nothing matches that.` | — | — |
-| transcript | caps `TRY A SUGGESTION` + three suggestion cards + `Dimensions in millimetres work best.` | running card (dots + stage + seconds) | banner + Retry |
-| studio | emblem + `No model yet.` + `Describe a part to begin.` + `New part` (only while the workspace has no part); **no dock, no stats pill, no Export** | preview-quality render, then crisp | stays if the mesh is missing |
+| transcript | caps `TRY A SUGGESTION` + three suggestion cards + `Tip: include dimensions in mm for precise builds.` | running card (dots + stage + seconds) | banner + Retry |
+| studio | emblem + `No model yet.` + `Start a conversation to generate your first solid.` + `New part` (only while the workspace has no part); **no dock, no stats pill, no Export** | preview-quality render, then crisp | stays if the mesh is missing |
 | inspector | one muted line `Nothing measured yet.` | — | — |
 | settings | — | Save disabled while invalid | message under the row |
 | attach | — | — | refusal line under the field |
@@ -762,7 +762,7 @@ pointer query. These compromises are made once and applied everywhere:
     its pending bubble, the running slot — pins wherever the reader is; a turn
     landing in the slot the running card already had, and a row still being
     measured, keep the bottom only while the reader is at the bottom. Measured
-    after the change (live send, 1440×900, `a 30 mm cube`): the reply ends above
+    after the change (live send, 1440×900, `a rounded name tag`): the reply ends above
     the tray on its own 44 pt bottom padding, wheel-up still reaches turn 1, and
     a reader scrolled up during the turn is not moved by the landing (660 px
     changed, all of them the scrollbar thumb's column).
@@ -859,7 +859,7 @@ from one place.
 | `guides-off` | `guides` | click the dock's guides toggle | the guides go away, the solid stays |
 | `guides-dark` | `guides` | click the theme toggle | the guides part on the dark field |
 | `i-theme` | `chat` | click the theme toggle | the dark theme reached by a real click — the same picture as `dark` except that the composer's focus ring is gone, because the click put focus on the toggle |
-| `i-typed` | `chat` | type `a 30 mm cube` in the composer | the field takes typed keys and Send comes alive |
+| `i-typed` | `chat` | type `a rounded name tag` in the composer | the field takes typed keys and Send comes alive |
 | `i-send` | `chat` | type, then click Send | the turn goes out and the offline provider answers |
 | `i-suggestion` | `empty` | click the first suggestion card | the card fills the composer |
 | `i-copy` | `chat` | click Copy in the code card header | the acknowledgement shows for 1.2 s |
@@ -889,13 +889,13 @@ the shell in that state directly (`DemoSupport.apply`).
 
 The offline provider reads the **last user message** of the request when it
 picks a reply, not the whole body: history carries the seeded reply, which
-itself prints `110`. The seeded prompt, the guides prompt and the two repair
-prompts answer exactly as before; a message containing `110` returns a
-110 mm tall pen holder and one containing `cube` a 30 mm cube; anything else
-returns the seeded reply. So a live send changes the transcript *and* the
-viewport (`30.0 × 30.0 × 30.0 mm · 12 triangles · 27,000 mm³` for the cube)
-while every seeded frame stays byte-identical. `DemoReplyTests` pins the
-mapping from request body to reply.
+itself prints `620`. The seeded prompt, the guides prompt and the two repair
+prompts answer exactly as before; a message containing `620` returns a
+620 mm tall nightstand and one containing `name tag` or `badge` returns the
+70 × 40 × 5 mm rounded name tag; anything else returns the seeded reply. So a
+live send changes the transcript *and* the viewport while every seeded frame
+stays byte-identical. `DemoReplyTests` pins the mapping from request body to
+reply.
 
 The checks that were run on the captures, and the rule each one held to:
 

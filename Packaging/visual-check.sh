@@ -533,7 +533,7 @@ if [ "${1:-}" = "--inside" ]; then
     # 0.58 s: a single `xdotool key h` paints its ink 565 ms later, five keys
     # in a burst (`xdotool key --delay 60 h e l l o`) all land at +1470 ms —
     # the toolkit queues them, nothing is dropped — and the eleven keys of
-    # "a 30 mm cube" need ~6.4 s to commit. A fixed 0.8 s sleep therefore read
+    # "a rounded name tag" need several seconds to commit. A fixed 0.8 s sleep therefore read
     # 17 (the caret) and called a delivered sentence empty. Click commits are
     # the same story: the repaint lands 0.6-1.2 s after the click, so a
     # `sleep 0.5` shoots before a 1.2 s acknowledgement is even painted. This
@@ -739,7 +739,7 @@ if [ "${1:-}" = "--inside" ]; then
 
             # 1. click into the composer and type: the field takes the text and
             #    the Send button comes alive
-            type_into_composer "a 30 mm cube"
+            type_into_composer "a rounded name tag"
             step smoke-1-typed
 
             # 2. Send (a real click on the button, not the Return key: the key
@@ -793,13 +793,13 @@ if [ "${1:-}" = "--inside" ]; then
             ;;
         i-typed)
             # Text typed into the composer shows up in the field.
-            type_into_composer "a 30 mm cube"
+            type_into_composer "a rounded name tag"
             shot i-typed
             ;;
         i-send)
             # Type, click Send: the turn goes out and is answered by the demo
             # provider, so the reply and the built model follow.
-            type_into_composer "a 30 mm cube"
+            type_into_composer "a rounded name tag"
             # send_wait proves the draft was consumed (the turn went out); the
             # frame is mid-turn by design (the indicator animates), so there is
             # no quiet poll here.

@@ -241,7 +241,7 @@ from the frame name; `check` prints the same table):
 | `narrow` (`chat`) | The tabbed layout in an 820×900 window |
 | `smoke-1…5` (`chat`) | One real interaction per step: type, Send, reply arrives, open Settings, Save |
 | `i-theme` | After clicking the theme toggle: the window is dark |
-| `i-typed` | After typing `a 30 mm cube`: the text is in the field |
+| `i-typed` | After typing `a rounded name tag`: the text is in the field |
 | `i-send` | After clicking Send: the turn went out |
 | `i-suggestion` (`empty`) | After clicking a suggestion card: the composer is filled |
 | `i-copy` | After clicking Copy: the 1.2 s acknowledgement |
