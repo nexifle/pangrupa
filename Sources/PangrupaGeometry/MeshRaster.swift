@@ -405,9 +405,10 @@ public enum MeshRaster {
                 let dep = depthBuf.baseAddress!
                 var poly = [ViewPoint](repeating: ViewPoint(x: 0, y: 0, z: 0), count: 8)
 
-                func drawTriangles(mode: TriangleMode) {
+                func drawTriangles(mode: TriangleMode, frontOnly: Bool = false) {
                     for i in 0..<count {
                         if normals[i].lengthSquared == 0 { continue }
+                        if frontOnly && !visible[i] { continue }
                         let t = triangles[i]
                         poly[0] = toView(t.a, eye: eye, right: right, up: up, forward: forward)
                         poly[1] = toView(t.b, eye: eye, right: right, up: up, forward: forward)
@@ -475,13 +476,15 @@ public enum MeshRaster {
                     drawEdges(depthMode: .always, dashed: false, opacity: 1.0)
                 } else if style.xRay {
                     drawTriangles(mode: .depthOnly)
+                    drawTriangles(
+                        mode: .translucent(alpha: style.faceStyle == .monochrome ? 0.16 : 0.22),
+                        frontOnly: style.faceStyle != .monochrome)
                     if drawsBackEdges {
                         drawEdges(
                             depthMode: .occludedOnly,
                             dashed: style.showBackEdges,
-                            opacity: style.showBackEdges ? 0.55 : 0.45)
+                            opacity: style.showBackEdges ? 0.55 : 0.42)
                     }
-                    drawTriangles(mode: .translucent(alpha: 0.28))
                     if drawsFrontEdges {
                         drawEdges(depthMode: .frontOnly, dashed: false, opacity: 1.0)
                     }

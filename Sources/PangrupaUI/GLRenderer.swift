@@ -239,6 +239,8 @@ final class GLRenderer {
                 glDrawArrays(GLenum(GL_LINES), faces, lines)
             }
         } else if request.xRay {
+            // Depth pre-pass so we can separate outer shell from interior faces
+            // and keep front edges strictly ahead of occluded back edges.
             glEnable(GLenum(GL_DEPTH_TEST))
             glDepthFunc(GLenum(GL_LESS))
             glDepthMask(GLboolean(GL_TRUE))
@@ -247,30 +249,48 @@ final class GLRenderer {
             glPolygonOffset(1, 1)
             glUniform1i(pass, 1)
             glDrawArrays(GLenum(GL_TRIANGLES), 0, faces)
-            glDisable(GLenum(GL_POLYGON_OFFSET_FILL))
             glColorMask(1, 1, 1, 1)
 
-            if drawsBackEdges && lines > 0 {
-                glDepthFunc(GLenum(GL_GREATER))
-                glDepthMask(GLboolean(GL_FALSE))
-                glEnable(GLenum(GL_BLEND))
-                glBlendFunc(GLenum(GL_SRC_ALPHA), GLenum(GL_ONE_MINUS_SRC_ALPHA))
-                glUniform1i(pass, request.showBackEdges ? 4 : 2)
-                glUniform1f(edgeAlpha, request.showBackEdges ? 0.55 : 0.45)
-                glDrawArrays(GLenum(GL_LINES), faces, lines)
+            // Preserve destination alpha = 1.0: GTK4 composites GtkGLArea as
+            // premultiplied RGBA, so lowering framebuffer alpha blows out to white.
+            glEnable(GLenum(GL_BLEND))
+            glBlendFuncSeparate(
+                GLenum(GL_SRC_ALPHA), GLenum(GL_ONE_MINUS_SRC_ALPHA),
+                GLenum(GL_ZERO), GLenum(GL_ONE)
+            )
+            glDepthMask(GLboolean(GL_FALSE))
+
+            // Interior translucent faces behind the outer shell.
+            glDepthFunc(GLenum(GL_GREATER))
+            if request.faceStyle != .monochrome {
+                glEnable(GLenum(GL_CULL_FACE))
+                glCullFace(GLenum(GL_BACK))
+            }
+            glUniform1i(pass, 1)
+            glUniform1f(faceAlpha, 0.10)
+            glDrawArrays(GLenum(GL_TRIANGLES), 0, faces)
+            if request.faceStyle != .monochrome {
+                glDisable(GLenum(GL_CULL_FACE))
             }
 
-            glDisable(GLenum(GL_DEPTH_TEST))
-            glDepthMask(GLboolean(GL_FALSE))
-            glEnable(GLenum(GL_BLEND))
-            glBlendFunc(GLenum(GL_SRC_ALPHA), GLenum(GL_ONE_MINUS_SRC_ALPHA))
+            // Outer visible shell translucent faces.
+            glDepthFunc(GLenum(GL_LEQUAL))
             glUniform1i(pass, 1)
-            glUniform1f(faceAlpha, 0.28)
+            glUniform1f(faceAlpha, 0.34)
             glDrawArrays(GLenum(GL_TRIANGLES), 0, faces)
+            glDisable(GLenum(GL_POLYGON_OFFSET_FILL))
+
+            // Interior / back edges drawn after translucent faces so they stay crisp.
+            if drawsBackEdges && lines > 0 {
+                glDepthFunc(GLenum(GL_GREATER))
+                glUniform1i(pass, request.showBackEdges ? 4 : 2)
+                glUniform1f(edgeAlpha, request.showBackEdges ? 0.55 : 0.42)
+                glDrawArrays(GLenum(GL_LINES), faces, lines)
+            }
             glDisable(GLenum(GL_BLEND))
 
+            // Front edges drawn last.
             if drawsFrontEdges && lines > 0 {
-                glEnable(GLenum(GL_DEPTH_TEST))
                 glDepthFunc(GLenum(GL_LEQUAL))
                 glUniform1i(pass, 2)
                 glUniform1f(edgeAlpha, 1.0)
@@ -279,6 +299,7 @@ final class GLRenderer {
             glDepthMask(GLboolean(GL_TRUE))
             glDepthFunc(GLenum(GL_LESS))
             glDisable(GLenum(GL_DEPTH_TEST))
+            glDisable(GLenum(GL_CULL_FACE))
         } else {
             glEnable(GLenum(GL_DEPTH_TEST))
             glDepthFunc(GLenum(GL_LESS))
@@ -294,7 +315,10 @@ final class GLRenderer {
                 glDepthFunc(GLenum(GL_GREATER))
                 glDepthMask(GLboolean(GL_FALSE))
                 glEnable(GLenum(GL_BLEND))
-                glBlendFunc(GLenum(GL_SRC_ALPHA), GLenum(GL_ONE_MINUS_SRC_ALPHA))
+                glBlendFuncSeparate(
+                    GLenum(GL_SRC_ALPHA), GLenum(GL_ONE_MINUS_SRC_ALPHA),
+                    GLenum(GL_ZERO), GLenum(GL_ONE)
+                )
                 glUniform1i(pass, 4)
                 glUniform1f(edgeAlpha, 0.55)
                 glDrawArrays(GLenum(GL_LINES), faces, lines)

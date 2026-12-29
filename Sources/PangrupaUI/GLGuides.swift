@@ -363,7 +363,10 @@ final class GLGuides {
         glDisable(GLenum(GL_DEPTH_TEST))
         glDepthMask(GLboolean(GL_FALSE))
         glEnable(GLenum(GL_BLEND))
-        glBlendFunc(GLenum(GL_ONE), GLenum(GL_ONE_MINUS_SRC_ALPHA))
+        glBlendFuncSeparate(
+            GLenum(GL_ONE), GLenum(GL_ONE_MINUS_SRC_ALPHA),
+            GLenum(GL_ZERO), GLenum(GL_ONE)
+        )
 
         glUseProgram(program)
         glBindVertexArray(vao)
