@@ -537,7 +537,7 @@ that happens not to be clickable, so its label stays at full contrast.
   (`Sources/PangrupaUI/SettingsSheet.swift`, the `model.settingsSaved` branch
   of the footer, ~678–707). It is the §7 pair `text` on `accentSoft` over
   `surface` — **7.29:1** (the §7 contrast table row `text` on `accentSoft`
-  (over surface); 8.00:1 over `raised`) — measured in the published `saved`
+  (over surface); 8.00:1 over `raised`) — measured in a previous `saved`
   frame: fill (215,205,200), label (73,54,40). The acknowledgement is up for
   `Metrics.saveFeedbackDwell` (2.0 s) from the click and is actually painted
   for ~1.8 s of that (measured +0.45 → +2.28 s, sheet closes +2.36 s).
@@ -1101,17 +1101,17 @@ clay 4–12 band).
 | other auxiliary states (`guides`, `attach`, `busy`, `error`, `photo`, `acp`) | floor: field ≤ 65, ink ≥ 15, clay ≥ 4 |
 | canonical `chat` / `light` / `model` / `running` | the locked bands above, no floor |
 
-`photo.png` measures field **66.0** against the aux floor's ≤ 65 — a **documented
+The earlier `photo` state measured field **66.0** against the aux floor's ≤ 65 — a **documented
 1 pt exception** (a photo chip's thumbnail is a neutral image on the tray); the
 floor rule itself stays.
 
 Why the empty floor is 14 and not 15: the rail is 240 pt of a 1440×900 window =
 **15.6 % of the area**, and the top bar plus the gutters take the rest — ink
-14.7 on `empty.png` is the right geometry, not a design miss. Do not add ink
+14.7 in the `empty` state is the right geometry, not a design miss. Do not add ink
 mass to the empty frame to clear a threshold.
 
 **Dark**: field 55–65 %, structure **≥ 28 %** (hard, fail below), target
-**≥ 30 %**, clay 8–12 %. The shipped `dark.png` measures **56.5 / 31.3 / 8.3**
+**≥ 30 %**, clay 8–12 %. The earlier `dark` state measured **56.5 / 31.3 / 8.3**
 — field inside 55–65, structure above the ≥ 30 target, clay inside 8–12: it is
 inside the target, not on the boundary.
 
@@ -1427,8 +1427,8 @@ into espresso).
 Bands: **field 55–65 %**, **structure 28–36 %**, **clay 8–12 %**. The dark
 anchors above are the set to add to `bands-gate.py`; every earlier dark
 measurement (63.1 / 28.8 and the 60.4 / 36.3 / 3.4 and 66.3 / 30.5 / 3.1 runs)
-was taken on the **old espresso theme** and is obsolete. The shipped charcoal
-frame `dark.png` measures **field 56.5 · structure 31.3 · clay 8.3** (neutral
+was taken on the **old espresso theme** and is obsolete. The charcoal
+`dark` state measured **field 56.5 · structure 31.3 · clay 8.3** (neutral
 3.9) — field inside 55–65, structure above the ≥ 30 target (28 is the hard
 floor), clay inside 8–12: **pass**, not on the boundary.
 
@@ -1439,9 +1439,9 @@ the old espresso defaults):
 
 | Frame | sand | linen | clay | espresso | verdict |
 | --- | --- | --- | --- | --- | --- |
-| old dark default, `chat.png` | 0.0 | 0.3 | 1.2 | 98.5 | fail — that was the bug |
-| old dark default, `dbg3-c.png` | 0.0 | 0.6 | 10.9 | 88.6 | fail |
-| light default, first pass `chat.png` | 82.5 | 16.6 | 0.6 | 0.3 | fail — sand too dominant, no structure, no accent |
+| old dark default, `chat` | 0.0 | 0.3 | 1.2 | 98.5 | fail — that was the bug |
+| old dark default, `dbg3-c` | 0.0 | 0.6 | 10.9 | 88.6 | fail |
+| light default, first pass `chat` | 82.5 | 16.6 | 0.6 | 0.3 | fail — sand too dominant, no structure, no accent |
 | light, all panels linen (1400×860) | 44.9 | 46.8 | \_ | 8.3 | fail — linen 12 pts over |
 | light, linen top bar + sidebar + inspector (1440×900) | 68.8 | 22.1 (chrome) | \_ | 9.1 (ink + accent) | fail — the "still tan" look: whole panels linen, clay starved |
 
@@ -1455,8 +1455,8 @@ the old espresso defaults):
 | pre-rework, `chat` | 65.4 | 26.5 | 2.1 | fail — clay short of the 4 % floor |
 | pre-rework, `model` | 65.1 | 26.5 | 2.1 | fail — clay short; the solid's neutral pixels read as structure |
 | pre-rework, `running` / `empty` / `narrow` | 65.4 / 76.4 / 84.9 | 26.5 / 21.0 / 8.6 | 2.1 / 1.2 / 0.2 | fail — no clay, no chrome |
-| `settings.png`, frame-wide (scrimmed) | 34.2 | 41.3 | 23.0 | meaningless — measure the modal rect |
-| `settings.png`, modal rect (310,142)–(1130,758) | 87.4 | 9.3 | 1.8 (ink 1.3) | pass under the old bands — the modal interior was never the problem |
+| `settings`, frame-wide (scrimmed) | 34.2 | 41.3 | 23.0 | meaningless — measure the modal rect |
+| `settings`, modal rect (310,142)–(1130,758) | 87.4 | 9.3 | 1.8 (ink 1.3) | pass under the old bands — the modal interior was never the problem |
 | 13:37 capture: sand 82.7 / linen 9.4 / ink 3.7 / clay 4.2 | 82.7 | 13.0 | 4.2 | fail — sand over, structure ~11 pts short |
 | 13:43 capture (ink-first): linen 0.6 / ink 14.8 / neutral 4.6 | 78.4 | 15.4 | 1.5 | fail — ink landed, linen collapsed to 0.6 % |
 | 13:45 capture: ink 13.6 / linen 5.0 / neutral 4.6 | 71.8 | 18.6 | 5.1 | field ✓ ink ✓ clay ✓ — structure short |
@@ -1468,20 +1468,20 @@ the old espresso defaults):
 | old dark row, pre-rework | 63.1 | 28.8 | \_ | pass under the old dark bands — superseded |
 
 *Under the current bands (light field 55–65, ink 25–30, clay 8–12, linen ≤ 5;
-dark field 55–65, structure 28–36, clay 8–12).* Every figure below is the
-§8.1 / §8.6 ΔE\*ab classifier on the published frames of the `2e264499…` pass
-(`docs/screenshots/`).
+dark field 55–65, structure 28–36, clay 8–12).* These figures use the
+§8.1 / §8.6 ΔE\*ab classifier on a previous desktop layout (`2e264499…`).
+The state names identify historical measurements, not included screenshots.
 
 | Frame | field | ink | clay | linen | verdict |
 | --- | --- | --- | --- | --- | --- |
-| `chat.png` = `light.png` (1440×900) | 58.0 | 26.3 | 8.1 | 0.0 | **pass** — field ✓ ink ✓ clay ✓ linen ✓ (neutral 7.6) |
-| `model.png` | 57.8 | 26.3 | 8.1 | 0.0 | **pass** (neutral 7.8) |
-| `running.png` | 56.9 | 27.4 | 8.1 | 0.0 | **pass** (neutral 7.6) |
-| `busy.png` | 57.4 | 26.8 | 8.1 | 0.0 | **pass** (neutral 7.8) |
-| `dark.png` (§8.6 anchors) | 56.5 | structure 31.3 | 8.3 | — | **pass** — field ✓ structure ✓ clay ✓ (neutral 3.9) |
-| `settings.png`, §8.5 modal rect | 81.1 | 2.7 | 6.5 | 5.0 | **pass** — field ≥ 55 ✓ clay ≤ 15 ✓; linen at the 5.0 cap (neutral 4.7) |
-| `saved.png`, §8.5 modal rect | 81.0 | 2.4 | 6.8 | 5.0 | **pass** (neutral 4.7; linen at the 5.0 cap) |
-| `acp.png`, §8.5 modal rect | 78.4 | 2.7 | 9.8 | 4.5 | **pass** (neutral 4.7; linen 4.5) |
+| `chat` = `light` (1440×900) | 58.0 | 26.3 | 8.1 | 0.0 | **pass** — field ✓ ink ✓ clay ✓ linen ✓ (neutral 7.6) |
+| `model` | 57.8 | 26.3 | 8.1 | 0.0 | **pass** (neutral 7.8) |
+| `running` | 56.9 | 27.4 | 8.1 | 0.0 | **pass** (neutral 7.6) |
+| `busy` | 57.4 | 26.8 | 8.1 | 0.0 | **pass** (neutral 7.8) |
+| `dark` (§8.6 anchors) | 56.5 | structure 31.3 | 8.3 | — | **pass** — field ✓ structure ✓ clay ✓ (neutral 3.9) |
+| `settings`, §8.5 modal rect | 81.1 | 2.7 | 6.5 | 5.0 | **pass** — field ≥ 55 ✓ clay ≤ 15 ✓; linen at the 5.0 cap (neutral 4.7) |
+| `saved`, §8.5 modal rect | 81.0 | 2.4 | 6.8 | 5.0 | **pass** (neutral 4.7; linen at the 5.0 cap) |
+| `acp`, §8.5 modal rect | 78.4 | 2.7 | 9.8 | 4.5 | **pass** (neutral 4.7; linen 4.5) |
 
 The 13:43–13:57 runs also report a fourth, **neutral** bucket of 4.4–4.6 % (the
 3D solid faces and the grey of the emblem, §8.1). It is reported separately and

@@ -15,18 +15,6 @@ Seluruh proses berjalan secara lokal tanpa aplikasi CAD tambahan dan tanpa subpr
 3. **Bangun dan periksa.** Skrip melewati pemeriksaan statis, lalu berjalan di interpreter terbatas dan kernel geometri berbasis Manifold untuk menghasilkan berkas STL, 3MF, STEP, dan GLB. Bila pembangunan gagal, pesan galat dikirim kembali ke model untuk perbaikan otomatis sesuai batas putaran yang diatur.
 4. **Periksa dan ekspor.** Putar, geser, dan perbesar model di tampilan 3D, tinjau dimensi, volume, jumlah segitiga, status *watertight*, serta pemeriksaan kelayakan cetak. Setelah sesuai, unduh berkas yang Anda perlukan atau minta perubahan lanjutan.
 
-## Tangkapan layar
-
-| Garis panduan presisi | Tema gelap |
-|---|---|
-| ![Adaptor lensa Canon EF ke Fujifilm X dengan garis panduan presisi](docs/screenshots/guides.png) | ![Nakas Scandinavian dalam tema gelap](docs/screenshots/dark.png) |
-| **Tema terang dan menu ekspor** | **Ruang kerja kosong** |
-| ![Tema terang dengan menu ekspor terbuka](docs/screenshots/model.png) | ![Ruang kerja kosong dengan tiga saran](docs/screenshots/empty.png) |
-| **Pengaturan penyedia dan perender** | **Tata letak ringkas** |
-| ![Pengaturan](docs/screenshots/settings.png) | ![Tata letak jendela sempit](docs/screenshots/narrow.png) |
-
-Tangkapan layar di atas diambil langsung dari aplikasi desktop hasil kompilasi memakai `Packaging/visual-check.sh` di Linux.
-
 ## Fitur utama
 
 - **Ruang kerja pemodelan lewat percakapan.** Riwayat percakapan disimpan per komponen, jadi revisi seperti "buat lebih tinggi 10 mm" cukup ditulis dalam satu pesan singkat. Pesan panjang terbungkus rapi dan kotak tulis otomatis memanjang untuk beberapa baris.
@@ -245,7 +233,7 @@ swift run pangrupa --preview model
 swift run pangrupa --preview chat --reduce-motion
 ```
 
-Flag `--preview` menerima `empty`, `chat`, `model`, `running`, `guides`, `settings`, `acp`, `narrow`, `error`, `repaired`, `attach`, `photo`, `busy`, `saved`, `light`, atau `dark`. Jalankan `Packaging/visual-check.sh` di Linux untuk menangkap dan memeriksa seluruh tangkapan layar.
+Flag `--preview` menerima `empty`, `chat`, `model`, `running`, `guides`, `settings`, `acp`, `narrow`, `error`, `repaired`, `attach`, `photo`, `busy`, `saved`, `light`, atau `dark`. Gunakan `--preview` untuk melihat tampilan tersebut di jendela aplikasi desktop.
 
 ## Kredit dan pustaka
 

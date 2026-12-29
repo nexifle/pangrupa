@@ -1,0 +1,122 @@
+import Foundation
+#if os(Linux)
+import Glibc
+#else
+import Darwin
+#endif
+
+struct Failure: Codable, Error, Equatable {
+    let code, message: String
+    init(_ code: String, _ message: String) { self.code = code; self.message = message }
+    static let missing = Failure("not_found", "Requested item not found.")
+    static let invalid = Failure("invalid", "Invalid request.")
+    static let forbidden = Failure("forbidden", "Local session required.")
+    static let worker = Failure("cad", "The CAD worker could not complete this model.")
+    static let storage = Failure("storage", "Could not read or write local project data.")
+}
+
+/// This directory belongs only to the local web server. Never open the legacy journal.
+/// All file operations are relative to the locked directory descriptor, with no symlink traversal.
+final class Vault: Sendable {
+    private let directory: URL
+    private let fd: Int32
+
+    init(_ directory: URL) throws {
+        self.directory = directory.standardizedFileURL
+        try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let file = open(self.directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard file >= 0 else { throw Failure.storage }
+        var info = stat()
+        guard fstat(file, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o022 == 0,
+              flock(file, LOCK_EX | LOCK_NB) == 0 else {
+            close(file)
+            throw Failure("locked", "Use a private, writable data directory not in use by another server.")
+        }
+        fd = file
+    }
+
+    deinit { close(fd) }
+
+    func projectNames() throws -> [String] {
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        return names.filter { $0.hasSuffix(".json") && UUID(uuidString: String($0.dropLast(5))) != nil }
+    }
+
+    func read<T: Decodable>(_ name: String, as: T.Type) throws -> T? {
+        guard !name.contains("/") else { throw Failure.invalid }
+        let file = openat(fd, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        if file < 0 && errno == ENOENT { return nil }
+        guard file >= 0 else { throw Failure.storage }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+              info.st_size <= 512_000, let bytes = try handle.readToEnd(),
+              let value = try? JSONDecoder().decode(T.self, from: bytes) else { throw Failure.storage }
+        return value
+    }
+
+    func write<T: Encodable>(_ value: T, to name: String) throws {
+        guard !name.contains("/") else { throw Failure.invalid }
+        let temp = ".\(UUID().uuidString)"
+        let file = openat(fd, temp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard file >= 0 else { throw Failure.storage }
+        defer { unlinkat(fd, temp, 0) }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        try handle.write(contentsOf: JSONEncoder().encode(value))
+        try handle.synchronize()
+        try handle.close()
+        guard renameat(fd, temp, fd, name) == 0, fsync(fd) == 0 else { throw Failure.storage }
+    }
+}
+
+struct Project: Codable, Equatable {
+    let schemaVersion: Int
+    let id, name, script: String
+    let updatedAt: Int64
+}
+
+struct Save: Decodable {
+    let id: String?
+    let name, script: String
+    let updatedAt: Int64?
+    var schemaVersion: Int? = nil
+}
+
+actor Projects {
+    let vault: Vault
+    init(_ vault: Vault) { self.vault = vault }
+
+    func get(_ id: String) throws -> Project {
+        guard let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id,
+              let project = try vault.read(id + ".json", as: Project.self) else { throw Failure.missing }
+        guard project.schemaVersion == 1, project.id == id, project.script.utf8.count <= 80_000 else {
+            throw Failure.storage
+        }
+        return project
+    }
+
+    func all() throws -> [Project] {
+        try vault.projectNames().map { try get(String($0.dropLast(5))) }.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    func save(_ input: Save) throws -> Project {
+        let name = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...128).contains(name.count), name.utf8.count <= 512, input.script.utf8.count <= 80_000,
+              input.schemaVersion == nil || input.schemaVersion == 1 else { throw Failure.invalid }
+        let id = input.id ?? UUID().uuidString.lowercased()
+        var now = Int64(Date().timeIntervalSince1970 * 1000)
+        if input.id != nil {
+            let current = try get(id)
+            guard current.updatedAt == input.updatedAt, current.updatedAt < Int64.max else {
+                throw Failure("conflict", "This project changed. Reopen it before saving.")
+            }
+            now = max(now, current.updatedAt + 1)
+        } else if try vault.projectNames().count >= 256 {
+            throw Failure("capacity", "This workspace already contains 256 projects.")
+        }
+        let project = Project(schemaVersion: 1, id: id, name: name, script: input.script, updatedAt: now)
+        try vault.write(project, to: id + ".json")
+        return project
+    }
+}

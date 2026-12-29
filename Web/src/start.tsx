@@ -1,0 +1,39 @@
+import { createRoot } from 'react-dom/client'
+import { createRouter, createHashHistory, RouterProvider, Link } from '@tanstack/react-router'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { Runtime } from './runtime'
+import { routeTree } from './routeTree.gen'
+import './globals.css'
+
+function makeRouter(runtime: Runtime, queryClient: QueryClient) {
+  return createRouter({
+    routeTree,
+    history: createHashHistory(),
+    context: { runtime, queryClient },
+    defaultNotFoundComponent: () => <Link to="/">Page not found. Return to Parts</Link>,
+    defaultErrorComponent: ({ error }) => (
+      <div role="alert" className="p-6">
+        {error instanceof Error ? error.message : 'Page unavailable.'}{' '}
+        <Link className="underline" to="/">
+          Return to Parts
+        </Link>
+      </div>
+    ),
+  })
+}
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: ReturnType<typeof makeRouter>
+  }
+}
+export function start(runtime: Runtime) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+  })
+  const router = makeRouter(runtime, queryClient)
+  createRoot(document.getElementById('root')!).render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+}

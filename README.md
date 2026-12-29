@@ -15,18 +15,6 @@ Everything executes locally with no external CAD suite and no worker subprocess.
 3. **Build and verify in-process.** The script passes a static checker, executes inside the bounded interpreter and Manifold-backed geometry kernel, and exports STL, 3MF, STEP, and GLB. If execution fails, the exact error is returned to the model for a bounded number of automatic repair rounds.
 4. **Inspect and export.** Orbit, pan, and zoom the solid in the 3D viewport, review dimensions, volume, triangle count, watertightness, and printability checks, then export the files you need or ask for revisions.
 
-## Screenshots
-
-| Precision dimension guides | Dark theme |
-|---|---|
-| ![Canon EF to Fujifilm X lens adapter with precision guides](docs/screenshots/guides.png) | ![Scandinavian nightstand in dark theme](docs/screenshots/dark.png) |
-| **Light theme and export menu** | **Empty workspace** |
-| ![Light theme with export menu open](docs/screenshots/model.png) | ![Empty workspace with suggestions](docs/screenshots/empty.png) |
-| **Provider and renderer settings** | **Compact layout** |
-| ![Settings sheet](docs/screenshots/settings.png) | ![Compact single-pane layout](docs/screenshots/narrow.png) |
-
-Captured from the built desktop app on Linux using `Packaging/visual-check.sh`.
-
 ## Features
 
 - **Conversational CAD workspace.** Multi-turn history is kept per part, so follow-ups like "make it 10 mm taller" work in a single message. Long messages wrap cleanly and the composer grows automatically across multiple lines.
@@ -246,7 +234,7 @@ swift run pangrupa --preview model
 swift run pangrupa --preview chat --reduce-motion
 ```
 
-`--preview` accepts `empty`, `chat`, `model`, `running`, `guides`, `settings`, `acp`, `narrow`, `error`, `repaired`, `attach`, `photo`, `busy`, `saved`, `light`, or `dark`. Run `Packaging/visual-check.sh` on Linux to capture and verify the screenshot set.
+`--preview` accepts `empty`, `chat`, `model`, `running`, `guides`, `settings`, `acp`, `narrow`, `error`, `repaired`, `attach`, `photo`, `busy`, `saved`, `light`, or `dark`. Use `--preview` to inspect a state in a local desktop window.
 
 ## Credits and third-party libraries
 

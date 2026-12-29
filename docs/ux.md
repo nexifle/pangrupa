@@ -907,41 +907,18 @@ The checks that were run on the captures, and the rule each one held to:
 | source rules | tokens only, linen bounded, one ink card, one surface per control, no nesting | A, B, C1, C2, D ok; one expected warning (§17.4) |
 | repository sweep | strings, env, forbidden names, TODO, thresholds | run during development |
 
-Those measurements were taken during development with throwaway scripts run
-against the built binary; the scripts are not shipped. What this repository
-reproduces is `swift test` and `Packaging/visual-check.sh`, and the evidence
-is the frames in `docs/screenshots/` with their `CAPTURE.txt` (binary md5,
-build time, per-frame md5).
+These development measurements used one-off scripts against the desktop binary.
+The scripts and captures are not part of the repository. For a new review,
+check the harness's click coordinates against the current layout first.
 
 ---
 
-## 17. Verified measurements
+## 17. Historical desktop measurements
 
-One `all` pass on the frozen binary `2e26449921b6aaca0e3746f06817adaf` (built `2026-12-28 22:32`, pass
-`2026-12-28T23:50:20Z`–`2026-12-28T23:59:18Z`, `newer none`) wrote **36 frames** — 31 state
-frames plus the five `smoke` steps (`smoke-1-typed`, `smoke-2-sent`,
-`smoke-3-reply`, `smoke-4-settings`, `smoke-5-saved`) — to
-`Packaging/out/visual/` on a 1440×900 Xvfb screen with the Cairo renderer
-(`GSK_RENDERER=cairo`). One state re-ran itself: `i-cancel`'s Cancel click did
-not repaint the window within 6 s on the first attempt and the harness re-ran
-that state from a fresh window once, which succeeded (the same picture the
-first attempt had captured); every other state landed on the first try.
-`.manifest` records `binary`, `built`, `newer none`, `done`, `frames 36` and 36
-`frame <name> <md5>` lines; `docs/screenshots/CAPTURE.txt` is the same record
-with the state → `--preview` remap. `docs/screenshots/` ships the seventeen
-named frames below, each md5-equal to the published one:
-
-| shipped frame | md5 | shipped frame | md5 |
-|---|---|---|---|
-| `1024.png` | `1084bcce224dc1c29ff216db71470f1e` | `photo.png` | `61191d9fbf7effc245c13588f4fc36c7` |
-| `acp.png` | `d624f294724f46bb81107686e72af2b0` | `repaired.png` | `27c6f6e58878008ce5a838a2d98d916c` |
-| `busy.png` | `a25570d5c37fc1cfccbd2689c4f2dd14` | `running.png` | `9e5b11f37280e73150ab0252d6534ccc` |
-| `chat.png` | `2138a85a524f0acb6b2afd45412231f5` | `saved.png` | `577e81852e23b73f25cac049553b7c8d` |
-| `dark.png` | `75016598f4d1af7b00d34e28ae7dda39` | `settings.png` | `a084a85d6e7a97321c09312c17a307ca` |
-| `empty.png` | `6c587ff4255826a4a8f8e4a1f9f47607` | `wide1100.png` | `4226549a62e9777f0d7bcadf97bf7a93` |
-| `error.png` | `c0ab64309f269e028f801ad888382c43` | `guides.png` | `3f64f20a032bdca426b4d03390af95f5` |
-| `light.png` | `2138a85a524f0acb6b2afd45412231f5` | `narrow.png` | `ccaf98dc19655460fc47621d82a54621` |
-| `model.png` | `6a1dd889afb1608d5b16bad8b19f002f` | | |
+The figures below describe a previous desktop layout, not the current UI.
+The `2e264499…` build ran under Xvfb at 1440×900 with `GSK_RENDERER=cairo`.
+The run covered 31 states and five smoke steps; `i-cancel` needed a retry.
+State names in the tables describe that run, not files available for download.
 
 Every frame is measured with the ΔE*ab nearest-anchor classifier of
 `docs/design.md` §8.1, whose anchor lists are the ones used here: the frame is
@@ -956,19 +933,19 @@ behind a sheet classifies poorly by design.
 
 | frame | field | structure (ink + linen) | clay | neutral | verdict |
 |---|---|---|---|---|---|
-| `chat.png` | 58.0 | 26.3 (26.3 + 0.0) | 8.1 | 7.6 | ok |
-| `running.png` | 56.9 | 27.4 (27.4 + 0.0) | 8.1 | 7.6 | ok (phase-variable frame, §17.7) |
-| `model.png` | 57.8 | 26.3 (26.3 + 0.0) | 8.1 | 7.8 | ok |
-| `light.png` | 58.0 | 26.3 (26.3 + 0.0) | 8.1 | 7.6 | ok (same pixels as `chat`, see below) |
-| `dark.png` | 56.5 | 31.3 (dark structure) | 8.3 | 3.9 | ok |
-| `empty.png` | 78.2 | ink 14.9, linen 0.0 | 5.2 | 1.7 | ok (sparse floor: field ≤ 80, ink ≥ 14, clay ≥ 4) |
+| `chat` | 58.0 | 26.3 (26.3 + 0.0) | 8.1 | 7.6 | ok |
+| `running` | 56.9 | 27.4 (27.4 + 0.0) | 8.1 | 7.6 | ok (phase-variable frame, §17.7) |
+| `model` | 57.8 | 26.3 (26.3 + 0.0) | 8.1 | 7.8 | ok |
+| `light` | 58.0 | 26.3 (26.3 + 0.0) | 8.1 | 7.6 | ok (same pixels as `chat`, see below) |
+| `dark` | 56.5 | 31.3 (dark structure) | 8.3 | 3.9 | ok |
+| `empty` | 78.2 | ink 14.9, linen 0.0 | 5.2 | 1.7 | ok (sparse floor: field ≤ 80, ink ≥ 14, clay ≥ 4) |
 
 Accepted bands: light field 55–65, ink 25–30, clay 8–12, linen ≤ 5; dark field
 55–65, structure 28–36, clay 8–12. The espresso rail is what carries the 30 %:
 it is the one large ink mass (18.8 % of a 1280×800 frame on its own), joined by
 the ink code card, the user bubble, the primary CTAs and the type.
 
-`light.png` and `chat.png` are byte-identical: the default theme is already
+`light` and `chat` are byte-identical: the default theme is already
 light, so the explicit-light preview is the same picture. The harness keeps the
 state for symmetry with `dark` and allow-lists the pair as one picture in
 `verify` — it is expected, not two different states collapsing into one.
@@ -977,15 +954,15 @@ state for symmetry with `dark` and allow-lists the pair as one picture in
 
 | frame | modal rect (`docs/design.md` §8.5) | field | ink | linen | clay | neutral | verdict |
 |---|---|---|---|---|---|---|---|
-| `settings.png` | 830×614 at +305+143 | 81.1 | 2.7 | 5.0 | 6.5 | 4.7 | ok |
-| `saved.png` | 830×614 at +305+143 | 81.0 | 2.4 | 5.0 | 6.8 | 4.7 | ok — the `Saved` pill is a real confirmation (67×36 px of `accentSoft`, +0.3 clay over `settings`, §17.5) |
-| `acp.png` | 830×614 at +305+143 | 78.4 | 2.7 | 4.5 | 9.8 | 4.7 | ok |
+| `settings` | 830×614 at +305+143 | 81.1 | 2.7 | 5.0 | 6.5 | 4.7 | ok |
+| `saved` | 830×614 at +305+143 | 81.0 | 2.4 | 5.0 | 6.8 | 4.7 | ok — the `Saved` pill is a real confirmation (67×36 px of `accentSoft`, +0.3 clay over `settings`, §17.5) |
+| `acp` | 830×614 at +305+143 | 78.4 | 2.7 | 4.5 | 9.8 | 4.7 | ok |
 
 A sheet is mostly its own light body (fields, card), so the shell bands do not
 apply inside it: it is judged on the §8.5 gates — field ≥ 55, clay ≤ 15 — and
 the linen cap (≤ 5) is met at the cap: 5.0 on `settings`/`saved`, 4.5 on `acp`.
 
-`saved.png` and the harness's `i-saved` are deliberately the same picture — the
+`saved` and the harness's `i-saved` are deliberately the same picture — the
 acknowledgement reached by state (`--preview saved`) or by a real click on Save;
 `verify` allow-lists the pair, and the policy checker prints the exemption note
 for it.
@@ -994,13 +971,13 @@ for it.
 
 | frame | field | ink | clay | note |
 |---|---|---|---|---|
-| `error.png` | 60.4 | 23.4 | 8.5 | ink 1.6 pt under the 25 % floor — a banner adds a clay/neutral surface where the rail's mass is partly covered |
-| `busy.png` | 57.4 | 26.8 | 8.1 | ok (phase-variable frame, §17.7) |
-| `photo.png` | 66.0 | 18.7 | 8.0 | field 1 pt over 65 — a photo chip's thumbnail is a neutral image on the tray |
-| `guides.png` | 56.4 | 23.8 | 8.5 | ink under the floor — the guide overlay's paper-white rules cover part of the ink mass |
-| `repaired.png` | 57.8 | 26.3 | 8.1 | ok (linen 0.0) — one assistant card instead of two, so the rail's mass carries the ink share on its own. From this pass like every other frame (it used to be a separate capture) |
-| `attach.png` | 57.1 | 26.8 | 8.1 | ok (linen 0.0) — the tray's photo and STL chips |
-| `narrow.png` (820×900) | 52.5 | 37.4 | accent 5.4 | bands are locked on 1440×900; a narrow frame is judged on colour roles only (the rail is 8 % of this window, the pane is one column) |
+| `error` | 60.4 | 23.4 | 8.5 | ink 1.6 pt under the 25 % floor — a banner adds a clay/neutral surface where the rail's mass is partly covered |
+| `busy` | 57.4 | 26.8 | 8.1 | ok (phase-variable frame, §17.7) |
+| `photo` | 66.0 | 18.7 | 8.0 | field 1 pt over 65 — a photo chip's thumbnail is a neutral image on the tray |
+| `guides` | 56.4 | 23.8 | 8.5 | ink under the floor — the guide overlay's paper-white rules cover part of the ink mass |
+| `repaired` | 57.8 | 26.3 | 8.1 | ok (linen 0.0) — one assistant card instead of two, so the rail's mass carries the ink share on its own. From this pass like every other frame (it used to be a separate capture) |
+| `attach` | 57.1 | 26.8 | 8.1 | ok (linen 0.0) — the tray's photo and STL chips |
+| `narrow` (820×900) | 52.5 | 37.4 | accent 5.4 | bands are locked on 1440×900; a narrow frame is judged on colour roles only (the rail is 8 % of this window, the pane is one column) |
 
 ### 17.4 Structural checks
 
@@ -1096,7 +1073,7 @@ Cancel is at (702,346).
 
 ### 17.8 Reproducibility
 
-Only the harness reproduces the published set. A bare `--preview <state>` sweep
+The harness controlled more than the preview state. A bare `--preview <state>` sweep
 with a throwaway `HOME` differs by the 17 px caret blink, and `settings`,
 `saved` and `acp` differ by thousands of pixels because the `HOME` changes the
 API key and the config-path line in the footer. Harness-only names (`light`,

@@ -1,0 +1,98 @@
+import Foundation
+#if os(Linux)
+import Glibc
+#else
+import Darwin
+#endif
+
+public enum LocalServer {
+    private static let help = """
+    pangrupa-local serve [--port PORT] [--data-dir DIRECTORY] [--assets Web/dist/local]
+                         [--no-open --launch-file NEW_FILE]
+    With no arguments, start the loopback server and open the browser.
+    For CLI commands use pangrupa-local --help.
+    """
+
+    public static func run(_ arguments: [String]) async -> Int32 {
+        // A worker can exit before consuming its input. Report the error, not SIGPIPE.
+        signal(SIGPIPE, SIG_IGN)
+        var port = Int.random(in: 49152...65535)
+        var directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".pangrupa-local/v1")
+        var root: URL?, launchFile: String?
+        var openBrowser = true
+        var args = arguments.makeIterator()
+        while let flag = args.next() {
+            if flag == "--help" { print(help); return 0 }
+            if flag == "--no-open" { openBrowser = false; continue }
+            guard let value = args.next(), !value.isEmpty else { return fail(help, 2) }
+            switch flag {
+            case "--port":
+                guard let n = Int(value), (1024...65535).contains(n) else { return fail(help, 2) }
+                port = n
+            case "--data-dir": directory = URL(fileURLWithPath: value)
+            case "--assets": root = URL(fileURLWithPath: value)
+            case "--launch-file": launchFile = value
+            default: return fail(help, 2)
+            }
+        }
+        guard openBrowser || launchFile != nil else { return fail(help, 2) }
+        do {
+            let files = try root.map(loadAssets) ?? embeddedAssets
+            guard files["index.html"] != nil else {
+                return fail("No local web build. Run Packaging/build-local.sh or specify --assets.")
+            }
+            let vault = try Vault(directory)
+            let code = Session.token()
+            let session = Session(port: port, code: code)
+            let api = try API(session: session, projects: Projects(vault), providers: Providers(vault), assets: files)
+            let url = session.origin + "/#code=" + code
+            let launch = launchFile
+            let shouldOpen = openBrowser
+            try await api.serve(port: port) {
+                if let launch {
+                    let fd = open(launch, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+                    guard fd >= 0 else { exit(fail("Choose a new private launch file.")) }
+                    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                    do {
+                        try handle.write(contentsOf: Data((url + "\n").utf8))
+                        try handle.close()
+                    } catch { exit(fail("Could not write the launch file.")) }
+                }
+                if shouldOpen {
+                    let browser = Process()
+                    #if os(macOS)
+                    browser.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                    #else
+                    browser.executableURL = URL(fileURLWithPath: "/usr/bin/xdg-open")
+                    #endif
+                    browser.arguments = [url]
+                    browser.environment = ProcessInfo.processInfo.environment.filter { $0.key != "PANGRUPA_API_KEY" }
+                    browser.standardOutput = FileHandle.nullDevice
+                    browser.standardError = FileHandle.nullDevice
+                    do { try browser.run() }
+                    catch { exit(fail("Could not open the browser. Use --no-open --launch-file NEW_FILE.")) }
+                }
+            }
+            return 0
+        } catch let failure as Failure { return fail(failure.message) }
+        catch { return fail("Cannot start local server. Check the port and data and assets directories.") }
+    }
+
+    private static func fail(_ message: String, _ status: Int32 = 1) -> Int32 {
+        FileHandle.standardError.write(Data((message + "\n").utf8))
+        return status
+    }
+
+    private static func loadAssets(_ root: URL) throws -> [String: Data] {
+        let base = root.resolvingSymlinksInPath()
+        var files: [String: Data] = [:]
+        for name in try FileManager.default.subpathsOfDirectory(atPath: base.path) {
+            let file = base.appendingPathComponent(name)
+            guard !name.split(separator: "/").contains(where: { $0.hasPrefix(".") }),
+                  file.resolvingSymlinksInPath().path.hasPrefix(base.path + "/"),
+                  try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
+            files[name] = try Data(contentsOf: file)
+        }
+        return files
+    }
+}

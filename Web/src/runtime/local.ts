@@ -1,0 +1,88 @@
+import type { Runtime, Status } from './index'
+
+const root = '/api/v1'
+class Busy extends Error {}
+async function request(path: string, csrf?: string, body?: unknown, signal?: AbortSignal) {
+  const response = await fetch(root + path, {
+    signal,
+    cache: 'no-store',
+    redirect: 'error',
+    method: body === undefined ? 'GET' : 'POST',
+    headers:
+      body === undefined
+        ? {}
+        : { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const error = await response.json().catch(() => null)
+    if (response.status === 429 && error?.code === 'busy') throw new Busy(error.message)
+    throw new Error(error?.message ?? `Request failed (${response.status})`)
+  }
+  return response
+}
+// The server bounds concurrent CAD workers. Retry only explicit pre-admission
+// rejections, never transport failures, project writes or provider calls.
+async function admit<T>(operation: () => Promise<T>, signal?: AbortSignal) {
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted()
+    try {
+      return await operation()
+    } catch (error) {
+      if (!(error instanceof Busy) || attempt === 4) throw error
+      await new Promise((resolve) => setTimeout(resolve, 150 * 2 ** attempt))
+    }
+  }
+}
+export async function localRuntime(code?: string): Promise<Runtime> {
+  const { csrf } = await (await request('/session', undefined, code ? { code } : undefined)).json()
+  async function json(path: string, body?: unknown) {
+    return (await request(path, csrf, body)).json()
+  }
+  const model = (id: string) => '/models/' + encodeURIComponent(id)
+  return {
+    storage: 'on this computer',
+    projects: {
+      list: () => json('/projects'),
+      read: (id) => json('/projects/' + encodeURIComponent(id)),
+      save: (draft) => json('/projects', draft),
+    },
+    cad: {
+      build: (script, jobId) => admit(() => json('/build', { script, jobId })),
+      mesh: async (id, signal) => {
+        const response = await request(model(id) + '/mesh', csrf, undefined, signal)
+        if (Number(response.headers.get('content-length')) > 8 + 36 * 500000) {
+          await response.body?.cancel()
+          throw new Error('Mesh exceeds the triangle limit.')
+        }
+        return response.arrayBuffer()
+      },
+      raster: (id, body, signal) =>
+        admit(
+          async () => (await request(model(id) + '/raster', csrf, body, signal)).blob(),
+          signal,
+        ),
+      events(listener) {
+        const socket = new WebSocket(new URL(root + '/events', location.href))
+        socket.onmessage = (event) => listener(JSON.parse(event.data))
+        return () => socket.close()
+      },
+    },
+    files: { stl: async (id) => (await request(model(id) + '/stl')).blob() },
+    credentials: { session: 'Local server memory until the server stops' },
+    settings: {
+      async read() {
+        const { provider, baseURL, model, visionModel, hasKey }: Status = await json('/provider')
+        return { provider, baseURL, model, visionModel, hasKey }
+      },
+      async save(config, apiKey) {
+        await json('/provider', { ...config, apiKey })
+      },
+    },
+    ai: {
+      async test(config, apiKey) {
+        await json('/provider/test', { ...config, apiKey })
+      },
+    },
+  }
+}

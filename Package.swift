@@ -12,11 +12,14 @@ let package = Package(
         .library(name: "PangrupaCore", targets: ["PangrupaCore"]),
         .library(name: "PangrupaDesign", targets: ["PangrupaDesign"]),
         .library(name: "PangrupaUI", targets: ["PangrupaUI"]),
+        .executable(name: "pangrupa-local", targets: ["pangrupa-local"]),
         .executable(name: "pangrupa", targets: ["pangrupa"]),
         .executable(name: "pangrupa-cli", targets: ["pangrupa-cli"]),
         .executable(name: "pangrupa-bundle", targets: ["pangrupa-bundle"]),
     ],
     dependencies: [
+        .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.30.0"),
+        .package(url: "https://github.com/hummingbird-project/hummingbird-websocket.git", exact: "2.8.2"),
         // Pinned so the graph resolves on every platform the UI backends cover.
         .package(url: "https://github.com/swift-android-sdk/swift-android-native.git", exact: "2.0.1"),
         .package(url: "https://github.com/moreSwift/AndroidKit", exact: "0.8.1"),
@@ -27,6 +30,15 @@ let package = Package(
         .package(url: "https://github.com/stackotter/swift-image-formats", .upToNextMinor(from: "0.6.0")),
     ],
     targets: [
+        .executableTarget(name: "PangrupaAssetCompiler"),
+        .plugin(name: "EmbedAssets", capability: .buildTool(), dependencies: ["PangrupaAssetCompiler"]),
+        .target(name: "PangrupaServer", dependencies: [
+            "PangrupaCore", "PangrupaScript", "PangrupaGeometry",
+            .product(name: "Hummingbird", package: "hummingbird"),
+            .product(name: "HummingbirdWebSocket", package: "hummingbird-websocket"),
+        ], plugins: ["EmbedAssets"]),
+        .executableTarget(name: "pangrupa-local", dependencies: ["PangrupaServer", "PangrupaCLIKit"]),
+        .testTarget(name: "PangrupaServerTests", dependencies: ["PangrupaServer"]),
         .target(
             name: "CManifold",
             path: "Sources/CManifold",
@@ -52,7 +64,8 @@ let package = Package(
             name: "PangrupaCore",
             dependencies: ["PangrupaGeometry", "PangrupaScript"],
             path: "Sources/PangrupaCore",
-            resources: [.copy("Resources")]
+            resources: [.copy("Resources")],
+            plugins: ["EmbedAssets"]
         ),
         .target(
             name: "PangrupaDesign",
@@ -137,7 +150,8 @@ let package = Package(
                 "PangrupaUI", "PangrupaCore", "PangrupaGeometry", "PangrupaDesign",
                 "PangrupaCLIKit", "pangrupa",
             ],
-            path: "Tests/PangrupaUITests"
+            path: "Tests/PangrupaUITests",
+            exclude: ["PaletteFixtures"]
         ),
         .testTarget(
             name: "PangrupaCLITests",

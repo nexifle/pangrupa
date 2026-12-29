@@ -1,0 +1,339 @@
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { HugeiconsIcon as Icon } from '@hugeicons/react'
+import {
+  FitToScreenIcon,
+  UndoIcon,
+  RedoIcon,
+  MinusSignIcon,
+  PlusSignIcon,
+  ViewIcon,
+  PlayIcon,
+  PauseIcon,
+  Grid2x2Icon,
+  ChevronDownIcon,
+} from '@hugeicons/core-free-icons'
+import type { CADService, Model } from '../runtime'
+import { drag, fit, home, zoom } from './camera'
+import { renderer } from './renderer'
+import { Popover } from '@base-ui/react/popover'
+import { Emblem } from '../Emblem'
+import { grid } from './grid'
+import './viewport.css'
+
+const views = {
+  Iso: [45, 35.264389682754654],
+  Top: [-90, 90],
+  Bottom: [-90, -90],
+  Front: [-90, 0],
+  Back: [90, 0],
+  Left: [180, 0],
+  Right: [0, 0],
+}
+const separator = <span className="mx-[3px] h-4 w-px bg-border" />
+
+interface Props {
+  model: Model | null
+  theme: 'light' | 'dark'
+  cad: CADService
+  selectedPartId?: string
+  onNewPart?: () => void
+}
+
+// Only extend the rendered scene. The camera, input target, text and controls
+// stay inside the actual viewport; no additional GPU upload or raster request.
+function Backdrop({ children }: { children: ReactNode }) {
+  return (
+    <div className="scene-extent absolute inset-0">
+      <div className="scene-right absolute inset-0">
+        <div className="scene-left absolute inset-0">
+          <div className="scene-top absolute inset-0">{children}</div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function Viewport(props: Props) {
+  const empty = useRef<HTMLCanvasElement>(null)
+  useLayoutEffect(() => {
+    const canvas = empty.current
+    if (!canvas) return
+    const paint = () => {
+      const { clientWidth: w, clientHeight: h } = canvas
+      if (!w || !h) return
+      const density = Math.min(devicePixelRatio, 2048 / Math.max(w, h))
+      grid(
+        canvas,
+        { min: [-70, -70, 0], max: [70, 70, 4] },
+        {
+          ...home,
+          zoom: fit,
+          width: Math.round(w * density),
+          height: Math.round(h * density),
+          dark: props.theme === 'dark',
+        },
+        true,
+      )
+    }
+    const observer = new ResizeObserver(paint)
+    observer.observe(canvas)
+    paint()
+    return () => observer.disconnect()
+  }, [props.model, props.theme])
+  if (!props.model)
+    return (
+      <div className="absolute inset-0 grid place-items-center bg-background">
+        <Backdrop>
+          <canvas ref={empty} aria-hidden="true" className="absolute inset-0 h-full w-full" />
+        </Backdrop>
+        <div className="relative flex flex-col items-center gap-3">
+          <Emblem />
+          <div className="text-center">
+            <h2 className="text-base font-bold">No model yet.</h2>
+            <p className="text-xs text-muted-foreground">
+              Open a script to build your first solid.
+            </p>
+          </div>
+          {props.onNewPart && (
+            <button className="primary mt-1" onClick={props.onNewPart}>
+              New part
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  return <Scene key={props.model.modelId} {...props} model={props.model} />
+}
+
+function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) {
+  const raster = useRef<HTMLCanvasElement>(null)
+  const gpu = useRef<HTMLCanvasElement>(null)
+  const scene = useRef<ReturnType<typeof renderer> | null>(null)
+  const pointer = useRef<{ id: number; x: number; y: number; pan: boolean } | null>(null)
+  const [camera, setCamera] = useState(home)
+  const [pan, setPan] = useState(false)
+  const [status, setStatus] = useState<'loading' | 'webgpu' | 'raster' | 'error'>('loading')
+  const [showGrid, setGrid] = useState(true)
+  const [showEdges, setEdges] = useState(true)
+  const [spin, setSpin] = useState(false)
+  useLayoutEffect(() => {
+    if (!spin) return
+    let previous = performance.now(),
+      id = 0
+    const tick = (time: number) => {
+      const delta = Math.max(0, Math.min(100, time - previous))
+      previous = time
+      setCamera((c) => ({ ...c, azimuthDegrees: (c.azimuthDegrees + (delta * 2) / 83) % 360 }))
+      id = requestAnimationFrame(tick)
+    }
+    id = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(id)
+  }, [spin])
+
+  useLayoutEffect(() => {
+    const canvas = raster.current!
+    const current = renderer(gpu.current!, canvas, cad, model, setStatus)
+    scene.current = current
+    function wheel(event: WheelEvent) {
+      event.preventDefault()
+      const dy = event.deltaY * [1, 16, canvas.clientHeight][event.deltaMode]
+      setSpin(false)
+      const rect = canvas.getBoundingClientRect()
+      const anchor: [number, number] = [
+        (event.clientX - rect.left) / rect.width - 0.5,
+        (event.clientY - rect.top) / rect.height - 0.5,
+      ]
+      setCamera((c) => zoom(c, Math.exp(-dy * 0.0015), anchor))
+    }
+    canvas.addEventListener('wheel', wheel, { passive: false })
+    return () => {
+      canvas.removeEventListener('wheel', wheel)
+      current.dispose()
+    }
+  }, [model, cad])
+  useLayoutEffect(() => {
+    scene.current?.update({
+      ...camera,
+      dark: theme === 'dark',
+      selectedPartId,
+      showGrid,
+      showEdges,
+    })
+  }, [camera, theme, selectedPartId, model, cad, showGrid, showEdges])
+  const turn = (by: number) => {
+    setSpin(false)
+    setCamera((c) => ({ ...c, azimuthDegrees: (c.azimuthDegrees + by) % 360 }))
+  }
+  const reset = () => {
+    setSpin(false)
+    setCamera(home)
+  }
+  const tool = (name: string, icon: typeof ViewIcon, run: () => void, active?: boolean) => (
+    <button
+      type="button"
+      title={name}
+      aria-label={name}
+      aria-pressed={active}
+      onClick={run}
+      className="tool"
+    >
+      <Icon icon={icon} size={16} color="currentColor" aria-hidden="true" />
+    </button>
+  )
+  const nav =
+    'glass-button h-compact rounded-full px-2.5 aria-pressed:bg-selection aria-expanded:bg-selection'
+  return (
+    <div
+      className="absolute inset-0 select-none bg-background text-foreground"
+      data-renderer={status}
+    >
+      <Backdrop>
+        <canvas
+          ref={raster}
+          aria-label="Model viewport"
+          tabIndex={0}
+          className={`absolute inset-0 h-full w-full touch-none active:cursor-grabbing ${pan ? 'cursor-move' : 'cursor-grab'}`}
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={(e) => {
+            if (e.button > 2 || pointer.current) return
+            setSpin(false)
+            e.currentTarget.focus({ preventScroll: true })
+            e.currentTarget.setPointerCapture(e.pointerId)
+            pointer.current = {
+              id: e.pointerId,
+              x: e.clientX,
+              y: e.clientY,
+              pan: pan || e.shiftKey || e.button !== 0,
+            }
+          }}
+          onLostPointerCapture={(e) => {
+            if (e.pointerId === pointer.current?.id) pointer.current = null
+          }}
+          onPointerMove={(e) => {
+            const p = pointer.current
+            if (!p || p.id !== e.pointerId) return
+            const dx = e.clientX - p.x,
+              dy = e.clientY - p.y
+            const { clientWidth, clientHeight } = e.currentTarget
+            p.x = e.clientX
+            p.y = e.clientY
+            setCamera((c) => drag(c, dx, dy, p.pan, clientWidth, clientHeight))
+          }}
+          onKeyDown={(e) => {
+            setSpin(false)
+            if (e.key === 'Escape' && pointer.current) {
+              e.currentTarget.releasePointerCapture(pointer.current.id)
+              pointer.current = null
+              return
+            }
+            const dx = e.key === 'ArrowRight' ? 20 : e.key === 'ArrowLeft' ? -20 : 0
+            const dy = e.key === 'ArrowDown' ? 20 : e.key === 'ArrowUp' ? -20 : 0
+            const { clientWidth, clientHeight } = e.currentTarget
+            if (dx || dy)
+              setCamera((c) => drag(c, dx, dy, pan || e.shiftKey, clientWidth, clientHeight))
+            else if (e.key === 'Home') setCamera(home)
+            else if (e.key === '+' || e.key === '=') setCamera((c) => zoom(c, 1.25))
+            else if (e.key === '-') setCamera((c) => zoom(c, 0.8))
+            else return
+            e.preventDefault()
+          }}
+        />
+        <canvas
+          ref={gpu}
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 h-full w-full ${status === 'webgpu' ? '' : 'invisible'}`}
+        />
+      </Backdrop>
+      <div
+        role="group"
+        aria-label="Drag mode"
+        className="capsule absolute top-1.5 left-1/2 -translate-x-1/2 gap-px text-ui font-bold"
+      >
+        <Popover.Root>
+          <Popover.Trigger className={`${nav} flex items-center gap-1.5 pr-2!`}>
+            View <Icon icon={ChevronDownIcon} size={11} aria-hidden="true" />
+          </Popover.Trigger>
+          <Popover.Portal className={theme === 'dark' ? 'dark' : ''}>
+            <Popover.Positioner sideOffset={8} className="z-40">
+              <Popover.Popup className="glass-menu rounded-2xl p-3 text-ui text-popover-foreground">
+                <h3 className="mb-1.5 text-xs font-bold uppercase">Standard views</h3>
+                <div className="grid grid-cols-12 gap-1">
+                  {Object.entries(views).map(([name, [azimuthDegrees, elevationDegrees]], i) => (
+                    <Popover.Close
+                      key={name}
+                      className={`${nav} ${i < 3 ? 'col-span-4' : 'col-span-3'}`}
+                      aria-pressed={
+                        camera.azimuthDegrees === azimuthDegrees &&
+                        camera.elevationDegrees === elevationDegrees
+                      }
+                      onClick={() => {
+                        setSpin(false)
+                        setCamera({ ...home, azimuthDegrees, elevationDegrees })
+                      }}
+                    >
+                      {name}
+                    </Popover.Close>
+                  ))}
+                </div>
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+        {separator}
+        <div className="drag-modes relative grid grid-cols-2">
+          <span
+            aria-hidden="true"
+            className="drag-lens pointer-events-none absolute inset-y-0 left-0 w-1/2 rounded-full"
+            style={{ transform: `translateX(${pan ? 100 : 0}%)` }}
+          />
+          {['Orbit', 'Pan'].map((label, i) => (
+            <button
+              key={label}
+              aria-pressed={pan === Boolean(i)}
+              className="glass-button relative h-compact rounded-full px-2.5"
+              onClick={() => setPan(Boolean(i))}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div
+        role="group"
+        aria-label="Camera"
+        className="capsule absolute bottom-[15px] left-1/2 -translate-x-1/2 gap-[3px]"
+      >
+        {tool('Rotate left', UndoIcon, () => turn(-15))}
+        {tool('Rotate right', RedoIcon, () => turn(15))}
+        {separator}
+        {tool('Zoom out', MinusSignIcon, () => setCamera((c) => zoom(c, 1 / 1.16)))}
+        <span className="w-11 text-center text-xs">{Math.round(camera.zoom * 100)}%</span>
+        {tool('Zoom in', PlusSignIcon, () => setCamera((c) => zoom(c, 1.16)))}
+        {tool('Fit model', FitToScreenIcon, reset)}
+        {separator}
+        {tool('Edges', ViewIcon, () => setEdges((v) => !v), showEdges)}
+        {tool('Auto rotate', spin ? PauseIcon : PlayIcon, () => setSpin((v) => !v), spin)}
+        {tool('Grid', Grid2x2Icon, () => setGrid((v) => !v), showGrid)}
+      </div>
+      {status === 'error' && (
+        <p role="alert" className="absolute inset-x-2 bottom-16 text-center text-sm">
+          Could not render the model.{' '}
+          <button
+            className="underline"
+            onClick={() =>
+              scene.current?.update({
+                ...camera,
+                dark: theme === 'dark',
+                selectedPartId,
+                showGrid,
+                showEdges,
+              })
+            }
+          >
+            Retry
+          </button>
+        </p>
+      )}
+    </div>
+  )
+}

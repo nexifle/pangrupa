@@ -286,8 +286,12 @@ public enum Prompts {
     /// ordering controls position. Unreadable files are skipped (a broken skill
     /// must never fail a turn).
     public static func skillsBlock() -> String {
-        guard let dir = skillsDirectory() else { return "" }
-        return skillsBlock(directory: dir)
+        let parts = embeddedAssets.keys.sorted().compactMap { path in
+            embeddedAssets[path].flatMap { String(data: $0, encoding: .utf8) }?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }.filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return "" }
+        return skillsHeading + parts.joined(separator: "\n\n---\n\n") + "\n"
     }
 
     /// Concatenated markdown from `directory` (sorted by filename), or "".

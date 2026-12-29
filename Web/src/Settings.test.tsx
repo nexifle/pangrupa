@@ -1,0 +1,23 @@
+// @vitest-environment jsdom
+import { expect, it, vi } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { defaults } from './runtime'
+import { webRuntime } from './runtime/web'
+
+it('switches destination, clears a typed key and leaves only the selected provider in the saved form', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  const { ProviderForm } = await import('./Settings')
+  const runtime = webRuntime()
+  const save = vi.spyOn(runtime.settings, 'save')
+  const initial = { ...defaults('openai'), hasKey: true }
+  render(<ProviderForm initial={initial} runtime={runtime} refresh={() => {}} close={() => {}} />)
+  fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'test-never-forward' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Anthropic' }))
+  expect(screen.getByRole('button', { name: 'Anthropic' }).getAttribute('aria-pressed')).toBe(
+    'true',
+  )
+  expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('')
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith(defaults('anthropic'), '', undefined))
+  vi.unstubAllGlobals()
+})

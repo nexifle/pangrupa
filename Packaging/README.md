@@ -289,22 +289,9 @@ silently doing nothing.
 Frames land in `Packaging/out/visual/` with `.hashes` (one row per frame),
 `.last-hashes` (hash → name, what `verify` reads) and `.log-<state>.txt` per
 state — the app's own log, which is where a crash's backtrace is found.
-`CAPTURE.txt` in the same folder is the human record beside them: the binary and
-its md5 with the build time, the pass's `when`/`done`, the state → `--preview`
-table, all 36 frames with their md5s, and the notes (which frames are
-phase-dependent, which pairs are deliberately the same picture, any state that
-had to be re-run). It is rewritten by hand after each pass. `all`
-deletes its own frames, its hash tables, its logs and its scratch frames
-(`.ack*.png`, `.stable.png`, …) first, so nothing from an earlier pass — or
-older than the new binary — survives in the folder.
-
-The seventeen frames published in `docs/screenshots/` (`1024`, `acp`, `busy`,
-`chat`, `dark`, `empty`, `error`, `guides`, `light`, `model`, `narrow`, `photo`,
-`repaired`, `running`, `saved`, `settings`, `wide1100`; the root `README.md`
-shows twelve of them) are copied byte-for-byte from `Packaging/out/visual/`
-after a full pass, with an md5 equality check per file, and
-`docs/screenshots/CAPTURE.txt` repeats the record with the md5 of each published
-copy. The manifest names the binary that made them.
+Run `all` only after saving any local evidence you need. It removes earlier
+frames, hash tables, logs and scratch images before starting. Review the new
+images locally; they are not published with the documentation.
 
 ## What could not be verified here
 

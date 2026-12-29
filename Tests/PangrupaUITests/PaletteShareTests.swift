@@ -1,7 +1,7 @@
 // Pangrupa — the palette-share check (the 60 : 30 : 10 gate).
 //
 // docs/design.md §8 is the acceptance rule: the shipped look is measured, not
-// argued about. Every frame in docs/screenshots/ is classified pixel by pixel
+// argued about. Every frame in PaletteFixtures/ is classified pixel by pixel
 // to its nearest anchor colour in ΔE*ab — the light anchors of §8.1, the dark
 // anchors of §8.6 — and folded into field / ink / clay / linen (plus the
 // neutral bucket, which is reported and counted in none of the four bands),
@@ -28,18 +28,14 @@ import XCTest
 @testable import PangrupaGeometry
 
 final class PaletteShareTests: XCTestCase {
-    // MARK: - The shipped capture set
+    // MARK: - Desktop test fixtures
 
-    /// docs/ux.md §17: the states ship next to the docs, one PNG per state, so
-    /// the palette gate needs no capture run to execute. Resolved from this
-    /// file rather than the working directory: `swift test` starts in the
-    /// package root, `swift test --filter` from build products, and #filePath
-    /// is the same in both.
+    /// Separate desktop launches under Xvfb, one --preview per state. The
+    /// 1024, wide1100 and narrow cases resize chat to 1024, 1100 and 820 px.
+    /// Resolve relative to this test, not the test runner's working directory.
     private static let framesDirectory = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .appendingPathComponent("docs/screenshots", isDirectory: true)
+        .appendingPathComponent("PaletteFixtures", isDirectory: true)
 
     /// The canonical light shell states the bands are locked on (§8.2). The
     /// other 1440×900 states are judged on a floor and the narrow ones on
@@ -179,7 +175,7 @@ final class PaletteShareTests: XCTestCase {
 
     // MARK: - Measuring one frame
 
-    /// The PNGs shipped in `docs/screenshots`, by state name (the file's base).
+    /// Test fixtures by state name (the file's base).
     private static func shippedStates() throws -> [String] {
         guard
             let names = try? FileManager.default.contentsOfDirectory(atPath: framesDirectory.path)

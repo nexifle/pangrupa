@@ -6,15 +6,9 @@ Pengguna harus bisa membuka proyek lama, meninjau riwayat, mengubah model, lalu 
 
 ## Acuan dan batas bukti
 
-Arsip pemeriksaan berada di `~/.pangrupa-sup/fase-0-20261229-1326/visual/`. Setiap direktori memiliki lembar gambar berlabel dengan nama yang sama dan akhiran `.png` di akar arsip. `audit.txt` mencatat sumber, `compare.tsv` membandingkan MD5 per nama, dan `SHA256SUMS` mencakup salinan beserta lembar gambar. Pemeriksaan baru mencakup pencocokan hash dan peninjauan gambar. Semua tangkapan berasal dari desktop lama.
+**Koreksi untuk fase 1:** tangkapan layar sebelum perubahan antarmuka `975f94e` sudah tidak berlaku. Gunakan [kode UI desktop](../Sources/PangrupaUI/), [token desain](../Sources/PangrupaDesign/), serta tangkapan baru dari aplikasi desktop pada ukuran jendela, tema, dan proyek yang sama.
 
-| Kumpulan | Hasil pemeriksaan | Penggunaan |
-|---|---|---|
-| `publication17` | 17/17 PNG cocok dengan [catatan publikasi](screenshots/CAPTURE.txt) untuk biner `0ad6932d…`, 29 Desember 2026. Tidak ada yang identik dengan gambar senama di dua kumpulan lain. | Acuan tampilan [17 keadaan](screenshots/), termasuk nakas dan adaptor lensa. Penyedia simulasi luring. |
-| `history36` | 36/36 PNG dari `~/.pangrupa-sup/advisor/final-pass-2e264499/` cocok dengan `.manifest` historis dan daftar di `Packaging/out/visual/CAPTURE.txt`. Biner arsip cocok dengan `2e264499…`. Sesi 28 Desember 2026 pukul 23.50–23.59 UTC mencatat satu pengulangan `i-cancel`. | Acuan cakupan 31 keadaan dan 5 langkah, termasuk tempat pena dan kotak PCB. Contoh, susunan panel, dan teks masukan bisa berbeda dari versi sekarang. |
-| `workspace36` | Di `Packaging/out/visual/`, 34/36 PNG tercantum dan cocok dengan `.manifest` untuk `0ad6932d…`. `guides-off` dan `guides-dark` tidak tercantum. Sebanyak 19 PNG identik dengan arsip historis. `chat`, `model`, dan `guides` memperlihatkan kegagalan balasan serta kanvas kosong. | **Tolak sebagai acuan.** Berkas berasal dari beberapa sesi. Kumpulan ini tidak membuktikan adanya regresi pada kode terkini. |
-
-Ada dua perbedaan penting antara dokumen dan kode. [UX §6–7 dan §17](ux.md) serta gambar publikasi memperlihatkan tab Chat/Model pada jendela sempit. [UILayout.swift](../Sources/PangrupaUI/UILayout.swift) dan [AppModel.swift](../Sources/PangrupaUI/AppModel.swift) sekarang mempertahankan kanvas di samping kolom kiri. Di bawah 1.100 piksel, inspektur menggantikan kolom kiri untuk sementara. Gunakan perilaku kode saat menyusun uji baru dan minta tinjauan gambar baru sebelum menyetujui tata letaknya. [Dokumentasi inti](core.md) juga merinci berkas keluaran mesin, sedangkan UI menawarkan 3MF saat ekspor. Uji kedua jalur itu secara terpisah.
+[UILayout.swift](../Sources/PangrupaUI/UILayout.swift) dan [AppModel.swift](../Sources/PangrupaUI/AppModel.swift) mempertahankan kanvas di samping kolom kiri, termasuk pada lebar 820 piksel. Di bawah 1.100 piksel, inspektur menggantikan kolom kiri untuk sementara. Periksa tata letak ini pada jendela nyata. [Dokumentasi inti](core.md) merinci berkas keluaran mesin, sedangkan UI menawarkan 3MF saat ekspor. Uji kedua jalur itu secara terpisah.
 
 [Prototipe pada §0.2](migrasi-web-local.md) sudah menunjukkan kecocokan 15.192 segitiga adaptor beserta orientasinya, ukuran 67,5 × 67,5 × 29,8 mm, dan beberapa kasus galat serta pembatalan. Prototipe menguji `MeshRaster` dan WebGPU secara terpisah. Bukti itu belum mencakup peralihan otomatis, impor di aplikasi CAD lain, atau alur lengkap A dan B.
 
@@ -48,7 +42,7 @@ Dalam tabel berikut, nama berkas Swift mengacu pada [UI](../Sources/PangrupaUI/)
 
 | UI lama | B · Local | A · Web | Bukti uji dan pemeriksaan pengganti | Alasan perbedaan |
 |---|---|---|---|---|
-| [Settings](screenshots/settings.png) memuat OpenAI Chat Completions, Responses, Anthropic, ACP, URL API, kunci tersamar, dan model. Pengguna dapat mengembalikan nilai bawaan, menyimpan, atau membatalkan. | Sediakan daftar model dan uji koneksi lewat Swift lokal. Semua panggilan penyedia melalui server B. | Sediakan tiga penyedia HTTP melalui koneksi langsung. Jika CORS atau kebijakan penyedia menghalangi akses, jelaskan pilihan B. | `SettingsForm.swift`, `SettingsTests`, `TransportTests`. Uji URL bawaan dan khusus, autentikasi gagal, simpan, batal, serta tujuan jaringan. Gunakan penyedia simulasi tanpa CORS. | **Baru:** daftar model dan uji koneksi umum. A tidak mencari B otomatis. B tidak beralih ke koneksi langsung dari peramban. |
+| Halaman Settings memuat OpenAI Chat Completions, Responses, Anthropic, ACP, URL API, kunci tersamar, dan model. Pengguna dapat mengembalikan nilai bawaan, menyimpan, atau membatalkan. | Sediakan daftar model dan uji koneksi lewat Swift lokal. Semua panggilan penyedia melalui server B. | Sediakan tiga penyedia HTTP melalui koneksi langsung. Jika CORS atau kebijakan penyedia menghalangi akses, jelaskan pilihan B. | `SettingsForm.swift`, `SettingsTests`, `TransportTests`. Uji URL bawaan dan khusus, autentikasi gagal, simpan, batal, serta tujuan jaringan. Gunakan penyedia simulasi tanpa CORS. | **Baru:** daftar model dan uji koneksi umum. A tidak mencari B otomatis. B tidak beralih ke koneksi langsung dari peramban. |
 | Satu model untuk teks dan gambar secara bawaan. Model gambar terpisah bersifat opsional. `Check metadata` atau `Check agent` memeriksa kemampuan. `Test with image` meminta konfirmasi sebelum mengirim gambar sintetis. | Pertahankan konfigurasi satu atau dua model dan pemeriksaan sesuai penyedia. | Pertahankan pemeriksaan untuk API yang dapat diakses. | `VisionSettingsSheetTests`, `VisionCapabilityTests`. Uji belum diperiksa, didukung, tidak didukung, tidak diketahui, konfigurasi berubah, dan pembatalan tes gambar. | **Setara:** pemeriksaan kemampuan gambar berbeda dari uji koneksi. Jangan mengirim foto pengguna sebagai gambar uji. |
 | Profil ACP berisi nama, perintah, argumen, dan model. Pengguna bisa menambah, memilih, dan menghapusnya tanpa kunci API. | Pilih profil yang telah dikonfigurasi. Jalankan `agy acp --stdio` atau agen generik lewat Swift. Tolak izin alat secara bawaan. | Tanpa kode, menu, koneksi, atau agen ACP. Buka riwayat dan model impor tanpa menghubungi agen. Minta penyedia API untuk pesan baru. | `ACPTests`, `ACPProvider.swift`. Uji agen mati, gambar tidak didukung, batal, dan impor ke A. Periksa isi paket A serta lalu lintas jaringan. | **Platform:** A tidak menjalankan proses agen. **Keputusan:** tetapkan cara aman mengelola profil di B sebelum menutup selisih dengan formulir lama. Halaman tidak boleh mengeksekusi perintah bebas. |
 | Batas bawaan pada formulir: 32.768 token, waktu tunggu 600 detik, 3 putaran perbaikan, waktu total 900 detik, dan STL 20 MB. Pilihan GPU/CPU terpisah. | Simpan dan validasi batas di Swift. Pertahankan pilihan CPU serta preferensi GPU jika tersedia. | Terapkan batas yang sama dan jelaskan batas memori perangkat. Sediakan pilihan raster. | `SettingsSheet.swift`, `Settings.swift`, `InteractionTests`. Ubah tiap nilai, simpan, buka kembali, lalu uji dampaknya. Bedakan batas eksekusi skrip dari waktu tunggu AI. | **Keputusan:** peralihan otomatis wajib. Jika pilihan CPU manual dihapus, catat selisih dan minta persetujuan. |
@@ -78,43 +72,43 @@ Dalam tabel berikut, nama berkas Swift mengacu pada [UI](../Sources/PangrupaUI/)
 
 ## Peta pengujian visual pengganti
 
-Nama berikut mengikuti [skrip pemeriksaan visual](../Packaging/visual-check.sh) dan [data demo](../Sources/pangrupa/DemoSupport.swift). **P** berarti gambar publikasi tersedia, **H** berarti gunakan arsip historis untuk menelusuri interaksi. Seluruh 31 nama dan lima langkah ada di H. Uji keduanya di B dan A, kecuali ACP di A yang memerlukan uji ketiadaan fitur. Jalankan `probe` sebagai pemeriksaan awal klik tema, masukan teks, dan pengaturan. Jangan hitung `probe` atau nama kelompok `smoke` sebagai gambar tambahan.
+Nama berikut mengikuti [skrip pemeriksaan visual](../Packaging/visual-check.sh) dan [data demo](../Sources/pangrupa/DemoSupport.swift). Uji 31 keadaan dan lima langkah berikut di B dan A, kecuali ACP di A yang memerlukan uji ketiadaan fitur. Jalankan `probe` sebagai pemeriksaan awal klik tema, masukan teks, dan pengaturan. Jangan hitung `probe` atau nama kelompok `smoke` sebagai gambar tambahan.
 
-| No. | Keadaan lama | Acuan | Tindakan dan hasil yang harus diperiksa di B dan A |
-|---:|---|:---:|---|
-| 1 | `empty` | P | Buka penyimpanan kosong. Periksa tiga saran, kanvas kosong, dan ketiadaan ekspor aktif. |
-| 2 | `chat` | P | Buka nakas. Periksa percakapan, kode, model, dan ukuran pada inspektur. |
-| 3 | `light` | P | Mulai dalam tema terang. Cocokkan dengan `chat` pada proyek yang sama. |
-| 4 | `running` | P | Tahan pekerjaan pada tahap membangun. Periksa waktu berjalan, pesan sementara, dan Stop. |
-| 5 | `model` | P | Buka menu ekspor di atas model. Pastikan dimensi dan daftar format terlihat. |
-| 6 | `guides` | P | Buka adaptor dengan lima panduan. Cocokkan ukuran dan posisi garis. |
-| 7 | `guides-off` | H | Klik Guides pada model berpanduan. Pastikan semua anotasi hilang dan benda tetap terlihat. |
-| 8 | `guides-dark` | H | Ganti ke tema gelap saat panduan aktif. Baca label dan periksa kontras garis. |
-| 9 | `dark` | P | Muat proyek dalam tema gelap. Periksa teks, kontrol, dan kontur benda. |
-| 10 | `settings` | P | Buka pengaturan. Periksa penyedia, batas, pilihan renderer, lokasi penyimpanan, dan fokus. |
-| 11 | `acp` | P | B: pilih profil agen. A: pastikan opsi tidak ada dan riwayat impor dapat dibaca tanpa koneksi agen. |
-| 12 | `error` | P | Picu kegagalan skrip. Buka rincian, periksa model sebelumnya, lalu gunakan Retry. |
-| 13 | `repaired` | P | Simulasikan skrip gagal lalu terkoreksi. Periksa catatan perbaikan dan model baru. |
-| 14 | `attach` | H | Siapkan foto dan STL. Periksa nama, ukuran, miniatur, dan penghapusan masing-masing. |
-| 15 | `photo` | P | Bandingkan miniatur di draf dan di pesan terkirim. |
-| 16 | `busy` | P | Kirim saat sesi masih aktif. Pastikan ada pemberitahuan, draf utuh, dan hanya satu pekerjaan. |
-| 17 | `saved` | P | Periksa konfirmasi Saved di bagian bawah pengaturan. |
-| 18 | `1024` | P | Buka pada 1.024 × 720. Uji akses percakapan, kanvas, dan inspektur bergantian sesuai kode sekarang. |
-| 19 | `wide1100` | P | Buka pada 1.100 × 760. Pastikan inspektur dan kolom kiri dapat tampil bersamaan. |
-| 20 | `shrink` | H | Kecilkan jendela lebar ke 1.100 × 760. Bandingkan dengan peluncuran langsung memakai proyek yang sama. |
-| 21 | `i-theme` | H | Klik tombol tema. Pastikan model, draf, dan pilihan tetap ada. |
-| 22 | `i-typed` | H | Klik kolom dan ketik. Periksa teks dan tombol Send aktif. |
-| 23 | `i-send` | H | Klik Send. Pastikan draf terkonsumsi tepat sekali dan status berubah. |
-| 24 | `i-suggestion` | H | Klik saran pertama. Pastikan kolom terisi tanpa pengiriman. |
-| 25 | `i-copy` | H | Klik Copy. Periksa isi papan klip dan konfirmasi Copied. |
-| 26 | `i-dock` | H | Klik kontrol bilah alat berdasarkan namanya. Uji Edges dan Guides secara terpisah pada model yang mendukungnya. |
-| 27 | `i-export` | H | Klik Export, periksa menu, lalu unduh dan buka satu berkas. |
-| 28 | `i-new` | H | Klik New. Periksa sesi baru, percakapan terbuka, dan alat kamera kembali ke posisi awal. |
-| 29 | `i-saved` | H | Buka pengaturan dan klik Save. Tunggu Saved, penutupan otomatis, lalu periksa nilai tersimpan. |
-| 30 | `i-cancel` | H | Ubah pengaturan lalu klik Cancel. Periksa nilai lama, percakapan, dan fokus draf. |
-| 31 | `narrow` | P | Ubah ukuran ke 820 × 900. Uji pergantian panel tanpa menutupi kanvas atau memotong tombol. |
+| No. | Keadaan lama | Tindakan dan hasil yang harus diperiksa di B dan A |
+|---:|---|---|
+| 1 | `empty` | Buka penyimpanan kosong. Periksa tiga saran, kanvas kosong, dan ketiadaan ekspor aktif. |
+| 2 | `chat` | Buka nakas. Periksa percakapan, kode, model, dan ukuran pada inspektur. |
+| 3 | `light` | Mulai dalam tema terang. Cocokkan dengan `chat` pada proyek yang sama. |
+| 4 | `running` | Tahan pekerjaan pada tahap membangun. Periksa waktu berjalan, pesan sementara, dan Stop. |
+| 5 | `model` | Buka menu ekspor di atas model. Pastikan dimensi dan daftar format terlihat. |
+| 6 | `guides` | Buka adaptor dengan lima panduan. Cocokkan ukuran dan posisi garis. |
+| 7 | `guides-off` | Klik Guides pada model berpanduan. Pastikan semua anotasi hilang dan benda tetap terlihat. |
+| 8 | `guides-dark` | Ganti ke tema gelap saat panduan aktif. Baca label dan periksa kontras garis. |
+| 9 | `dark` | Muat proyek dalam tema gelap. Periksa teks, kontrol, dan kontur benda. |
+| 10 | `settings` | Buka pengaturan. Periksa penyedia, batas, pilihan renderer, lokasi penyimpanan, dan fokus. |
+| 11 | `acp` | B: pilih profil agen. A: pastikan opsi tidak ada dan riwayat impor dapat dibaca tanpa koneksi agen. |
+| 12 | `error` | Picu kegagalan skrip. Buka rincian, periksa model sebelumnya, lalu gunakan Retry. |
+| 13 | `repaired` | Simulasikan skrip gagal lalu terkoreksi. Periksa catatan perbaikan dan model baru. |
+| 14 | `attach` | Siapkan foto dan STL. Periksa nama, ukuran, miniatur, dan penghapusan masing-masing. |
+| 15 | `photo` | Bandingkan miniatur di draf dan di pesan terkirim. |
+| 16 | `busy` | Kirim saat sesi masih aktif. Pastikan ada pemberitahuan, draf utuh, dan hanya satu pekerjaan. |
+| 17 | `saved` | Periksa konfirmasi Saved di bagian bawah pengaturan. |
+| 18 | `1024` | Buka pada 1.024 × 720. Uji akses percakapan, kanvas, dan inspektur bergantian sesuai kode sekarang. |
+| 19 | `wide1100` | Buka pada 1.100 × 760. Pastikan inspektur dan kolom kiri dapat tampil bersamaan. |
+| 20 | `shrink` | Kecilkan jendela lebar ke 1.100 × 760. Bandingkan dengan peluncuran langsung memakai proyek yang sama. |
+| 21 | `i-theme` | Klik tombol tema. Pastikan model, draf, dan pilihan tetap ada. |
+| 22 | `i-typed` | Klik kolom dan ketik. Periksa teks dan tombol Send aktif. |
+| 23 | `i-send` | Klik Send. Pastikan draf terkonsumsi tepat sekali dan status berubah. |
+| 24 | `i-suggestion` | Klik saran pertama. Pastikan kolom terisi tanpa pengiriman. |
+| 25 | `i-copy` | Klik Copy. Periksa isi papan klip dan konfirmasi Copied. |
+| 26 | `i-dock` | Klik kontrol bilah alat berdasarkan namanya. Uji Edges dan Guides secara terpisah pada model yang mendukungnya. |
+| 27 | `i-export` | Klik Export, periksa menu, lalu unduh dan buka satu berkas. |
+| 28 | `i-new` | Klik New. Periksa sesi baru, percakapan terbuka, dan alat kamera kembali ke posisi awal. |
+| 29 | `i-saved` | Buka pengaturan dan klik Save. Tunggu Saved, penutupan otomatis, lalu periksa nilai tersimpan. |
+| 30 | `i-cancel` | Ubah pengaturan lalu klik Cancel. Periksa nilai lama, percakapan, dan fokus draf. |
+| 31 | `narrow` | Ubah ukuran ke 820 × 900. Uji pergantian panel tanpa menutupi kanvas atau memotong tombol. |
 
-**Lima langkah dalam satu sesi.** Mulai dari `chat` dengan penyedia simulasi. Skrip sekarang memakai `a rounded name tag`, sedangkan gambar historis menunjukkan kubus 30 mm. Gunakan masukan dan hasil dari versi contoh yang sama. Jangan menggabungkan gambar dari sesi berbeda untuk menyatakan alur berhasil.
+**Lima langkah dalam satu sesi.** Mulai dari `chat` dengan penyedia simulasi. Gunakan masukan dan hasil dari versi contoh yang sama. Jangan menggabungkan gambar dari sesi berbeda untuk menyatakan alur berhasil.
 
 | Langkah | Tindakan | Bukti yang harus direkam di masing-masing mode |
 |---|---|---|
@@ -124,6 +118,6 @@ Nama berikut mengikuti [skrip pemeriksaan visual](../Packaging/visual-check.sh) 
 | `smoke-4-settings` | Buka pengaturan dari navigator. | Dialog menerima fokus dan tidak mengubah proyek. |
 | `smoke-5-saved` | Klik Save. | Saved muncul, dialog tertutup, dan nilai tetap ada saat dibuka kembali. |
 
-Untuk uji penerimaan, cocokkan ukuran jendela, tema, proyek, dan tahap pekerjaan. Tinjau gambar sebagai gambar. Kedipan kursor dan fase indikator dapat berbeda. Pada arsip historis, `guides-off` masih memperlihatkan anotasi. Jangan menganggap nama gambar atau perubahan piksel sebagai bukti bahwa tombol yang dimaksud berfungsi. Periksa keadaan kontrol dan hasil pada kanvas.
+Untuk uji penerimaan, cocokkan ukuran jendela, tema, proyek, dan tahap pekerjaan. Tinjau gambar sebagai gambar. Kedipan kursor dan fase indikator dapat berbeda. Jangan menganggap nama gambar atau perubahan piksel sebagai bukti bahwa tombol yang dimaksud berfungsi. Periksa keadaan kontrol dan hasil pada kanvas.
 
 Catat versi aplikasi, peramban, sistem operasi, jalur GPU atau raster, sumber data, dan hasil aktual tiap kasus. Uji klik, fokus, papan ketik, roda, serta seret di jendela nyata. Pisahkan simulasi dari uji penyedia nyata yang memerlukan izin pengguna. Jika ada kehilangan data, kebocoran kredensial, regresi CAD, atau alur utama yang terputus, tunda peralihan dan pertahankan UI lama sampai hasil kedua mode ditinjau.

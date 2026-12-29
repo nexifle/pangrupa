@@ -1,0 +1,409 @@
+@import 'tailwindcss';
+@custom-variant dark (&:is(.dark *));
+@font-face {
+  font-family: Inter;
+  src: url('../../Sources/PangrupaDesign/Resources/Fonts/Inter-400.ttf');
+  font-weight: 400;
+}
+@font-face {
+  font-family: Inter;
+  src: url('../../Sources/PangrupaDesign/Resources/Fonts/Inter-500.ttf');
+  font-weight: 500;
+}
+@font-face {
+  font-family: Inter;
+  src: url('../../Sources/PangrupaDesign/Resources/Fonts/Inter-600.ttf');
+  font-weight: 600;
+}
+@font-face {
+  font-family: Inter;
+  src: url('../../Sources/PangrupaDesign/Resources/Fonts/Inter-700.ttf');
+  font-weight: 700;
+}
+:root {
+  --background: #fffdfd;
+  --foreground: #493628;
+  --card: #ffffff92;
+  --card-foreground: #493628;
+  --popover: #f8f6f5b8;
+  --popover-foreground: #493628;
+  --primary: #493628;
+  --primary-foreground: #efeced;
+  --secondary: #4936280b;
+  --secondary-foreground: #493628;
+  --muted: #4936280b;
+  --muted-foreground: #78665b;
+  --editor: #493628;
+  --editor-foreground: #efeced;
+  --accent: #493628;
+  --accent-foreground: #efeced;
+  --destructive: #9e331f;
+  --destructive-foreground: #efeced;
+  --border: #49362817;
+  --input: #49362820;
+  --ring: #ab886d;
+  --sidebar: #f5f1ef;
+  --sidebar-foreground: #493628;
+  --sidebar-muted: #78665b;
+  --sidebar-primary: #493628;
+  --sidebar-primary-foreground: #efeced;
+  --sidebar-accent: #4936281a;
+  --sidebar-accent-foreground: #493628;
+  --sidebar-border: #49362817;
+  --sidebar-ring: #ab886d;
+  --available: #ab886d;
+  --overlay: #49362838;
+  --track: #49362812;
+  --clay: #ab886d;
+  --clay-foreground: #493628;
+  --viewport-grid: #4936280e;
+  --viewport-material: #e5c7b0;
+  --viewport-selection: #d89962;
+  --viewport-edge: #493628;
+  --viewport-shadow: #49362842;
+  --radius: 0.5rem;
+  --glass-travel: 210ms;
+  --glass-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --glass-light: #fff;
+  --glass-low: #bda59077;
+  --glass-glint: #fff9;
+  --glass-shadow: #4936281c;
+  --glass-selection: #4936281e;
+  --glass-pane: #f5f1efa8;
+  --glass-bar: #fffdfd88;
+  --glass-pill: #fff9;
+  --glass-float: #f8f6f5c9;
+}
+.dark {
+  color-scheme: dark;
+  --background: #1a1818;
+  --foreground: #e4e0e1;
+  --card: #ffffff0b;
+  --card-foreground: #e4e0e1;
+  --editor: #262221;
+  --editor-foreground: #e4e0e1;
+  --popover: #292625eb;
+  --popover-foreground: #e4e0e1;
+  --primary: #d6c0b3;
+  --primary-foreground: #493628;
+  --secondary: #ffffff09;
+  --secondary-foreground: #e4e0e1;
+  --muted: #ffffff09;
+  --muted-foreground: #c1aea1;
+  --accent: #d6c0b3;
+  --accent-foreground: #493628;
+  --destructive: #ffa889;
+  --destructive-foreground: #493628;
+  --border: #d6c0b32b;
+  --input: #d6c0b32b;
+  --ring: #d6c0b3;
+  --sidebar: #272525;
+  --sidebar-foreground: #efeced;
+  --sidebar-muted: #c1aea1;
+  --sidebar-primary: #d6c0b3;
+  --sidebar-primary-foreground: #493628;
+  --sidebar-accent: #413d3c;
+  --sidebar-accent-foreground: #efeced;
+  --sidebar-border: #d6c0b32b;
+  --sidebar-ring: #ab886d;
+  --track: #534740;
+  --overlay: #120d0a60;
+  --viewport-grid: #d6c0b30e;
+  --viewport-edge: #e4e0e1;
+  --viewport-shadow: #000;
+  --glass-light: #ffffff61;
+  --glass-low: #e6c8b443;
+  --glass-glint: #ffffff19;
+  --glass-shadow: #0005;
+  --glass-selection: #ffffff29;
+  --glass-pane: #272525b8;
+  --glass-bar: #1a1818af;
+  --glass-pill: #353130ac;
+  --glass-float: #292625d4;
+}
+:root,
+.dark {
+  --glass-inner: inset 0 1px 1px var(--glass-light), inset 0 -1px 1px var(--glass-low);
+  --glass-lift:
+    var(--glass-inner), inset 1px 0 1px var(--border), inset -1px 0 1px var(--border),
+    0 2px 4px var(--glass-shadow), 0 5px 16px var(--glass-shadow);
+}
+@theme inline {
+  --color-selection: var(--sidebar-accent);
+  --color-editor: var(--editor);
+  --color-editor-foreground: var(--editor-foreground);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-available: var(--available);
+  --color-overlay: var(--overlay);
+  --color-track: var(--track);
+  --color-clay: var(--clay);
+  --color-clay-foreground: var(--clay-foreground);
+  --color-page: var(--background);
+  --color-ink: var(--foreground);
+  --color-panel: var(--card);
+  --color-line: var(--border);
+  --color-danger: var(--destructive);
+  --color-inset: var(--secondary);
+  --color-rail: var(--sidebar);
+  --color-rail-ink: var(--sidebar-foreground);
+  --color-on-accent: var(--accent-foreground);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-pane: calc(var(--radius) + 6px);
+}
+@theme {
+  --font-sans: Inter, sans-serif;
+  --text-caption: 0.6875rem;
+  --text-ui: 0.8125rem;
+  --text-brand: 0.9375rem;
+  --text-heading: 1rem;
+  --shadow-sheet: 0 16px 48px #211e1e26;
+  --spacing-dialog: 51.25rem;
+  --max-width-dialog: 96vw;
+  --max-height-dialog: 94dvh;
+  --spacing-header: 3.625rem;
+  --spacing-sidebar: clamp(20rem, 23vw, 22.25rem);
+  --spacing-navigator: min(40dvh, 22.75rem);
+  --spacing-inspector: 17.5rem;
+  --spacing-compact: 1.875rem;
+  --spacing-sheet: 40.75rem;
+  --breakpoint-wide: 68.75rem;
+  --breakpoint-split: 51.25rem;
+}
+@layer base {
+  body {
+    @apply bg-page text-ink text-sm leading-snug;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--ring) transparent;
+  }
+  button:not(:disabled),
+  summary,
+  a {
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.45;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: inherit;
+    opacity: 0.67;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      transition: none !important;
+    }
+  }
+}
+@layer components {
+  .action {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 min-h-9 text-ui font-semibold bg-panel text-ink border border-line enabled:hover:bg-clay/20;
+  }
+  .primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 min-h-9 text-sm font-semibold bg-accent text-on-accent enabled:hover:opacity-90;
+  }
+  .label {
+    @apply text-muted-foreground text-ui font-bold;
+  }
+  .field {
+    @apply rounded-md bg-card border border-line h-8 px-2 font-normal text-ui w-full;
+  }
+  .tile {
+    @apply bg-inset rounded-xl p-3;
+  }
+  /* Extend only beneath in-flow panels. Overlay panels already cover live content. */
+  .workspace {
+    --top-extension: var(--spacing-header);
+  }
+  @media (width >= 51.25rem) {
+    .workspace:has(> .pane:not(.inspector)) {
+      --left-extension: var(--spacing-sidebar);
+    }
+  }
+  @media (51.25rem <= width < 68.75rem) {
+    .workspace:has(> .inspector) {
+      --left-extension: var(--spacing-sidebar);
+    }
+  }
+  @media (width >= 68.75rem) {
+    .workspace:has(> .inspector) {
+      --right-extension: var(--spacing-inspector);
+    }
+  }
+  .pane {
+    @apply relative z-10 text-ui;
+    --tint: var(--glass-pane);
+  }
+  .model-header {
+    @apply relative z-10;
+    --tint: var(--glass-bar);
+  }
+  .capsule {
+    @apply relative inline-flex shrink-0 items-center rounded-full p-1;
+  }
+  .capsule,
+  .glass-search {
+    --tint: var(--glass-pill);
+    box-shadow: var(--glass-lift);
+  }
+  .glass-search {
+    box-shadow:
+      var(--glass-inner),
+      0 1px 5px var(--glass-shadow);
+  }
+  .sheet,
+  .glass-menu {
+    --tint: var(--glass-float);
+    box-shadow:
+      var(--glass-inner),
+      0 1px 4px var(--glass-shadow),
+      var(--shadow-sheet);
+  }
+  .pane,
+  .model-header,
+  .capsule,
+  .glass-search,
+  .sheet,
+  .glass-menu {
+    background-color: var(--sidebar);
+  }
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .pane,
+    .model-header,
+    .capsule,
+    .glass-search,
+    .sheet,
+    .glass-menu {
+      background-color: var(--tint);
+      -webkit-backdrop-filter: var(--filter);
+      backdrop-filter: var(--filter);
+    }
+    .pane,
+    .model-header,
+    .sheet {
+      --filter: blur(32px) saturate(145%);
+    }
+    .capsule,
+    .glass-menu {
+      --filter: blur(14px) saturate(160%);
+    }
+    /* Controls sharing a diffuse parent borrow its backdrop, never filter it twice. */
+    :is(.pane, .model-header, .sheet) :is(.capsule, .glass-search) {
+      --filter: none;
+    }
+  }
+  .tool {
+    @apply relative grid size-compact shrink-0 place-items-center rounded-full hover:bg-selection;
+  }
+  .tool[aria-pressed='true'],
+  .tool[data-active],
+  button.capsule[aria-expanded='true'] {
+    background-color: var(--glass-selection);
+    box-shadow: var(--glass-inner);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    :is(.capsule:not(:disabled), .glass-search):hover {
+      background-image: radial-gradient(
+        ellipse 48px 28px at var(--glint, center),
+        var(--glass-glint),
+        transparent
+      );
+    }
+  }
+  :is(button.tool, a.tool, .glass-button, button.capsule):not(:disabled):active {
+    background-color: var(--glass-selection);
+    box-shadow: var(--glass-inner);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :is(button.tool, a.tool, .glass-button, button.capsule):not(:focus-visible) {
+      transition: scale 140ms var(--glass-ease);
+      &:not(:disabled):active {
+        scale: 0.94;
+        transition-duration: 90ms;
+      }
+    }
+    .glass-menu {
+      transform-origin: var(--transform-origin, top center);
+      transition:
+        transform var(--glass-travel) var(--glass-ease),
+        opacity 120ms ease-out;
+      &[data-starting-style],
+      &[data-ending-style] {
+        transform: scale(0.92);
+        opacity: 0;
+      }
+      &[data-ending-style] {
+        pointer-events: none;
+        transition-duration: 100ms;
+      }
+      &:has(:focus-visible),
+      &:focus-visible {
+        transition: none;
+      }
+    }
+    .switch:not(:focus-visible) .switch-thumb {
+      transition: translate var(--glass-travel) var(--glass-ease);
+    }
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+    .workspace {
+      --top-extension: 0px;
+    }
+    .pane,
+    .model-header,
+    .capsule,
+    .glass-search,
+    .sheet,
+    .glass-menu {
+      --filter: none;
+      background: var(--sidebar);
+      box-shadow: none;
+      outline: 1px solid var(--ring);
+    }
+    :is(.capsule:not(:disabled), .glass-search):hover {
+      background-image: none;
+    }
+  }
+  .switch {
+    @apply relative inline-block h-5 w-9 cursor-pointer rounded-full bg-foreground/40 data-checked:bg-clay;
+  }
+  .switch-thumb {
+    @apply absolute top-0.5 left-0.5 size-4 rounded-full bg-background shadow-sm data-checked:translate-x-4;
+  }
+  .sheet {
+    @apply fixed inset-0 z-50 m-auto max-h-dialog w-dialog max-w-dialog overflow-y-auto rounded-pane text-ui text-popover-foreground;
+  }
+}

@@ -1,0 +1,51 @@
+import { test as base, expect, type Page } from '@playwright/test'
+import { spawn } from 'node:child_process'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+export { expect }
+export const test = base.extend<{ localURL: string }>({
+  localURL: async ({}, use) => {
+    const dir = await mkdtemp(join(homedir(), '.pangrupa-web-test-'))
+    const launch = join(dir, 'launch')
+    const proc = spawn(
+      process.env.PANGRUPA_TEST_BINARY ??
+        process.env.PANGRUPA_DEV_BINARY ??
+        resolve('../.build/debug/pangrupa-local'),
+      [
+        'serve',
+        ...(process.env.PANGRUPA_TEST_BINARY ? [] : ['--assets', resolve('dist/local')]),
+        '--no-open',
+        '--data-dir',
+        join(dir, 'data'),
+        '--launch-file',
+        launch,
+      ],
+      { stdio: 'inherit' },
+    )
+    const exited = new Promise<void>((done) => proc.once('exit', () => done()))
+    try {
+      await expect
+        .poll(async () => Boolean((await readFile(launch, 'utf8').catch(() => '')).trim()))
+        .toBe(true)
+      await use((await readFile(launch, 'utf8')).trim())
+    } finally {
+      proc.kill()
+      await exited
+      await rm(dir, { recursive: true, force: true })
+    }
+  },
+  page: async ({ page, localURL }, use) => {
+    await page.goto(localURL)
+    await expect(page.getByLabel('Part name')).toBeVisible()
+    await use(page)
+  },
+})
+export async function build(page: Page, script = 'let part = Box(40, 30, 20)') {
+  if (!(await page.getByRole('dialog').isVisible()))
+    await page.getByRole('button', { name: 'Edit script', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Script', exact: true }).fill(script)
+  await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await expect(page.getByTestId('dimensions')).toBeVisible()
+}

@@ -1,0 +1,195 @@
+import Foundation
+import Hummingbird
+import HummingbirdWebSocket
+
+actor Events {
+    private struct Event: Encodable { let jobId, state: String }
+    private var subscribers: [UUID: AsyncStream<String>.Continuation] = [:]
+
+    func subscribe() -> AsyncStream<String> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(64))
+        continuation.onTermination = { _ in Task { await self.remove(id) } }
+        subscribers[id] = continuation
+        return stream
+    }
+
+    private func remove(_ id: UUID) { subscribers[id] = nil }
+
+    func send(_ jobId: String, _ state: String) {
+        guard let data = try? JSONEncoder().encode(Event(jobId: jobId, state: state)) else { return }
+        let text = String(decoding: data, as: UTF8.self)
+        for subscriber in subscribers.values { subscriber.yield(text) }
+    }
+}
+
+actor Session {
+    static func token() -> String {
+        var random = SystemRandomNumberGenerator()
+        return (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &random)) }.joined()
+    }
+
+    nonisolated let host: String
+    nonisolated var origin: String { "http://" + host }
+    private var launch: String?
+    private let deadline = ContinuousClock.now + .seconds(300)
+    private let cookie: String
+    private let csrf = token()
+
+    init(port: Int, code: String) {
+        host = "127.0.0.1:\(port)"
+        launch = code
+        cookie = "pangrupa_\(port)=\(Self.token())"
+    }
+
+    nonisolated func checkOrigin(_ head: HTTPRequest, required: Bool) throws {
+        let source = head.headerFields[.origin]
+        guard head.authority == host, head.headerFields[.init("Host")!] == nil,
+              source == origin || (!required && source == nil),
+              head.headerFields[.init("Sec-Fetch-Site")!] != "cross-site" else { throw Failure.forbidden }
+    }
+
+    func authenticate(_ head: HTTPRequest, websocket: Bool = false) throws -> String {
+        let mutation = head.method != .get
+        try checkOrigin(head, required: mutation || websocket)
+        let cookies = head.headerFields[.cookie]?.split(separator: ";") ?? []
+        guard launch == nil, cookies.contains(where: { $0.trimmingCharacters(in: .whitespaces) == cookie }),
+              !mutation || head.headerFields[.init("X-CSRF-Token")!] == csrf else { throw Failure.forbidden }
+        return csrf
+    }
+
+    func redeem(_ code: String) throws -> (cookie: String, csrf: String) {
+        guard launch == code, ContinuousClock.now < deadline else { throw Failure.forbidden }
+        launch = nil
+        return (cookie + "; Path=/api/v1; HttpOnly; SameSite=Strict", csrf)
+    }
+}
+
+struct API: Sendable {
+    let session: Session
+    let projects: Projects
+    let providers: Providers
+    let models = Models()
+    let events = Events()
+    let assets: [String: Data]
+
+    private func bytes(_ data: Data, _ type: String, status: HTTPResponse.Status = .ok) -> Response {
+        Response(status: status, headers: [.contentType: type, .cacheControl: "no-store", .xContentTypeOptions: "nosniff"],
+                 body: .init(byteBuffer: ByteBuffer(bytes: data)))
+    }
+
+    private func json<T: Encodable>(_ value: T, status: HTTPResponse.Status = .ok) throws -> Response {
+        bytes(try JSONEncoder().encode(value), "application/json", status: status)
+    }
+
+    private func decode<T: Decodable>(_ request: Request, _ type: T.Type) async throws -> T {
+        guard request.headers[.contentType]?.split(separator: ";").first == "application/json" else { throw Failure.invalid }
+        let body: ByteBuffer
+        do { body = try await request.body.collect(upTo: 512_000) }
+        catch { throw Failure("too_large", "The request exceeds 512,000 bytes.") }
+        do { return try JSONDecoder().decode(T.self, from: Data(body.readableBytesView)) }
+        catch { throw Failure.invalid }
+    }
+
+    private func asset(_ path: String) throws -> Response {
+        let file = path == "/" ? "index.html" : String(path.dropFirst())
+        let types = ["html": "text/html; charset=utf-8", "js": "text/javascript", "css": "text/css",
+                     "svg": "image/svg+xml", "png": "image/png", "ttf": "font/ttf", "woff2": "font/woff2",
+                     "ico": "image/x-icon", "txt": "text/plain", "wgsl": "text/plain"]
+        guard let data = assets[file], let type = types[(file as NSString).pathExtension.lowercased()] else {
+            throw Failure.missing
+        }
+        var response = bytes(data, type)
+        response.headers[.contentSecurityPolicy] = "default-src 'self'; connect-src 'self' ws://\(session.host); script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        response.headers[.init("Referrer-Policy")!] = "no-referrer"
+        return response
+    }
+
+    func handle(_ request: Request) async -> Response {
+        do { return try await route(request) }
+        catch {
+            let failure = error as? Failure ?? .storage
+            let status: HTTPResponse.Status
+            switch failure.code {
+            case "not_found": status = .notFound
+            case "forbidden": status = .forbidden
+            case "conflict": status = .conflict
+            case "storage": status = .internalServerError
+            case "busy": status = .tooManyRequests
+            case "too_large": status = .init(code: 413)
+            case "timeout": status = .gatewayTimeout
+            case "script", "cad", "mesh_size", "coordinate": status = .init(code: 422)
+            default: status = .badRequest
+            }
+            return (try? json(failure, status: status)) ?? Response(status: .internalServerError)
+        }
+    }
+
+    private func route(_ request: Request) async throws -> Response {
+        let post = request.method == .post
+        let path = request.uri.path
+        try session.checkOrigin(request.head, required: post)
+        guard path.hasPrefix("/api/v1/") else {
+            guard !post else { throw Failure.missing }
+            return try asset(path)
+        }
+        if path == "/api/v1/session", post {
+            struct Code: Decodable { let code: String }
+            let result = try await session.redeem(decode(request, Code.self).code)
+            var response = try json(["csrf": result.csrf])
+            response.headers[.setCookie] = result.cookie
+            return response
+        }
+        let csrf = try await session.authenticate(request.head)
+        switch (post, path) {
+        case (false, "/api/v1/session"): return try json(["csrf": csrf])
+        case (false, "/api/v1/projects"): return try await json(projects.all())
+        case (true, "/api/v1/projects"): return try await json(projects.save(decode(request, Save.self)))
+        case (true, "/api/v1/build"): return try await json(models.build(decode(request, BuildCommand.self), events: events))
+        case (false, "/api/v1/provider"): return try await json(providers.status())
+        case (true, "/api/v1/provider"): return try await json(providers.save(decode(request, ProviderInput.self)))
+        case (true, "/api/v1/provider/test"):
+            try await providers.test(decode(request, ProviderInput.self))
+            return try json(["ok": true])
+        default: break
+        }
+        let route = path.split(separator: "/").map(String.init)
+        if !post, route.count == 4, route[2] == "projects" { return try await json(projects.get(route[3])) }
+        guard route.count == 5, route[2] == "models" else { throw Failure.missing }
+        switch (post, route[4]) {
+        case (false, "mesh"): return try await bytes(models.get(route[3]).mesh, "application/octet-stream")
+        case (false, "stl"):
+            var response = try await bytes(models.get(route[3]).stl, "model/stl")
+            response.headers[.contentDisposition] = "attachment; filename=part.stl"
+            return response
+        case (true, "raster"): return try await bytes(models.render(route[3], camera: decode(request, Raster.self)), "image/png")
+        default: throw Failure.missing
+        }
+    }
+
+    func serve(port: Int, ready: @escaping @Sendable () -> Void) async throws {
+        let router = Router()
+        router.get("/") { request, _ in await handle(request) }
+        router.get("/**") { request, _ in await handle(request) }
+        router.get("/api/v1/**") { request, _ in await handle(request) }
+        router.post("/api/v1/**") { request, _ in await handle(request) }
+        let app = Application(
+            router: router,
+            server: .http1WebSocketUpgrade { head, _, _ in
+                guard head.method == .get, head.path == "/api/v1/events",
+                      (try? await session.authenticate(head, websocket: true)) != nil else { return .dontUpgrade }
+                return .upgrade([:]) { inbound, outbound, _ in
+                    let stream = await events.subscribe()
+                    try await withThrowingTaskGroup(of: Void.self) { group in
+                        group.addTask { for try await _ in inbound {} }
+                        group.addTask { for await text in stream { try await outbound.write(.text(text)) } }
+                        defer { group.cancelAll() }
+                        try await group.next()
+                    }
+                }
+            },
+            configuration: .init(address: .hostname("127.0.0.1", port: port)),
+            onServerRunning: { _ in ready() })
+        try await app.runService()
+    }
+}
