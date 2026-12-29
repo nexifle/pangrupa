@@ -28,6 +28,7 @@ import GtkBackend
 @MainActor
 private final class DisclosureMotion {
     typealias Widget = UnsafeMutablePointer<GtkWidget>
+    private static let reducedEase = CubicBezier(0.25, 0.1, 0.25, 1)
     private var start: Int?
     private var tickID: UInt32 = 0
     private var before: OpaquePointer?
@@ -36,6 +37,7 @@ private final class DisclosureMotion {
     private var oldBottom = 0.0
     private var newBottom = 0.0
     private var bulk = false
+    private var reduced = false
     private var scrollOffset = 0.0
     private var picture: Widget?
     private weak var model: AppModel?
@@ -56,7 +58,8 @@ private final class DisclosureMotion {
             gtk_widget_get_ancestor(scroll, gtk_fixed_get_type()) == parent
         else { return }
         let object = UnsafeMutableRawPointer(scroll).assumingMemoryBound(to: CGtk.GObject.self)
-        let triggered = PointerMotion.consume(model)
+        let mode = PointerMotion.consumeMode(model)
+        let triggered = mode.animates
         let motion: DisclosureMotion
         if let data = g_object_get_data(object, "pangrupa-transition") {
             motion = Unmanaged<DisclosureMotion>.fromOpaque(data).takeUnretainedValue()
@@ -80,6 +83,7 @@ private final class DisclosureMotion {
                 Unmanaged.passUnretained(motion).toOpaque(), nil, GConnectFlags(rawValue: 0))
         }
         motion.model = model
+        motion.reduced = (mode == .reduced) || PointerMotion.isReduced(model: model, widget: widget)
         motion.sessionID = model.currentSessionID
         motion.partID = model.model?.id
         // Show All requests a scroll restoration before committing its rows.
@@ -162,7 +166,7 @@ private final class DisclosureMotion {
             }
         }
         guard let after, let frame = gtk_snapshot_new() else { finish(scroll); return 0 }
-        let progress = Metrics.easeOut.sample(at: t)
+        let progress = (reduced ? Self.reducedEase : Metrics.easeOut).sample(at: t)
         let destination = bottom(section, in: scroll)
         newBottom = (oldBottom + (destination - oldBottom) * progress).rounded()
         func slice(_ image: OpaquePointer, from top: Double, to end: Double, shift: Double = 0) {
@@ -175,9 +179,15 @@ private final class DisclosureMotion {
             gdk_paintable_snapshot(image, frame, width, height)
             gtk_snapshot_pop(frame)
         }
-        // Presets change disjoint groups. Bring the new list in together so
-        // old measurements never appear beneath unrelated new headings.
-        if bulk {
+        // Under reduced motion, crossfade purely with opacity and zero movement.
+        if reduced {
+            gtk_snapshot_push_opacity(frame, 1 - progress)
+            slice(before, from: 0, to: height)
+            gtk_snapshot_pop(frame)
+            gtk_snapshot_push_opacity(frame, progress)
+            slice(after, from: 0, to: height)
+            gtk_snapshot_pop(frame)
+        } else if bulk {
             gtk_snapshot_push_opacity(frame, progress)
             slice(after, from: 0, to: height, shift: (5 * (1 - progress)).rounded())
             gtk_snapshot_pop(frame)

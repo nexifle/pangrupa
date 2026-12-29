@@ -192,7 +192,7 @@ private extension View {
     func shellEntrance(_ model: AppModel, edge: ShellEdge) -> some View {
         #if canImport(Gtk)
         inspect(.onCreate) { (widget: Gtk.Widget) in
-            if PointerMotion.consume(model) {
+            if PointerMotion.consumeMode(model).animates {
                 ShellEntrance.start(widget.widgetPointer, edge: edge)
             }
         }
@@ -221,12 +221,11 @@ private extension View {
     /// Allocate the final width once. GTK composites the whole pane together;
     /// removing it cancels the widget-owned tick and immediately frees its space.
     @MainActor
-    private enum ShellEntrance {
-        static let style: CSSProvider = {
-            let sheet = CSSProvider(priority: FieldSkin.styleProviderPriority)
-            let c = Metrics.easeOut
-            let timing = "\(Metrics.panelFadeDuration)s cubic-bezier(\(c.x1), \(c.y1), \(c.x2), \(c.y2))"
-            sheet.loadCss(from: """
+    enum ShellEntrance {
+        static let css: String = {
+            let timing = FieldSkin.cssTiming(Metrics.panelFadeDuration, Metrics.easeOut)
+            let reducedFade = "\(FieldSkin.cssDuration(Metrics.modalDuration)) ease"
+            return """
                 .pangrupa-pane { transition: opacity \(timing), transform \(timing); }
                 .pangrupa-pane.entering { opacity: 0.65; }
                 .pangrupa-retained.closed { opacity: 0; }
@@ -236,11 +235,27 @@ private extension View {
                 .pangrupa-pane.entering.leading { transform: translateX(-8px); }
                 .pangrupa-pane.entering.trailing { transform: translateX(8px); }
                 .pangrupa-pane.entering.about { transform: translateY(-4px); }
-                """)
+                window.pangrupa-workspace.pangrupa-reduced-motion .pangrupa-pane,
+                window.pangrupa-workspace.pangrupa-reduced-motion .pangrupa-retained.motion {
+                    transition: opacity \(reducedFade);
+                }
+                window.pangrupa-workspace.pangrupa-reduced-motion .pangrupa-pane.entering.leading,
+                window.pangrupa-workspace.pangrupa-reduced-motion .pangrupa-pane.entering.trailing,
+                window.pangrupa-workspace.pangrupa-reduced-motion .pangrupa-pane.entering.about,
+                window.pangrupa-workspace.pangrupa-reduced-motion .pangrupa-retained.closed.leading,
+                window.pangrupa-workspace.pangrupa-reduced-motion .pangrupa-retained.closed.trailing {
+                    transform: none;
+                }
+                """
+        }()
+
+        static let style: CSSProvider = {
+            let sheet = CSSProvider(priority: FieldSkin.styleProviderPriority)
+            sheet.loadCss(from: css)
             return sheet
         }()
 
-        static func bindPanel(_ widget: UnsafeMutablePointer<GtkWidget>, model: AppModel, edge: ShellEdge) {
+        fileprivate static func bindPanel(_ widget: UnsafeMutablePointer<GtkWidget>, model: AppModel, edge: ShellEdge) {
             _ = style
             gtk_widget_add_css_class(widget, "pangrupa-retained")
             gtk_widget_add_css_class(widget, edge.rawValue)
@@ -253,7 +268,7 @@ private extension View {
                     ? model.interaction.leftPanels.wrappedValue.chat
                     : model.inspectorVisible
                 guard visible != shown else { return }
-                if shown != nil, PointerMotion.consume(model) { gtk_widget_add_css_class(widget, "motion") }
+                if shown != nil, PointerMotion.consumeMode(model).animates { gtk_widget_add_css_class(widget, "motion") }
                 else { gtk_widget_remove_css_class(widget, "motion") }
                 shown = visible
                 if !visible, let root = gtk_widget_get_root(widget),
@@ -279,7 +294,7 @@ private extension View {
                 }
             }
         }
-        static func start(_ widget: UnsafeMutablePointer<GtkWidget>, edge: ShellEdge) {
+        fileprivate static func start(_ widget: UnsafeMutablePointer<GtkWidget>, edge: ShellEdge) {
             _ = style
             gtk_widget_add_css_class(widget, "pangrupa-pane")
             gtk_widget_add_css_class(widget, edge.rawValue)

@@ -95,14 +95,38 @@ enum WorkspaceBackdrop {
     }
 }
 
+enum MotionMode: Equatable {
+    /// Pointer-triggered with animations enabled: full spatial + opacity motion.
+    case full
+    /// Pointer-triggered with reduced motion active (`--reduce-motion` or `gtk-enable-animations=false`): opacity fade only, zero movement.
+    case reduced
+    /// Keyboard-triggered or programmatic: instant (0ms).
+    case none
+
+    var animates: Bool { self != .none }
+}
+
 @MainActor
 final class PointerMotion {
     private weak var model: AppModel?
-    private static weak var pending: AppModel?
+    private static weak var pendingModel: AppModel?
+    private static var pendingMode: MotionMode = .none
+
+    static func consumeMode(_ model: AppModel) -> MotionMode {
+        defer {
+            pendingModel = nil
+            pendingMode = .none
+        }
+        guard pendingModel === model else { return .none }
+        return pendingMode
+    }
 
     static func consume(_ model: AppModel) -> Bool {
-        defer { pending = nil }
-        return pending === model && !model.reduceMotion
+        consumeMode(model).animates
+    }
+
+    static func isReduced(model: AppModel, widget: UnsafeMutablePointer<GtkWidget>?) -> Bool {
+        model.reduceMotion || (widget.map { !animationsEnabled($0) } ?? false)
     }
 
     // Observe release before the button action, without claiming the event.
@@ -116,13 +140,17 @@ final class PointerMotion {
                 let trigger = Unmanaged<PointerMotion>.fromOpaque(data).takeUnretainedValue()
                 switch gdk_event_get_event_type(event) {
                 case GDK_BUTTON_RELEASE, GDK_TOUCH_END:
-                    if let model = trigger.model, let widget = gtk_event_controller_get_widget(controller),
-                       PointerMotion.animationsEnabled(widget) {
-                        PointerMotion.pending = model
+                    if let model = trigger.model {
+                        let widget = gtk_event_controller_get_widget(controller)
+                        PointerMotion.pendingModel = model
+                        PointerMotion.pendingMode = PointerMotion.isReduced(model: model, widget: widget) ? .reduced : .full
                     } else {
-                        PointerMotion.pending = nil
+                        PointerMotion.pendingModel = nil
+                        PointerMotion.pendingMode = .none
                     }
-                case GDK_KEY_PRESS, GDK_BUTTON_PRESS: PointerMotion.pending = nil
+                case GDK_KEY_PRESS, GDK_BUTTON_PRESS:
+                    PointerMotion.pendingModel = nil
+                    PointerMotion.pendingMode = .none
                 default: break
                 }
                 return 0
@@ -136,7 +164,7 @@ final class PointerMotion {
         gtk_widget_add_controller(widget, controller)
     }
 
-    private static func animationsEnabled(_ widget: UnsafeMutablePointer<GtkWidget>) -> Bool {
+    static func animationsEnabled(_ widget: UnsafeMutablePointer<GtkWidget>) -> Bool {
         if let settings = gtk_widget_get_settings(widget) {
             var enabled = GValue()
             g_value_init(&enabled, Bool.type)
@@ -177,19 +205,26 @@ private struct PopoverHost<Content: View>: View {
     }
 }
 @MainActor
-private enum NativePopover {
+enum NativePopover {
     static weak var animatedModel: AppModel?
+    static var pendingMode: MotionMode = .none
 
-    private static let style: CSSProvider = {
-        let provider = CSSProvider(priority: FieldSkin.styleProviderPriority)
-        let c = Metrics.easeOut
-        let timing = "\(Metrics.panelFadeDuration)s cubic-bezier(\(c.x1), \(c.y1), \(c.x2), \(c.y2))"
-        provider.loadCss(from: """
+    static let css: String = {
+        let timing = FieldSkin.cssTiming(Metrics.panelFadeDuration, Metrics.easeOut)
+        let reducedFade = "\(FieldSkin.cssDuration(Metrics.panelFadeDuration)) ease"
+        return """
             .pangrupa-menu { opacity: 0; transform: scale(0.95); transform-origin: 50% 0%; }
             .pangrupa-menu.export { transform-origin: 85% 0%; }
             .pangrupa-menu.open { opacity: 1; transform: scale(1); }
             .pangrupa-menu.motion { transition: opacity \(timing), transform \(timing); }
-            """)
+            window.pangrupa-workspace.pangrupa-reduced-motion .pangrupa-menu { transform: none; }
+            window.pangrupa-workspace.pangrupa-reduced-motion .pangrupa-menu.motion { transition: opacity \(reducedFade); }
+            """
+    }()
+
+    private static let style: CSSProvider = {
+        let provider = CSSProvider(priority: FieldSkin.styleProviderPriority)
+        provider.loadCss(from: css)
         return provider
     }()
 
@@ -237,7 +272,7 @@ private enum NativePopover {
         if menu == .export, gtk_widget_has_css_class(target, "export") == 0 {
             gtk_widget_add_css_class(target, "export")
         }
-        if animatedModel === model {
+        if animatedModel === model && pendingMode.animates {
             if gtk_widget_has_css_class(target, "motion") == 0 {
                 gtk_widget_add_css_class(target, "motion")
             }
@@ -273,7 +308,15 @@ private enum NativePopover {
     }
 }
 #else
+enum MotionMode: Equatable {
+    case full
+    case reduced
+    case none
+
+    var animates: Bool { self != .none }
+}
 enum PointerMotion {
+    static func consumeMode(_ model: AppModel) -> MotionMode { .none }
     static func consume(_ model: AppModel) -> Bool { false }
 }
 enum WorkspaceBackdrop {
@@ -284,8 +327,13 @@ enum WorkspaceBackdrop {
 @MainActor
 func toggleViewportPopover(_ menu: InteractionState.DockState.Menu, model: AppModel) {
     #if canImport(Gtk)
-    NativePopover.animatedModel = PointerMotion.consume(model) ? model : nil
-    defer { NativePopover.animatedModel = nil }
+    let mode = PointerMotion.consumeMode(model)
+    NativePopover.pendingMode = mode
+    NativePopover.animatedModel = mode.animates ? model : nil
+    defer {
+        NativePopover.animatedModel = nil
+        NativePopover.pendingMode = .none
+    }
     #endif
     switch menu {
     case .view: model.toggleViewMenu()
