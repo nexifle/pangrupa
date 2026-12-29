@@ -794,6 +794,24 @@ final class MetricsTests: XCTestCase {
         }
     }
 
+    func testDrawerAndDisclosureTokens() {
+        XCTAssertEqual(Metrics.easeInOut, CubicBezier(0.77, 0, 0.175, 1))
+        XCTAssertEqual(Metrics.easeDrawer, CubicBezier(0.32, 0.72, 0, 1))
+        XCTAssertEqual(Metrics.drawerDuration, 0.24)
+        XCTAssertEqual(Metrics.disclosureDuration, 0.22)
+        XCTAssertEqual(Metrics.modalDuration, 0.20)
+        for curve in [Metrics.easeInOut, Metrics.easeDrawer] {
+            XCTAssertEqual(curve.sample(at: 0), 0, accuracy: 1e-9)
+            XCTAssertEqual(curve.sample(at: 1), 1, accuracy: 1e-9)
+            var previous = 0.0
+            for step in 0...20 {
+                let value = curve.sample(at: Double(step) / 20)
+                XCTAssertGreaterThanOrEqual(value, previous)
+                previous = value
+            }
+        }
+    }
+
     func testLayoutWidths() {
         XCTAssertLessThan(Metrics.sidebarMinWidth, Metrics.sidebarMaxWidth)
         XCTAssertLessThan(Metrics.chatPanelMinWidth, Metrics.chatPanelMaxWidth)

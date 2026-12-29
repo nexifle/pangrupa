@@ -370,6 +370,23 @@ final class FieldSkinTests: XCTestCase {
         }
     }
 
+    func testMotionHelpersAndScrollbarTransition() {
+        XCTAssertEqual(FieldSkin.cssBezier(Metrics.easeOut), "cubic-bezier(0.23, 1.0, 0.32, 1.0)")
+        XCTAssertEqual(FieldSkin.cssBezier(Metrics.easeInOut), "cubic-bezier(0.77, 0.0, 0.175, 1.0)")
+        XCTAssertEqual(FieldSkin.cssBezier(Metrics.easeDrawer), "cubic-bezier(0.32, 0.72, 0.0, 1.0)")
+        XCTAssertEqual(FieldSkin.cssDuration(Metrics.colorTransitionDuration), "160ms")
+        XCTAssertEqual(FieldSkin.cssDuration(Metrics.drawerDuration), "240ms")
+        XCTAssertEqual(
+            FieldSkin.cssTiming(Metrics.drawerDuration, Metrics.easeDrawer),
+            "240ms cubic-bezier(0.32, 0.72, 0.0, 1.0)"
+        )
+        for sheet in [light, dark] {
+            let thumb = rule(sheet, "window.pangrupa-workspace scrollbar slider {")
+            XCTAssertTrue(thumb.contains("transition: background-color 160ms ease;"), thumb)
+            XCTAssertFalse(sheet.contains("140ms ease-out"))
+        }
+    }
+
     func testTheLightAndDarkSheetsDiffer() {
         XCTAssertNotEqual(light, dark)
         XCTAssertNotEqual(css(lightColors.text), css(darkColors.text))

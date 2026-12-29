@@ -250,6 +250,10 @@ public enum Metrics {
     /// Background / color transitions on hover and state changes.
     public static let colorTransitionDuration: Double = 0.16
     public static let easeOut = CubicBezier(0.23, 1, 0.32, 1)
+    /// Strong ease-in-out for on-screen movement and morphing (accordions, sliding panels).
+    public static let easeInOut = CubicBezier(0.77, 0, 0.175, 1)
+    /// iOS-like drawer curve for sidebars and sliding panes.
+    public static let easeDrawer = CubicBezier(0.32, 0.72, 0, 1)
     /// How long the "copied" affordance stays up.
     public static let copyFeedbackDuration: Double = 1.2
     /// How long the settings sheet keeps its `Saved` acknowledgement up.
@@ -287,6 +291,12 @@ public enum Metrics {
     public static let riseOffset: Double = 8
     /// The rise-and-fade of an entering pane (settings, a new panel).
     public static let riseDuration: Double = 0.16
+    /// Sidebar / drawer slide duration (240ms, inside the 200–500ms drawer budget).
+    public static let drawerDuration: Double = 0.24
+    /// Accordion / disclosure expand-collapse duration (220ms).
+    public static let disclosureDuration: Double = 0.22
+    /// Centered modal sheet enter/exit duration (200ms, inside the 200–500ms modal budget).
+    public static let modalDuration: Double = 0.20
     /// The typing / running indicator: three dots, one period.
     public static let runningDotCount = 3
     public static let runningDotPeriod: Double = 1.0

@@ -73,6 +73,21 @@ public enum FieldSkin {
         return "\(lengths) \(cssColor(shadow.color))"
     }
 
+    /// Formats a `CubicBezier` token as CSS `cubic-bezier(x1, y1, x2, y2)`.
+    static func cssBezier(_ curve: CubicBezier) -> String {
+        "cubic-bezier(\(curve.x1), \(curve.y1), \(curve.x2), \(curve.y2))"
+    }
+
+    /// Formats a duration in seconds as integer milliseconds for CSS (e.g. `0.16` -> `"160ms"`).
+    static func cssDuration(_ seconds: Double) -> String {
+        "\(Int((seconds * 1000).rounded()))ms"
+    }
+
+    /// Formats a CSS timing shorthand (`"240ms cubic-bezier(0.32, 0.72, 0, 1)"`).
+    static func cssTiming(_ seconds: Double, _ curve: CubicBezier) -> String {
+        "\(cssDuration(seconds)) \(cssBezier(curve))"
+    }
+
     static func css(colors: ThemeColors, isDark: Bool) -> String {
         let ink = cssColor(colors.text)
         let muted = cssColor(colors.muted)
@@ -146,7 +161,7 @@ public enum FieldSkin {
                 border: 5px solid transparent;
                 border-radius: 9px;
                 box-shadow: none;
-                transition: background-color 140ms ease-out;
+                transition: background-color \(cssDuration(Metrics.colorTransitionDuration)) ease;
             }
             window.pangrupa-workspace.pangrupa-reduced-motion scrollbar slider {
                 transition: none;
