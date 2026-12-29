@@ -1,219 +1,117 @@
 # Pangrupa
 
+English | [Bahasa Indonesia](README.id.md)
+
 **Describe a part in plain words. Get a 3D model you can print.**
 
-Pangrupa is a cross-platform desktop app for chat-to-CAD. You write what you
-need — "a cable clip for a 5 mm cable", "a 40 mm hex pen holder, 90 mm tall" —
-a language model answers with a **Pangrupa Modeling Script**, Pangrupa's own
-engine builds the solid and verifies it, and you inspect the result in 3D. When
-it looks right you download the part as **STL**, **STEP**, **GLB** and the
-script itself.
+Pangrupa is a cross-platform desktop application and CLI for chat-to-CAD. You describe what you need (for example, "a cable clip for a 5 mm cable" or "a 40 mm hex pen holder, 90 mm tall"), a language model responds with a parametric **Pangrupa Modeling Script (`.pgs`)**, and Pangrupa builds and verifies the solid in-process using its Swift geometry layer and a vendored **Manifold v3.5.5** CSG kernel (C++17). After inspecting the model in an interactive 3D viewport, you can export **STL**, **3MF**, **STEP**, **GLB**, and the `.pgs` script itself.
 
-Everything runs on your machine in one pure-Swift process: the script
-interpreter, the geometry kernel, the CSG booleans, the STEP/STL/GLB writers,
-the CPU renderer and the mesh analyzer. No CAD suite, no subprocess, no external
-geometry library. The only network traffic is the model provider you configure,
-the ACP agent you point it at, and the reference links you paste.
+Everything executes locally with no external CAD suite and no worker subprocess. Network requests are only sent to the LLM provider you configure, the ACP agent you point it at, or reference links you paste into a prompt.
 
 ## How it works
 
-1. **You describe the part** in the chat panel — dimensions, purpose, and
-   optionally photos, a PDF or reference links, or an existing STL to
-   reverse-engineer.
-2. **The model replies** with a short explanation and exactly one fenced
-   `pgs` code block: a parametric Pangrupa Modeling Script.
-3. **The engine builds it.** The script is statically checked, then executed on
-   the in-process interpreter and geometry kernel; the solid is exported to STL,
-   STEP and GLB. If the script fails, the error goes back to the model and it
-   gets a bounded number of automatic repair rounds.
-4. **You inspect the model** in the 3D viewport — orbit, zoom, dimensions,
-   volume, triangle count, watertight check — then download STL, STEP, GLB or the
-   script, or ask for a change.
+1. **Describe the part.** Write dimensions and purpose in the chat panel, and optionally attach photos, an existing STL to reverse-engineer, or HTML/PDF reference links.
+2. **Generate a parametric script.** The configured model answers with a brief explanation and one fenced `pgs` code block.
+3. **Build and verify in-process.** The script passes a static checker, executes inside the bounded interpreter and Manifold-backed geometry kernel, and exports STL, 3MF, STEP, and GLB. If execution fails, the exact error is returned to the model for a bounded number of automatic repair rounds.
+4. **Inspect and export.** Orbit, pan, and zoom the solid in the 3D viewport, review dimensions, volume, triangle count, watertightness, and printability checks, then export the files you need or ask for revisions.
 
 ## Screenshots
 
-| Chat with a finished turn | The built model and its export panel |
+| Chat with a finished turn | Built model and export panel |
 |---|---|
-| ![Chat with a finished turn](docs/screenshots/chat.png) | ![The built model and its export panel](docs/screenshots/model.png) |
-| **The empty workspace** | **A turn in progress** |
-| ![The empty state](docs/screenshots/empty.png) | ![A turn in progress](docs/screenshots/running.png) |
-| **Precision guides in the viewer** | **Settings** |
-| ![A part with precision guides](docs/screenshots/guides.png) | ![The settings sheet](docs/screenshots/settings.png) |
-| **The ACP provider** | **Narrow window** |
-| ![Settings with the ACP provider selected](docs/screenshots/acp.png) | ![The narrow layout](docs/screenshots/narrow.png) |
+| ![Chat with a finished turn](docs/screenshots/chat.png) | ![Built model and export panel](docs/screenshots/model.png) |
+| **Empty workspace** | **Turn in progress** |
+| ![Empty workspace](docs/screenshots/empty.png) | ![Turn in progress](docs/screenshots/running.png) |
+| **Precision guides in the viewport** | **Settings** |
+| ![Precision guides in the viewport](docs/screenshots/guides.png) | ![Settings sheet](docs/screenshots/settings.png) |
+| **ACP provider** | **Narrow window** |
+| ![Settings with the ACP provider selected](docs/screenshots/acp.png) | ![Narrow layout](docs/screenshots/narrow.png) |
 | **Light theme** | **Dark theme** |
-| ![The light theme](docs/screenshots/light.png) | ![The dark theme](docs/screenshots/dark.png) |
-| **A failed first script, repaired automatically** | **Settings saved** |
-| ![A repaired turn](docs/screenshots/repaired.png) | ![The settings sheet right after Save](docs/screenshots/saved.png) |
+| ![Light theme](docs/screenshots/light.png) | ![Dark theme](docs/screenshots/dark.png) |
+| **Automatic repair after a failed script** | **Settings saved** |
+| ![Repaired turn](docs/screenshots/repaired.png) | ![Settings sheet after saving](docs/screenshots/saved.png) |
 
-All twelve are real captures of the built app taken by
-`Packaging/visual-check.sh` on Linux; the same script produces the full set
-(every state plus the real-interaction frames) into `Packaging/out/visual/`.
+All twelve screenshots are real captures of the built desktop app produced by `Packaging/visual-check.sh` on Linux. The same script outputs the full state and interaction capture set into `Packaging/out/visual/`.
 
 ## Features
 
-- **Chat to CAD.** Parts, conversation and the built model in one window. Each
-  part keeps its whole history, so "make it 10 mm taller" is a one-line message.
-- **A real modelling language.** Box, cylinder, cone, sphere, torus, wedge,
-  rounded rectangles, slots, polygons and regular polygons; extrude, revolve,
-  sweep and thread; union, difference and intersection; translate, rotate,
-  scale, mirror, centre. Millimetres, Z up, parametric variables and functions.
-- **Built-in verification.** Static check before execution, mesh statistics
-  after it: bounding box, volume, area, surface area, body count, watertightness.
-- **Mouse navigation (Linux).** Drag with the left or middle button to orbit,
-  right-drag or Shift-drag to pan, and scroll to zoom. Fit resets the camera.
-  Settings → 3D renderer defaults to GPU (OpenGL 3.3 with up to 4× MSAA).
-  Turn it off for CPU rendering. If OpenGL fails to initialise the viewer
-  switches to CPU automatically. This setting does not affect exports.
-- **Precision guides in the viewer.** `ruler(...)`, `guideBox(...)`,
-  `guideLine(...)` and `dimensions()` draw SketchUp-style dimension lines
-  (extension lines, 45° ticks, a centred label) over the part so you can check
-  the generated size — clay lines with ink labels (espresso in light, sand in
-  dark), so the numbers stay legible in both themes. Guides are display-only and
-  never exported: STL/STEP/GLB are byte-identical with or without them. The
-  viewer dock has a guides toggle.
-- **Automatic repair.** A failed build is sent back to the model with the exact
-  error and rebuilt — up to the number of rounds you allow, inside a turn budget.
-- **STL reverse engineering.** Attach a mesh and Pangrupa analyses it: exact
-  cross-section loops, bounding box, volume, four orthographic views — and asks
-  the model to rebuild it as clean parametric code.
-- **Sending a photo is a chat gesture, not a form.** Click the paperclip and the
-  operating system's own file chooser opens, filtered to images and `.stl` and
-  multi-select; or paste an image with **Ctrl+V**; or drop a file on the window.
-  The composer chip shows the photo itself, and so does the sent bubble. Each
-  photo is normalised to a JPEG with a 1280 px long edge before it is sent, so a
-  12 MP phone snapshot fits the 4 MB ceiling instead of being turned away.
-  Limits: 2 photos and 1 STL per turn, 4 MB per photo, 8 MB across the turn,
-  20 MB per STL. The image reaches every provider the same way — `image_url` on
-  Chat Completions, `input_image` on the Responses API, a base64 `source` on
-  Anthropic, an image block on ACP — and the thumbnail that draws the bubble is
-  never sent to the model.
-- **Photos and datasheets.** Attach photos or paste links (HTML pages and PDFs
-  are read as text) and the model sees them alongside your message.
-- **Four formats out.** Binary STL for slicers, STEP for CAD, glTF binary for
-  viewers, and `.pgs` for the script that made the part.
-- **Four providers, one settings screen.** OpenAI Chat Completions, the OpenAI
-  Responses API, the Anthropic Messages API, or **ACP** — any Agent Client
-  Protocol server, added as an agent profile (command, args, optional model).
-  Pick the provider, set the models; only the API providers need a key.
-- **Headless CLI.** The same engine and the same workspace from a terminal:
-  build a script, run a chat turn, profile an STL, render a PNG.
-- **Local by default.** Your parts, models and settings live in one folder on
-  your machine; nothing is uploaded except the conversation you send.
+- **Chat-to-CAD workspace.** Multi-turn history is kept per part, so follow-ups like "make it 10 mm taller" work in a single message. Long messages wrap cleanly and the composer grows automatically across multiple lines.
+- **Parametric modeling script (`.pgs`).**
+  - Solids: `Box`, `ChamferedBox`, `RoundedBox`, `Cylinder`, `Cone`, `Sphere`, `Torus`, `Wedge`.
+  - 2D profiles: `Rectangle`, `RoundedRectangle`, `Circle`, `Ellipse`, `Slot`, `RegularPolygon`, `Polygon`, with sketch `.filleted(...)` and `.chamfered(...)` operations.
+  - Modeling operations: `extrude`, `revolve`, `sweep`, `thread`, and boolean `+`, `-`, `&` powered by in-process Manifold v3.5.5.
+  - Transforms and queries: `.translated`, `.rotated`, `.scaled`, `.mirrored`, `.baseAtZ`, `.centered`, `.bounds`, `.size`, `.volume`.
+  - Millimetres, Z up, parametric variables, loops, conditionals, and functions.
+- **3D-print toolkit and verification.** Static script validation before execution, post-build mesh metrics (bounding box, volume, surface area, triangle count, body count, watertightness), printability checks in the inspector, and native **3MF** export alongside **STL**, **STEP**, **GLB**, and **`.pgs`**.
+- **Hardware-accelerated 3D viewport.** Uses OpenGL 3.3 / OpenGL ES 3.0 (Wayland) with up to 4x MSAA and automatic fallback to the built-in CPU rasterizer if OpenGL fails to initialize. Supports smooth VSync camera controls (left-drag or middle-drag to orbit, right-drag or Shift-drag to pan, scroll to zoom, Fit to reset).
+- **View styles and projections.** Switch face styles (Shaded, Monochrome, Hidden Line, Wireframe), edge modes (X-Ray, Back Edges), and camera projections (Perspective, Parallel, Two-Point Perspective).
+- **Precision ruler guides.** `ruler(...)`, `guideBox(...)`, `guideLine(...)`, and `dimensions()` draw SketchUp-style dimension guides continuously on the GPU with upright labels and leader lines. Guides are display-only and never written to exported STL, 3MF, STEP, or GLB files.
+- **Automatic repair.** Build failures send the exact error back to the model and re-run within your configured repair rounds and turn budget.
+- **STL reverse engineering.** Attach an existing STL (up to 20 MB) for local analysis: exact cross-section loops, bounding box, volume, and four orthographic views handed to the model so it can rebuild the part parametrically.
+- **Multimodal context.** Attach photos via the file picker, `Ctrl+V`, or drag-and-drop (normalized to a 1280 px long-edge JPEG, up to 2 photos per turn, 4 MB per photo, 8 MB total per turn). Paste HTML or PDF datasheet links and their text is extracted locally and included in the prompt.
+- **Four LLM providers.** OpenAI Chat Completions (`openai`), OpenAI Responses API (`openai-responses`), Anthropic Messages API (`anthropic`), and Agent Client Protocol (`acp`) over stdio with saved agent profiles (seeded with `agy acp --stdio`), plus vision capability probing cached in `vision_capabilities.json`.
+- **Headless CLI (`pangrupa-cli`).** Run the same engine and workspace store from a terminal or script without any GUI dependency.
+- **Local-first storage.** Parts, transcripts, exported models, and settings live in a single directory on your machine.
 
-## Install
+## Installation
 
-Pick the artifact for your platform. Every installer is a double-click: no
-terminal, no environment file, no separate runtime to install.
+Choose the package for your platform. Every installer works without a separate runtime or environment file.
 
-| Platform | Artifact | What to do |
+| Platform | Artifact | Instructions |
 |---|---|---|
-| Linux | `Pangrupa-<version>-x86_64.AppImage` | Make it executable and double-click it. |
-| Linux (Debian, Ubuntu) | `pangrupa_<version>_amd64.deb` | Double-click to install with your software centre, or `sudo apt install ./pangrupa_<version>_amd64.deb`. |
-| Linux (any) | `Pangrupa-<version>-linux-x86_64.tar.gz` | Unzip, run `bin/pangrupa`, and `./install-desktop-entry.sh` to add it to the application menu. |
-| macOS 14+ | `Pangrupa-<version>.dmg` | Open it, drag Pangrupa to Applications, launch it. |
-| Windows 10/11 | `Pangrupa-<version>-windows-x64.zip` | Unzip, double-click `Install Pangrupa.cmd`, start Pangrupa from the Start menu. |
+| Linux | `Pangrupa-<version>-x86_64.AppImage` | Mark executable and launch directly. |
+| Linux (Debian, Ubuntu) | `pangrupa_<version>_amd64.deb` | Install via your software center or `sudo apt install ./pangrupa_<version>_amd64.deb`. |
+| Linux (any) | `Pangrupa-<version>-linux-x86_64.tar.gz` | Extract, run `bin/pangrupa`, and optionally run `./install-desktop-entry.sh`. |
+| macOS 14+ | `Pangrupa-<version>.dmg` | Open, drag Pangrupa to Applications, and launch. |
+| Windows 10/11 | `Pangrupa-<version>-windows-x64.zip` | Extract, run `Install Pangrupa.cmd`, and launch from the Start menu. |
 
-**One optional prerequisite, for ACP only.** The `acp` provider talks to an
-external program — the agent's own command-line client — so it needs that
-client installed and signed in on your machine. The seeded profile uses the
-Antigravity CLI (`agy acp --stdio`); any Agent Client Protocol server works once
-it is added as a profile in Settings. Pangrupa ships no agent, no model runtime
-and no API key of its own, and none of the installers depend on one.
+**Optional prerequisite (ACP only).** The `acp` provider communicates over stdio with an external Agent Client Protocol CLI installed and signed in on your machine (the default seeded profile uses `agy acp --stdio`). Pangrupa does not bundle an agent, model runtime, or API key.
 
-The Linux desktop app draws its window with GTK 4 (`libgtk-4-1`), which GNOME 42+
-and the other modern desktops already have. The Windows app uses the WinUI 3
-backend and needs the Microsoft Windows App Runtime. `pangrupa-cli` has no GUI
-dependency at all: it links Foundation and the Swift runtime only.
+**Platform runtime notes.** The Linux desktop app renders with GTK 4 (`libgtk-4-1`), preinstalled on GNOME 42+ and most modern desktops. The Windows build uses WinUI 3 and requires the Microsoft Windows App Runtime. `pangrupa-cli` has no GUI dependency.
 
 ### Build from source
 
-Any Swift 5.10 or newer toolchain builds the package (this tree is developed
-with Swift 6.4). On Linux also install the GTK 4 development headers the window
-backend compiles against:
+Building requires Swift 5.10 or newer (developed with Swift 6.4) and a C++17 compiler (`clang`) for the vendored Manifold kernel. On Linux, also install the GTK 4 and OpenGL development headers:
 
 ```sh
 # Debian / Ubuntu
 sudo apt install libgtk-4-dev libgl-dev clang
 
-git clone <this repository> pangrupa && cd pangrupa
-swift build -c release --product pangrupa        # the desktop app
-swift build -c release --product pangrupa-cli    # the headless CLI
-.build/release/pangrupa                          # start it
+git clone <repository-url> pangrupa && cd pangrupa
+swift build -c release --product pangrupa        # desktop app
+swift build -c release --product pangrupa-cli    # headless CLI
+.build/release/pangrupa
 ```
 
-Building the installers is one script per platform:
+To build platform installers:
 
 ```sh
-./Packaging/linux/build-appimage.sh     # AppImage + .deb + .tar.gz into Packaging/out/
-./Packaging/macos/build-dmg.sh          # Pangrupa.app + .dmg into Packaging/out/
+./Packaging/linux/build-appimage.sh          # AppImage + .deb + .tar.gz in Packaging/out/
+./Packaging/macos/build-dmg.sh               # Pangrupa.app + .dmg in Packaging/out/
 pwsh -File Packaging/windows/build-zip.ps1   # Pangrupa-<version>-windows-x64.zip
 ```
 
-See [Packaging/README.md](Packaging/README.md) for what each artifact contains.
+See [Packaging/README.md](Packaging/README.md) for artifact contents and details.
 
-## First run: Settings
+## First run and settings
 
-Out of the box the provider is OpenAI and there is no API key, so nothing can be
-sent until you paste one or switch to `acp`. (The ACP agent list already holds
-one seeded profile — `agy acp --stdio` — and it only works once that agent's own
-CLI is installed and signed in.) Open **Settings** (the gear at the foot of the
-parts panel), and:
+By default, the provider is `openai` with no API key configured. Open **Settings** (gear icon at the bottom of the parts panel) to configure:
 
-1. **Provider** — `openai` (Chat Completions), `openai-responses`,
-   `anthropic` or `acp`.
-2. **API key** — your own key, for the three API providers. It is stored in the
-   app's settings file with owner-only permissions and is never printed back.
-3. **Models** — one model for everything by default (`textModel`, `gpt-4.1` out
-   of the box): it answers every turn, including turns with images. If that
-   model cannot see images, switch on a separate vision model
-   (`separateVisionModel true`, or `settings set visionModel <id>` with a
-   different id): image-carrying turns then run on the vision model and
-   text-only turns stay on the primary. Older settings files that named a
-   second model keep working — a stored `visionModel` that differs from
-   `textModel` is taken as the separate one.
-4. **Base URL** — leave it empty for the provider's own endpoint, or point it at
-   a gateway you control.
-5. Optional limits: request timeout, output tokens, repair rounds, the per-turn
-   budget and the engine timeout.
+1. **Provider:** `openai`, `openai-responses`, `anthropic`, or `acp`.
+2. **API key:** Required for the three HTTP API providers. Stored in the local JSON settings file with owner-only permissions and never printed back.
+3. **Models:** One model (`textModel`, defaulting to `gpt-4.1`) handles every turn, including images. If your primary model does not accept images, enable a separate vision model (`separateVisionModel` / `visionModel`).
+4. **Base URL:** Leave empty for the provider default, or point it at a compatible gateway you control.
+5. **Limits and renderer:** Configure request timeout, output token limit, automatic repair rounds, per-turn budget, engine timeout, and toggle GPU vs CPU 3D rendering (Linux).
 
-**Does this model see images?** Settings answers that in three states —
-supported, not supported, unknown — and only explicit evidence moves it off
-unknown. **Check metadata** asks the configured provider what the model accepts
-(for `acp`, it reads the agent's handshake; a missing key makes it unknown with
-no request at all). **Test with image** goes further: it asks you to confirm
-first — one generated image, and your provider may charge for it — and only then
-sends that one synthetic image with a fixed question, never your photos or your
-prompt. A probe that comes back inconclusive (a network or authorisation error,
-or a reply that does not answer the question) stays **unknown**; it is never
-recorded as not supported. The answer and where it came from (`from model
-metadata`, `from synthetic test`, `from agent handshake`) are kept in the data
-directory as `vision_capabilities.json`, keyed by a hash of the endpoint and
-never by your key.
+**Vision capability checks.** Settings tracks whether a model accepts images as supported, not supported, or unknown, backed by explicit evidence saved in `vision_capabilities.json` (keyed by a hash of the endpoint, never your key). **Check metadata** queries provider metadata or the ACP handshake. **Test with image** asks for confirmation first, then sends one synthetic test image with a fixed prompt instead of your own files.
 
-**Using ACP (Agent Client Protocol).** The `acp` provider is agent-agnostic: it
-speaks ACP over stdio to any program you name, so it needs no API key and no
-base URL. Settings keeps a list of *agent profiles* — id, display name, command,
-args, optional model — and the seeded profile runs an installed Antigravity CLI
-(`agy acp --stdio`). Adding another agent is a name, a command and its
-arguments in Settings; switching between saved ones is a click, or
-`pangrupa-cli settings set acpAgent <id>`. The agent signs in with its own CLI,
-never with a Pangrupa key. An agent that says it does not accept images is
-refused with a clear message before the turn starts — a text-only turn always
-runs — and one that does not say still receives the photos. The protocol details
-are in [docs/core.md](docs/core.md).
+**Using ACP.** The `acp` provider speaks Agent Client Protocol over stdio to any configured agent profile (id, display name, command, arguments, and optional model) and requires no API key or base URL. The seeded profile runs `agy acp --stdio`; you can add additional profiles in Settings and switch with `pangrupa-cli settings set acpAgent <id>`.
 
-Settings are saved as soon as you press Save and take effect on the next turn —
-no restart. There is no environment file: the JSON settings file *is* the
-configuration, and the app, the Settings screen and `pangrupa-cli settings set`
-all edit the same file. Two environment variables exist only as developer
-conveniences: `PANGRUPA_API_KEY` (a fallback when no key is set in Settings) and
-`PANGRUPA_DATA_DIR` (moves the data directory). Neither is required.
+Changes take effect on the next turn without restarting. Two optional environment variables exist solely for developer convenience: `PANGRUPA_API_KEY` (fallback when no key is set in Settings) and `PANGRUPA_DATA_DIR` (overrides the data directory).
 
 ## Command line
 
-`pangrupa-cli` is the same engine without a window. Every command has its own
-`--help`; failures exit non-zero and print to stderr.
+`pangrupa-cli` exposes the same engine and workspace store without a window. Every subcommand supports `--help`; report commands also support `--json`.
 
 ```console
 $ pangrupa-cli run examples/hex-holder.pgs --out build/
@@ -221,119 +119,38 @@ hex-holder — 298 triangles
   bbox    50.81 x 44 x 90 mm
   volume  41635.037 mm³
   engine  24 ms
-  wrote   4 files in /home/you/pangrupa/build
+  wrote   5 files in /path/to/pangrupa/build
 
-  stl   /home/you/pangrupa/build/model.stl
-  step  /home/you/pangrupa/build/model.step
-  glb   /home/you/pangrupa/build/model.glb
-  pgs   /home/you/pangrupa/build/model.pgs
+  stl   /path/to/pangrupa/build/model.stl
+  step  /path/to/pangrupa/build/model.step
+  glb   /path/to/pangrupa/build/model.glb
+  3mf   /path/to/pangrupa/build/model.3mf
+  pgs   /path/to/pangrupa/build/model.pgs
 ```
+
+Run a full chat turn locally with no API key or network using `--offline-demo`:
 
 ```console
 $ pangrupa-cli ask "a 40 mm hex pen holder, 90 mm tall" --out build/ --offline-demo
-session   24ee65a0c625017b539a1c6b482383e7
-model     gpt-4.1
-repaired  no
-
-A hexagonal pen holder: 40 mm across the flats, 90 mm tall, 3 mm wall and a
-4 mm floor.
-
-- Cup: a hex prism 40 mm across the flats, 90 mm tall
-- Bore: 34 mm across the flats (17 mm inradius), so the wall is 3 mm all round
-- Floor: 4 mm thick, so it holds pens
-- Foot: 44 mm across the flats, 5 mm tall, so the holder sits flat
-- Collar: a ring 42 mm across the flats, 4 mm tall, 86 mm up from the base
-
-Say "make it 110 mm tall" or "add a 6 mm drain hole in the floor" and I will rebuild it.
-
-script:
-  // Hex pen holder — 40 mm across the flats, 90 mm tall, 3 mm wall, 4 mm floor.
-  // A hexagonal cup with a wider foot and a ring collar near the top.
-  let flats = RegularPolygon(20, 6, majorRadius: false)
-  …
-
-triangles  298
-bbox       50.81 x 44 x 90 mm
-volume     41635.037 mm³
-timing     llm 1 ms · engine 9 ms
-
-stl   /home/you/build/model.stl
-step  /home/you/build/model.step
-glb   /home/you/build/model.glb
-pgs   /home/you/build/model.pgs
 ```
 
-(That run used `--offline-demo`, which answers with the built-in sample part so
-the whole pipeline can be tried with no key and no network. Drop the flag and it
-is a real turn against your configured provider.)
+Drop `--offline-demo` to send the prompt to your configured provider.
 
-| Command | What it does |
+| Command | Description |
 |---|---|
-| `run <script.pgs> [--out DIR] [--name NAME] [--stdin]` | Build one script and write `model.stl`, `model.step`, `model.glb`, `model.pgs` (`--stdin` reads the script from a pipe; `--name` sets the workspace part's title). |
-| `ask "<prompt>" [--out DIR] [--session ID \| --new]` | One full chat turn through the workspace with the saved settings. `--offline-demo` runs a built-in sample part with no network and no key. |
-| `profile <file.stl> [--json]` | Analyse an STL: stats plus the exact prompt block the model receives. |
-| `render <script.pgs\|file.stl> --out preview.png [--ortho DIR]` | Render a preview PNG, optionally with the four orthographic views. |
-| `sessions [--json]`, `show <session-id> [--json]` | Inspect the parts in the workspace store. |
-| `settings [show]`, `settings set <key> <value>` | Read or change the saved settings (`provider`, `baseURL`, `apiKey`, `textModel`, `visionModel`, `separateVisionModel`, `timeoutSeconds`, `maxTokens`, `repairMaxRounds`, `turnBudgetSeconds`, `execTimeoutSeconds`, `maxSTLMB`, `acpAgentId` — also spelled `acpAgent` or `acp_agent_id`; the snake names Core reports, like `base_url` or `text_model`, work too). Agent profiles are added and edited in the app's Settings screen, never from the terminal: `settings show` lists them read-only and `settings set acpAgents …` refuses with a pointer to the app. |
-| `doctor` | Versions, paths, configuration state and the script limits. |
+| `run <script.pgs> [--out DIR] [--name NAME] [--stdin]` | Build a script and write `model.stl`, `model.step`, `model.glb`, `model.3mf`, and `model.pgs`. |
+| `ask "<prompt>" [--out DIR] [--session ID \| --new]` | Run a complete chat turn through the workspace. Supports `--offline-demo` and `--json`. |
+| `profile <file.stl> [--json]` | Analyze an STL and output mesh statistics plus the prompt block sent to the model. |
+| `render <script.pgs\|file.stl> --out preview.png [--ortho DIR]` | Render a preview PNG and optionally four orthographic views. |
+| `sessions [--json]`, `show <session-id> [--json]` | Inspect parts stored in the workspace. |
+| `settings [show]`, `settings set <key> <value>` | Read or update saved settings (`provider`, `baseURL`, `apiKey`, `textModel`, `visionModel`, `separateVisionModel`, `timeoutSeconds`, `maxTokens`, `repairMaxRounds`, `turnBudgetSeconds`, `execTimeoutSeconds`, `maxSTLMB`, `acpAgentId`). Agent profiles are edited in the desktop app. |
+| `doctor` | Show versions, paths, configuration state, and script execution limits. |
 
-```console
-$ pangrupa-cli settings set provider anthropic
-provider = anthropic
-saved to /home/you/.config/pangrupa/settings.json
+`pangrupa-bundle` is a build-time tool that generates release icons, `.desktop` entries, and `Info.plist` files; see [Packaging/README.md](Packaging/README.md).
 
-$ pangrupa-cli doctor
-version        pangrupa-cli 0.1.0
-platform       Linux (x86_64) — Ubuntu 24.04 LTS
-config dir     /home/you/.config/pangrupa (not created yet)
-settings       /home/you/.config/pangrupa/settings.json (not created yet — defaults in use)
-data dir       /home/you/.config/pangrupa/data (not created yet)
-models dir     /home/you/.config/pangrupa/data/models (not created yet)
-journal        /home/you/.config/pangrupa/data/journal.jsonl (not created yet)
-api key        not set — add one in Settings, or run `ask --offline-demo`
-provider       openai
-models         text gpt-4.1 · vision same as text
-timeouts       request 600 s · turn 900 s · engine 60 s
-repairs        3 rounds per turn · max 32768 tokens
-script         dialect .pgs · 20000 chars max · 2000000 steps · 200000 loop iterations · depth 64 · 60 s wall clock · no file or network access
-developer env  PANGRUPA_API_KEY: not set · PANGRUPA_DATA_DIR: not set
-```
+## Modeling script
 
-On a profile that has already built a part, `doctor` lists one more line: the
-workspace `owner` id that names the model folders under `data/models/`.
-
-With the `acp` provider the key line says so, three rows name the active agent
-profile (the id in brackets is what `settings set acpAgentId` takes, and the
-`models` row says ACP does not use the HTTP model settings at all):
-
-```console
-api key        not required (ACP uses the agent's own sign-in)
-provider       acp
-acp agent      Antigravity (agy) [antigravity]
-acp command    agy acp --stdio
-acp model      (agent default)
-models         not used by ACP — the agent profile names its own model
-```
-
-Every report command also takes `--json` (`run`, `ask`, `profile`, `sessions`,
-`show`, `settings`, `doctor`). The `ask --json` document is the one scripts read:
-`session_id`, `ok`, `reply`, `code`, `error`/`error_detail`, `repaired`,
-`repair_rounds`, `code_missing`, the mesh figures (`triangles`, `bbox_mm`,
-`volume_mm3`, `guides`), `model_id` — the model folder's name under
-`data/models/<owner>/` — `files` (absolute paths of `stl`, `step`, `glb`, `pgs`;
-`glb` is `null` when the model has none), `artifacts`
-(`{model_id, stl, step, glb, script}`) and `meta` (`model`, `vision`, `llm_ms`,
-`exec_ms`). `show --json` repeats `model_id` and `artifacts` beside `session`,
-`messages` and `model`.
-
-`pangrupa-bundle` generates the release assets (`icons`, `desktop`, `plist`)
-from the same Swift code; it is a build-time tool, see
-[Packaging/README.md](Packaging/README.md).
-
-## The modelling script
-
-A script is a short, readable program in millimetres, Z up. The final solid is
-whatever is bound to the variable `part`:
+A `.pgs` script is written in millimetres with Z up. The final solid is bound to the variable `part`:
 
 ```
 // Hex pen holder — 40 mm across the flats, 90 mm tall, 3 mm wall, 4 mm floor.
@@ -356,103 +173,53 @@ let collar = collarOuter - collarInner
 let part = (cup + foot + collar).baseAtZ()
 ```
 
-- **Solids:** `Box`, `Cylinder`, `Cone`, `Sphere`, `Torus`, `Wedge`.
-- **Profiles:** `Rectangle`, `RoundedRectangle`, `Circle`, `Ellipse`, `Slot`,
-  `RegularPolygon`, `Polygon`.
-- **Operations:** `extrude`, `revolve`, `sweep`, `thread`; `+ - &` (union,
-  difference, intersection).
-- **Shape methods:** `.translated`, `.rotated`, `.scaled`, `.mirrored`,
-  `.baseAtZ`, `.centered`, plus `.bounds`, `.size` and `.volume` for reading.
-- **Language:** `let`/`var`, `if`/`else`, `for … in …`, functions, arrays,
-  ranges, and the usual maths functions.
-
-The full contract — every built-in, every optional argument, the exact error
-messages and the execution limits — is in
-[docs/script-language.md](docs/script-language.md). Complete parts are in
-[examples/hex-holder.pgs](examples/hex-holder.pgs) and, for the precision guides,
-[examples/pcb-case.pgs](examples/pcb-case.pgs).
+Full language specifications, built-ins, optional arguments, error messages, and execution limits are documented in [docs/script-language.md](docs/script-language.md). Complete examples are available in [examples/hex-holder.pgs](examples/hex-holder.pgs) and [examples/pcb-case.pgs](examples/pcb-case.pgs).
 
 ## Architecture
 
-One Swift package, six libraries and three executables. Cycles in the
-dependency graph are impossible: geometry knows nothing about the rest, the
-engine knows nothing about the UI.
+Pangrupa is organized as a single Swift package with an acyclic dependency graph: geometry has no UI or LLM dependencies, and the engine has no UI dependencies.
 
-| Target | Owns |
+| Target | Responsibility |
 |---|---|
-| `PangrupaGeometry` | The CAD kernel: vectors, meshes, primitives, sketches, CSG booleans, STL/STEP/GLB writers and importers, the pure-Swift PNG encoder, the CPU triangle rasteriser, the mesh analyzer (stats, cross-sections, orthographic views). |
-| `PangrupaScript` | The modelling language: lexer, parser, static checker, interpreter with step/loop/depth/wall-clock limits, built-ins. |
-| `PangrupaCore` | The application engine: settings and validation, the durable journal store, the workspace façade, the turn pipeline (attachments, references, STL analysis, LLM call, build, repair loop, no-op recheck, persistence), the LLM client for the four providers (three HTTP APIs and the ACP client), PDF text extraction. |
-| `PangrupaDesign` | Design tokens: the four-colour warm palette, light and dark themes, metrics, typography, the brand emblem. |
-| `PangrupaUI` | The view layer in SwiftCrossUI (GTK on Linux, WinUI on Windows, AppKit on macOS): shell layout, parts panel, chat, 3D viewport, inspector, settings sheet. No CAD logic. |
-| `pangrupa` | The desktop app: one window, one view-model, one shell. |
-| `pangrupa-cli` | The headless CLI: `run`, `ask`, `profile`, `render`, `sessions`, `show`, `settings`, `doctor`. |
-| `pangrupa-bundle` | The release-asset tool: icon set, `.desktop` entry, `Info.plist`. |
+| `CManifold` | Vendored Manifold v3.5.5 C++17 CSG kernel and C bridge compiled in-process. |
+| `COpenGL` | System module map linking OpenGL on Linux (`pkg-config gl`). |
+| `PangrupaGeometry` | CAD kernel: vectors, meshes, primitives (including `ChamferedBox` and `RoundedBox`), 2D sketches with fillet/chamfer, Manifold-backed CSG booleans, STL/3MF/STEP/GLB exporters, pure-Swift PNG encoder, CPU rasterizer, and mesh analyzer. |
+| `PangrupaScript` | Modeling language: lexer, parser, static checker, bounded interpreter, and built-ins. |
+| `PangrupaCore` | Application engine: settings and validation, append-only journal store, workspace facade, turn pipeline, repair loop, PDF text extraction, vision capability cache, and LLM/ACP clients. |
+| `PangrupaDesign` | Design tokens, light/dark themes, typography (bundled Inter), metrics, and brand emblem. |
+| `PangrupaUI` | SwiftCrossUI view layer (GTK 4 on Linux, WinUI 3 on Windows, AppKit on macOS), OpenGL 3.3 / OpenGL ES 3.0 viewport, GPU ruler guides, chat, inspector, and settings sheet. |
+| `PangrupaCLIKit` | Shared pure-Swift helpers for CLI parsing, formatting, settings-key mapping, and release-asset generation. |
+| `pangrupa` | Desktop application executable. |
+| `pangrupa-cli` | Headless command-line executable. |
+| `pangrupa-bundle` | Build-time release asset generator. |
 
-Supporting library: `PangrupaCLIKit` — the pure pieces the CLI and its tests
-share: argument parsing, terminal formatting, the settings-key mapping and the
-release-asset generators.
+The UI uses a warm four-colour palette in both light (default) and dark themes: sand (`#E4E0E1`), linen (`#D6C0B3`), espresso (`#493628`), and clay (`#AB886D`).
 
-The look is one warm four-colour palette used 60:30:10. **Sand `#E4E0E1`** is
-the field on every surface — the window, the panels, the 3D backdrop.
-**Linen `#D6C0B3`** is reserved for bounded controls (buttons, chips, inputs,
-nav rows) and **espresso `#493628`** is the ink and the primary fill; the two
-make up the structure band. **Clay `#AB886D`** is the accent only — the active
-tool, the selection, meters, focus, badges — never a large area. The 3D solid
-is a neutral tone with espresso edges, not clay. Light is the default theme
-and dark is a first-class switch. Inter ships inside the app with its licence,
-so nothing has to be installed to get the right type.
-
-More depth: [docs/core.md](docs/core.md) (the turn pipeline and storage),
-[docs/geometry.md](docs/geometry.md) (the kernel and CSG),
-[docs/rendering.md](docs/rendering.md) (rendering and mesh analysis),
-[docs/design.md](docs/design.md) (visual design) and
-[docs/ux.md](docs/ux.md) (the window, copy and flows).
+Additional documentation: [docs/core.md](docs/core.md), [docs/geometry.md](docs/geometry.md), [docs/rendering.md](docs/rendering.md), [docs/design.md](docs/design.md), and [docs/ux.md](docs/ux.md).
 
 ## Safety and limits
 
-- **The script language has no I/O.** No file access, no network, no clock, no
-  random numbers: the same script always produces the same solid. `import`,
-  `open`, `eval`, `exec` and `random` are rejected by the static checker.
-- **Every execution is bounded.** At most 20 000 characters of source, 2 000 000
-  interpreter steps, 200 000 loop iterations, 64 nested calls, 600 nested
-  evaluations, and a wall-clock limit enforced by the engine (60 s by default,
-  `execTimeoutSeconds`).
-- **A turn is bounded too.** Automatic repairs stop after `repairMaxRounds`
-  attempts (3 by default) or when the per-turn budget (`turnBudgetSeconds`, 900 s
-  by default) runs out.
-- **One turn at a time per part.** A second message while a build is running is
-  refused with a plain message instead of racing.
-- **Stop cancels, and writes nothing.** Pressing **Stop** on a running turn
-  cancels the in-flight request: no further repair round starts, the part keeps
-  the model it already had, and the session returns to idle.
-- **Attachments are validated before they are sent.** Photos and STLs have size,
-  type and format limits (`maxSTLMB`, 20 MB by default); an attached STL is
-  parsed and analysed locally.
-- **Nothing secret is printed.** Errors are redacted of data URLs, and no
-  command or screen ever shows your API key.
+- **No script I/O.** `.pgs` scripts cannot access files, the network, the clock, or random generators. `import`, `open`, `eval`, `exec`, and `random` are rejected during static checking.
+- **Bounded execution.** Limits default to 20,000 source characters, 2,000,000 interpreter steps, 200,000 loop iterations, call depth 64, evaluation depth 600, and a 60 s wall-clock timeout (`execTimeoutSeconds`).
+- **Bounded turns.** Automatic repair stops after `repairMaxRounds` (default 3) or when `turnBudgetSeconds` (default 900 s) expires. Only one turn runs per part at a time.
+- **Safe cancellation.** Pressing **Stop** cancels the in-flight request without starting further repairs or overwriting the last good model.
+- **Attachment validation and secret redaction.** Uploaded photos and STLs are checked for size, format, and type (`maxSTLMB`, default 20 MB). Data URLs are redacted from errors and API keys are never printed.
 
-## Where your data lives
+## Data locations
 
-| | Linux | macOS | Windows |
+| Item | Linux | macOS | Windows |
 |---|---|---|---|
 | Settings | `~/.config/pangrupa/settings.json` | `~/Library/Application Support/Pangrupa/settings.json` | `%APPDATA%\Pangrupa\settings.json` |
 | Parts and models | `~/.config/pangrupa/data/` | `~/Library/Application Support/Pangrupa/data/` | `%APPDATA%\Pangrupa\data\` |
 
-Inside the data directory: `journal.jsonl` (the append-only record of your parts
-and turns), `owner.txt` (this installation's id),
-`models/<owner>/<model>/` with `model.stl`, `model.step`, `model.glb` and
-`model.pgs` for every model you have built, and `vision_capabilities.json` (the
-cached answer to "does this model take images" — an endpoint and model identity
-hashed, never your key). Removing the folder resets Pangrupa; copying it moves
-your work to another machine.
+Inside the data directory: `journal.jsonl` (append-only conversation and part log), `owner.txt` (local installation id), `models/<owner>/<model>/` (`model.stl`, `model.3mf`, `model.step`, `model.glb`, `model.pgs`), and `vision_capabilities.json` (endpoint-hashed vision probe cache).
 
 ## Development
 
 ```sh
-swift build                  # everything, debug
-swift build -c release       # everything, optimised
-swift test                   # the whole test suite
+swift build                  # debug build
+swift build -c release       # release build
+swift test                   # run the full test suite
 swift run pangrupa-cli doctor
 swift run pangrupa-cli run examples/hex-holder.pgs --out build/
 swift run pangrupa-cli ask "a 40 mm hex pen holder" --offline-demo
@@ -460,28 +227,78 @@ swift run pangrupa-cli profile build/model.stl
 swift run pangrupa-cli render examples/hex-holder.pgs --out build/preview.png --ortho build/views
 ```
 
-The desktop app has launch flags for demos and visual checks:
+Preview and demo flags for the desktop app:
 
 ```sh
-swift run pangrupa --demo                    # seed the sample part, offline
-swift run pangrupa --preview model           # open in one screenshot state
+swift run pangrupa --demo
+swift run pangrupa --preview model
 swift run pangrupa --preview chat --reduce-motion
 ```
 
-`--preview` takes `empty`, `chat`, `model`, `running`, `guides`, `settings`,
-`acp`, `narrow`, `error`, `repaired`, `attach`, `photo`, `busy`, `saved`,
-`light` or `dark`, and `Packaging/visual-check.sh` captures the set (plus the
-real-interaction frames: typing, Send, Copy, the theme toggle, Save and Cancel)
-and verifies it.
-The flags and nothing else select those modes.
+`--preview` accepts `empty`, `chat`, `model`, `running`, `guides`, `settings`, `acp`, `narrow`, `error`, `repaired`, `attach`, `photo`, `busy`, `saved`, `light`, or `dark`. Run `Packaging/visual-check.sh` on Linux to capture and verify the screenshot set.
 
-Requirements: the package manifest is `swift-tools-version: 5.10`, so any Swift
-5.10 or newer toolchain builds it; it is developed and tested with the Swift 6.4
-toolchain on Linux, and macOS 14+ and Windows 10/11 are the other targets. The
-Linux desktop app compiles against the GTK 4 development headers.
+## Credits and third-party libraries
+
+### Upstream inspiration
+
+Pangrupa is built based on **[mnft](https://github.com/nanassound/mnft)** by [Nanas Sound](https://www.nanas.ee), licensed under the **Apache License 2.0**. The chat-to-CAD workflow, multi-provider LLM client design, turn and automatic repair pipeline, journal-backed local storage, and STL reverse-engineering flow originate from `mnft`.
+
+### Core and direct libraries
+
+| Library | Version | Role | License |
+|---|---|---|---|
+| [Manifold](https://github.com/elalish/manifold) | 3.5.5 (vendored in `Sources/CManifold`) | In-process C++17 CSG geometry kernel | [Apache License 2.0](Sources/CManifold/manifold/LICENSE) |
+| [SwiftCrossUI](https://github.com/moreSwift/swift-cross-ui) | 0.11.0 | Cross-platform declarative Swift UI framework | MIT License |
+| [swift-image-formats](https://github.com/stackotter/swift-image-formats) | 0.6.1 | Image decoding and encoding for UI bitmaps | MIT License |
+| [AndroidKit](https://github.com/moreSwift/AndroidKit) | 0.8.1 | Pinned for cross-platform SwiftCrossUI dependency graph resolution | MIT License |
+| [swift-android-native](https://github.com/swift-android-sdk/swift-android-native) | 2.0.1 | Pinned for cross-platform SwiftCrossUI dependency graph resolution | Apache License 2.0 |
+
+### System and platform libraries
+
+| Library / framework | Role | License |
+|---|---|---|
+| [GTK 4](https://www.gtk.org/) (`libgtk-4`) | Linux desktop UI toolkit (via SwiftCrossUI `GtkBackend`) | LGPL-2.1-or-later |
+| [Cairo](https://www.cairographics.org/) (`libcairo`) | 2D graphics and text rendering on Linux | LGPL-2.1-or-later / MPL-1.1 |
+| OpenGL / OpenGL ES 3.0 (`COpenGL` / `libGL`) | Hardware-accelerated 3D viewport on Linux (X11 and Wayland) | Platform library |
+| AppKit (macOS) and WinUI 3 / Windows App Runtime (Windows) | Native desktop UI backends via SwiftCrossUI | Platform frameworks |
+
+### Bundled typography and icons
+
+| Asset | Role | License |
+|---|---|---|
+| [Inter](https://github.com/rsms/inter) | Bundled UI typeface | [SIL Open Font License 1.1](Sources/PangrupaDesign/Resources/Fonts/OFL.txt) |
+| [Hugeicons](https://hugeicons.com/) | Bundled UI iconography | [MIT License](Sources/PangrupaDesign/Resources/Hugeicons-LICENSE.txt) |
+
+<details>
+<summary>Transitive Swift Package dependencies (20)</summary>
+
+| Package | Version | License |
+|---|---|---|
+| [libjpegturbo](https://github.com/stackotter/libjpegturbo) | 0.1.4 | MIT License |
+| [libpng](https://github.com/the-swift-collective/libpng) | 1.6.46 | PNG Reference Library License v2 |
+| [libwebp](https://github.com/the-swift-collective/libwebp) | 1.4.2 | BSD 3-Clause License |
+| [swift-argument-parser](https://github.com/apple/swift-argument-parser) | 1.8.2 | Apache License 2.0 |
+| [swift-collections](https://github.com/apple/swift-collections) | 1.7.8 | Apache License 2.0 |
+| [swift-issue-reporting](https://github.com/pointfreeco/swift-issue-reporting) | 2.1.2 | MIT License |
+| [swift-java](https://github.com/stackotter/swift-java) | 0.5.1 | Apache License 2.0 |
+| [swift-java-jni-core](https://github.com/swiftlang/swift-java-jni-core) | 0.5.1 | Apache License 2.0 |
+| [SwiftJavaLang](https://github.com/stackotter/SwiftJavaLang) | 0.3.0 | MIT License |
+| [SwiftKotlin](https://github.com/stackotter/SwiftKotlin) | 0.3.0 | MIT License |
+| [swift-log](https://github.com/apple/swift-log) | 1.18.0 | Apache License 2.0 |
+| [swift-macro-toolkit](https://github.com/stackotter/swift-macro-toolkit) | 0.9.0 | Apache License 2.0 |
+| [swift-mutex](https://github.com/swhitty/swift-mutex) | 0.0.6 | MIT License |
+| [swift-observation-polyfill](https://github.com/moreSwift/swift-observation-polyfill) | 0.1.1 | MIT License |
+| [swift-subprocess](https://github.com/swiftlang/swift-subprocess) | 0.5.0 | Apache License 2.0 |
+| [swift-syntax](https://github.com/swiftlang/swift-syntax) | 603.0.2 | Apache License 2.0 |
+| [swift-system](https://github.com/apple/swift-system) | 1.9.1 | Apache License 2.0 |
+| [swift-winui](https://github.com/moreSwift/swift-winui) | 0.2.2 | BSD 3-Clause License |
+| [xctest-dynamic-overlay](https://github.com/pointfreeco/xctest-dynamic-overlay) | 1.13.1 | MIT License |
+| [zlib](https://github.com/the-swift-collective/zlib) | 1.3.3 | zlib License |
+
+</details>
 
 ## License
 
-Pangrupa is released under the [Apache License 2.0](LICENSE). You may use it,
-modify it and redistribute it, commercially or otherwise, provided you keep the
-licence and the copyright notices. See [LICENSE](LICENSE) for the full text.
+Pangrupa is licensed under the **[MIT License](LICENSE)**.
+
+Pangrupa is derived from [mnft](https://github.com/nanassound/mnft) (Apache License 2.0) and bundles third-party components under their own respective licenses: [Manifold](Sources/CManifold/manifold/LICENSE) (Apache License 2.0), [Inter](Sources/PangrupaDesign/Resources/Fonts/OFL.txt) (SIL Open Font License 1.1), and [Hugeicons](Sources/PangrupaDesign/Resources/Hugeicons-LICENSE.txt) (MIT License).
