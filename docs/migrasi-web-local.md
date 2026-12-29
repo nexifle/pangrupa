@@ -201,6 +201,38 @@ Kapasitas gabungan memori linear WASM mencapai 84,67 MB setelah evaluasi dan 105
 - [ ] Klik utama pada ikon membuka UI. Menu konteks hanya berisi **Open** dan **Quit**. **Open** melakukan tindakan yang sama dengan klik utama. Gunakan kode pembuka sekali pakai yang baru untuk setiap pembukaan. Menutup tab tidak menghapus ikon atau menghentikan server.
 - [ ] **Quit** menghentikan penerimaan pekerjaan baru, membatalkan pekerjaan aktif secara aman, menyelesaikan penulisan jurnal, menghentikan agen ACP milik server, menutup koneksi dan port, lalu menghapus ikon dan mengakhiri proses. Jangan tutup peramban atau proses CLI mandiri.
 - [ ] Uji pintasan berulang, klik ikon, kedua pilihan menu, penutupan tab, pembukaan kembali, dan peluncuran setelah **Quit** di desktop nyata Linux, macOS, dan Windows. Catat lingkungan yang membatasi klik utama atau tidak menyediakan tray. Sediakan cara keluar dari UI lokal jika tray tidak tersedia. Uji pula bahwa subperintah CLI berjalan tanpa sesi grafis.
+
+### 3.3. Tutup kesenjangan desktop dan web setelah fase 2
+
+Audit mencakup sembilan pasang tampilan desktop dan B serta dua pasang tampilan B dan A (layar awal dan pengaturan). Pada proyek *A Scandinavian Nightstand*, desktop dan B sama-sama menampilkan 350 × 300 × 550 mm, 724 segitiga dan volume 10.157.224 mm³. Pada 1440 × 900, model menempati area yang sama (391 × 562 piksel). Pertahankan hasil ini. Audit satu proyek belum membuktikan semua interaksi atau jalur render.
+
+Gunakan [matriks fase 0](fase-0-paritas.md) untuk skenario lengkap. Daftar berikut merinci urutan pekerjaan UI bersama dan pengujian di B. Integrasi mesin CAD dan AI di A tetap di fase 4 dan 5. A tidak menyediakan ACP.
+
+#### P0 · Alur utama dari percakapan sampai ekspor
+
+- [ ] **Proyek baru dan saran.** Saat ini saran membuka editor dan mengganti skrip. Jadikan percakapan titik awal `New part`. Klik saran hanya mengisi draf, tanpa mengirim, membuat sesi, atau menimpa skrip. Pertahankan akses langsung ke editor `.pgs` dan contoh siap bangun tanpa AI.
+- [ ] **Riwayat percakapan.** Pada proyek impor, kode mentah dan penanda Markdown memenuhi panel. Tampilkan gelembung pesan pengguna, identitas pengirim, durasi build, paragraf, daftar, dan blok PGS terlipat dengan jumlah baris, `Copy`, `Show` dan `Collapse`. Uji pesan baru dan lama, kode panjang, penanda perbaikan, rincian galat, `Retry`, dan posisi gulir saat balasan masuk.
+- [ ] **View.** Web baru menawarkan tujuh arah standar. Tambahkan `Wireframe`, `Hidden Line`, `Shaded`, `Monochrome`, `X-Ray`, `Back Edges`, serta proyeksi `Perspective`, `Parallel` dan `2-Point`. Periksa penanda aktif dan hasil tiap pilihan pada WebGPU dan MeshRaster. Uji penggaris, dimensi dan garis bantu saat kamera bergerak dan saat beralih ke raster.
+- [ ] **Inspector.** Pertahankan pemilihan `Parts` dan tambahkan kembali `Printability`: keutuhan mesh, jumlah benda, persentase overhang dan luas kontak alas. Uji model tertutup dan terbuka. Lengkapi tombol ringkasan dan detail, salin skrip, status berkas, ID model, waktu build dan status di kaki panel. Bedakan waktu build dari waktu penyimpanan.
+- [ ] **Ekspor.** Selain STL, `.pgs` dan `Saved project`, sediakan 3MF, STEP dan GLB di menu Export dan Inspector. Tampilkan nama berkas beserta ekstensi. Unduh dari kedua tempat, periksa skala, orientasi dan isi berkas di aplikasi lain. Uji berkas hilang dan kegagalan ekspor tanpa menampilkan status sukses.
+
+#### P1 · Pengaturan, navigasi dan tata letak
+
+- [ ] **Settings.** Pertahankan penyimpanan kredensial sesuai mode dan `Test connection`. Tambahkan batas token, waktu tunggu, putaran perbaikan, anggaran waktu per giliran, batas STL, serta `Reset to defaults`. Uji validasi server, simpan, batal, buka ulang dan dampak pada giliran berikutnya. Tampilkan lokasi data dan konfigurasi lokal di B tanpa membocorkan kunci.
+- [ ] **Vision dan renderer.** Bedakan pemeriksaan metadata atau agen dari uji koneksi. Sediakan `Test with image` dengan persetujuan dan gambar sintetis. Pertahankan peralihan otomatis ke MeshRaster. Minta persetujuan pengguna sebelum menghapus pilihan CPU manual dari sasaran paritas.
+- [ ] **Daftar proyek.** Ganti ikon kubus generik dengan miniatur model bila tersedia dan tanggal absolut dengan waktu relatif. Uji pembaruan setelah build, pergantian sesi, pencarian dan impor. Pertahankan impor proyek portabel.
+- [ ] **Composer dan lampiran.** Lengkapi pemilih berkas dengan seret-lepas foto dan STL, tempel gambar, miniatur dan hapus lampiran. Uji batas ukuran dan penolakan izin. Pastikan kolom pesan bertambah tinggi lalu bergulir. Periksa draf dan lampiran saat berpindah sesi, membatalkan pekerjaan dan membuka pengaturan.
+- [ ] **Jendela sempit.** Pada 820 × 760 web menempatkan Inspector di kiri. Pertahankan Inspector di kanan seperti desktop, sembunyikan kolom kiri sementara, lalu pulihkan keadaan panel sebelumnya saat ditutup. Uji buka-tutup berulang dan perubahan lebar melewati 1099/1100 piksel tanpa menutupi kanvas atau kehilangan fokus.
+
+#### P2 · Penyempurnaan visual dan pemeriksaan ulang
+
+- [ ] Pertahankan Liquid Glass web. Kurangi bayangan berlebih pada tombol dan pencarian, semburat cokelat di balik sidebar, serta kontras scrollbar percakapan. Perjelas chevron. Periksa pusat optis ikon, jarak teks dan radius bertingkat pada kedua tema. Gunakan token bersama, bukan koreksi per tombol.
+- [ ] Ambil gambar baru desktop dan B pada proyek dan ukuran yang sama: layar awal, model terang dan gelap, View, Export, Inspector dengan Script dan Details terbuka, Settings (1440 × 900), lalu jendela sempit dengan dan tanpa Inspector (820 × 760). Bandingkan pula layar awal dan Settings B/A. Periksa gambar asli dan uji kontrol langsung, termasuk saat animasi dibalik dan saat gerak dikurangi. Catat hasil, jalur render, platform dan selisih yang masih terbuka.
+
+### 3.4. Syarat lanjut ke fase 4
+
+- [ ] Verifikasi setiap butir §3.3 dengan bukti uji atau catat pengecualian yang disetujui pengguna. Jangan menyimpulkan kesetaraan fitur hanya dari kemiripan gambar.
+
 **Syarat lanjut:** pengguna dapat mengatur penyedia AI lewat web B, menyelesaikan satu proyek dari prompt sampai ekspor, membuka kembali UI dari tray, lalu keluar melalui **Quit** tanpa meninggalkan server aktif. Salin hanya biner ke direktori kosong dan uji UI beserta asetnya secara luring. Paket terpasang harus lulus uji kompatibilitas CLI di atas, baik saat server aktif maupun berhenti. Periksa tangkapan layar sebagai gambar dan uji interaksi di jendela nyata. Jangan mengganti distribusi utama dulu.
 
 ## 4. Mode A: CAD dalam peramban
