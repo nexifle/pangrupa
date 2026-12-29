@@ -1,0 +1,230 @@
+# Rencana migrasi Pangrupa: Local, Web, lalu penghapusan SwiftCrossUI
+
+**Status: pilihan teknologi v1 sudah ditetapkan. Prototipe CAD berjalan di Chrome.** Centang pada tahap 0 menandai hasil uji prototipe, bukan kesiapan rilis. Implementasi aplikasi dimulai dari Mode B. UI lama tetap bisa dibangun dan dipakai selama migrasi. Yang akan dihapus pada tahap terakhir ialah UI desktop SwiftCrossUI, bukan React, mesin Swift, CLI, atau data pengguna.
+
+## Keputusan arsitektur
+
+Bangun satu antarmuka React + TypeScript dengan dua cara menjalankan aplikasi. Mulai dari **Mode B** untuk memakai kembali `PangrupaCore`. Uji kelayakan WASM sejak awal agar kendala C++ tidak baru terlihat setelah antarmuka selesai. Tidak ada akun, layanan AI, atau perantara permintaan AI yang dioperasikan Pangrupa.
+
+| Fungsi | Mode B · Local | Mode A · Web |
+|---|---|---|
+| Distribusi | Aplikasi Swift menyajikan aset React dari alamat lokal dan membuka peramban | Situs statis HTTPS, tanpa instalasi |
+| CAD | Swift native dan CManifold | Swift WASM dan Manifold dalam Web Worker |
+| Tampilan 3D | WebGPU + WGSL, cadangan `MeshRaster` di server lokal | WebGPU + WGSL, cadangan `MeshRaster` di worker WASM |
+| AI | Semua permintaan melalui Swift lokal, termasuk daftar model, gambar, uji koneksi, dan pembatalan | Langsung ke penyedia pilihan pengguna jika kebijakan peramban dan penyedia mengizinkan |
+| ACP | `agy acp --stdio` atau agen ACP milik pengguna | Tidak tersedia, baik lokal maupun jarak jauh |
+| Kunci API | Penyimpanan kredensial sistem operasi atau hanya selama sesi | Hanya selama sesi secara bawaan, penyimpanan terenkripsi di `localStorage` atas pilihan pengguna |
+| Proyek | Berkas dan jurnal lokal yang sudah ada | IndexedDB untuk metadata, OPFS untuk berkas jika tersedia |
+
+Mode B tidak pernah beralih diam-diam ke permintaan AI langsung dari peramban. Mode A tidak mencari server lokal secara otomatis. Keduanya dapat membuka, mengedit, dan mengekspor model tanpa AI. Jelaskan data apa yang akan dikirim ke penyedia saat pengguna mengaktifkan AI.
+
+## Pilihan teknologi v1
+
+Gunakan satu basis kode UI dengan dua titik masuk Vite: `Web/src/main.web.tsx` untuk A dan `Web/src/main.local.tsx` untuk B. Keduanya memakai komponen yang sama, tetapi mengimpor implementasi layanan yang berbeda saat kompilasi. Paket A tidak membawa kode ACP. Antarmuka web B tidak membawa klien penyedia AI, penyimpanan kunci peramban, atau mesin WASM.
+
+### Antarmuka dan alat pengembangan
+
+| Bagian | Pilihan | Alasan |
+|---|---|---|
+| Kompilasi | Node.js 24 LTS, npm 11, Vite 8.4.6, `@vitejs/plugin-react` 6.4.0 | Dua keluaran statis. Node.js hanya diperlukan saat pengembangan dan pembuatan paket. |
+| UI | React dan React DOM 19.3.1, TypeScript 6.0.3 dengan `strict` | Versi TypeScript ini masuk rentang dukungan `typescript-eslint` 8.79.0 (`<6.1.0`). |
+| Navigasi | TanStack Router (`@tanstack/react-router` 1.172.1, `@tanstack/router-plugin` 1.170.3) | Rute berbasis berkas dengan parameter bertipe untuk proyek, percakapan, dan pengaturan. |
+| Data asinkron | TanStack Query (`@tanstack/react-query` 5.109.0) | Baca proyek, riwayat, daftar model, dan status pekerjaan melalui runtime aktif. Perbarui cache dari peristiwa pekerjaan tanpa mengirim ulang prompt. |
+| Status UI | TanStack Store (`@tanstack/react-store` 0.11.4) untuk pilihan bagian dan panel. React untuk keadaan lokal komponen | Jangan salin data Query ke Store. Renderer mengelola kamera dan mesh. |
+| Formulir | TanStack Form (`@tanstack/react-form` 1.33.6) | Validasi pengaturan penyedia sesuai kemampuan tiap mode. Pisahkan masukan rahasia dari data formulir yang disimpan. |
+| Daftar panjang | TanStack Virtual (`@tanstack/react-virtual` 3.15.5) | Batasi jumlah baris yang dirender untuk riwayat chat dan daftar proyek. Ukur ulang pesan saat teks bertambah. |
+| Desain | Tailwind CSS 4.3.5 dan `@tailwindcss/vite` 4.3.5, transisi CSS dan Web Animations API, Inter dan Hugeicons lokal | Tulis kelas utilitas langsung di JSX untuk kedua mode. Tampilan mengikuti UI Pangrupa saat ini, bukan tema bawaan Tailwind. |
+| 3D | WebGPU langsung, shader WGSL dan pengendali TypeScript. Cadangan wajib: `MeshRaster` Swift melalui Canvas 2D | Kedua mode harus menampilkan model tanpa mengubah pengaturan peramban. |
+
+**Integrasi TanStack:** gunakan `createHashHistory()` di kedua mode agar tautan seperti `#/projects/$projectId` tetap bisa dimuat ulang pada hosting statis tanpa aturan penulisan ulang URL. Daftarkan plugin Router sebelum plugin React di Vite. Berikan `runtime` dan `queryClient` melalui konteks Router. Gunakan `ensureQueryData` di pemuat rute untuk membaca data saja. Kirim prompt melalui mutasi eksplisit dengan `retry: false`. Jangan simpan kunci API dalam URL, cache Query, atau Store. TanStack Start tidak diperlukan karena kedua mode menyajikan aset statis dan server B tetap Swift.
+
+### Tampilan 3D dan peralihan otomatis
+
+Gunakan WebGPU jika tersedia dengan pengaturan bawaan peramban. Jika API tidak tersedia, permintaan adapter atau perangkat gagal, inisialisasi gagal, atau perangkat hilang saat digunakan, beralih otomatis ke `MeshRaster`. Pertahankan model, kamera, pilihan bagian, dan tema. Gunakan kanvas 2D terpisah untuk hasil raster. Jangan meminta pengguna mengaktifkan Vulkan atau mengganti peramban.
+
+Di A, worker mengirim buffer piksel ke UI. Di B, server lokal menerima perubahan kamera dan mengirim bingkai biner. Abaikan bingkai lama agar gerakan kamera tetap mengikuti masukan terbaru. Jalur ini hanya mengubah tampilan, bukan geometri atau ekspor.
+
+Prototipe WebGPU (`prototypes/webgpu/README.md`) membuktikan rendering dengan Vulkan pada Chrome berjendela di Linux. Pada konfigurasi bawaan Xvfb, Chrome tidak mendapat adapter. Prototipe baru menampilkan pesan ketika WebGPU tidak tersedia, belum menjalankan `MeshRaster`.
+### Mode B · Local
+
+- **Server:** Swift 6.4.4, SwiftPM, [Hummingbird 2.30.0](https://github.com/hummingbird-project/hummingbird/releases/tag/2.30.0) dan [HummingbirdWebSocket 2.8.2](https://github.com/hummingbird-project/hummingbird-websocket/releases/tag/2.8.2). Kebutuhan server terbatas pada aset statis, rute HTTP, dan peristiwa WebSocket. Batas macOS 14 sesuai dengan `Package.swift`. Hanya `PangrupaServer` yang mengimpor pustaka server.
+- **Protokol:** HTTP `/api/v1` dengan JSON untuk perintah, status dan pembatalan, serta `application/octet-stream` untuk mesh. WebSocket `/api/v1/events` hanya untuk peristiwa pekerjaan. Gunakan Swift Concurrency dan `AsyncStream` untuk meneruskan peristiwa ke server.
+- **AI:** pertahankan `LLMTransport` dan `URLSession` dengan `FoundationNetworking` di Linux. `LLMClient.swift` saat ini memakai `data(for:)`, jadi tambahkan `URLSessionDataDelegate` untuk respons bertahap dan uji pemisahan pesan SSE antarblok. ACP memakai `Process` dan `Pipe` di Swift, bukan WebSocket Hub.
+- **CAD dan data:** gunakan mesin Swift native, C++17 dan Manifold 3.5.5 dari repositori, `JournalStore`, serta berkas proyek lokal. Gunakan Keychain di macOS, Secret Service di Linux, dan Credential Manager di Windows. Jika penyimpanan aman tidak tersedia, batasi kunci pada sesi aktif.
+
+### Mode A · Web tanpa ACP
+
+- **CAD:** gunakan SDK Swift 6.4.4 WASI penuh dan `@bjorn3/browser_wasi_shim` 0.4.2 di satu Web Worker. Kompilasi `Sources/CManifold` yang sama dengan B menjadi modul WASM kedua melalui [Emscripten](https://emscripten.org/docs/porting/connecting_cpp_and_javascript/Interacting-with-code.html) 7.0.5. Pertahankan `MeshGL64`, C++17, dan `MANIFOLD_PAR=-1`. Pemisahan modul menghindari penautan langsung pustaka C++ Emscripten ke runtime Swift WASI.
+- **Penghubung:** gunakan ABI C dengan fungsi impor dan ekspor WASM serta adapter TypeScript, tanpa JavaScriptKit. Muat kedua modul sebelum menerima skrip. Panggilan CSG tetap sinkron di dalam worker. Salin data antar-memori modul melalui buffer dengan panjang eksplisit, pertahankan presisi `Float64` dan indeks 64 bit saat komputasi. Bebaskan hasil dengan fungsi modul asal. Kirim salinan buffer tampilan ke UI melalui `postMessage` dengan daftar transfer.
+- **AI:** Fetch API, `ReadableStream`, `eventsource-parser` 4.1.4 untuk SSE dan `AbortController` untuk pembatalan. Gunakan JSON biasa jika penyedia tidak melakukan streaming. Tidak ada proksi Pangrupa.
+- **Data:** IndexedDB untuk metadata proyek, OPFS untuk berkas. Enkripsi kredensial dengan Web Crypto API (PBKDF2-SHA-256 dan AES-256-GCM) sebelum menulisnya ke `localStorage`. Service Worker dan Cache API hanya untuk aset statis A.
+
+### Pengujian, versi, dan distribusi
+
+- **Uji:** pertahankan XCTest dan `swift test`. Gunakan Vitest 5.1.2, React Testing Library 16.3.3, jsdom 27.4.0 untuk logika dan komponen. Gunakan Playwright 1.66.1 untuk Chromium, Firefox, dan WebKit. Uji GPU dan interaksi nyata secara terpisah dari jsdom.
+- **Kualitas:** `tsc --noEmit`, ESLint 10.17.0, `typescript-eslint` 8.79.0, Prettier 3.10.3. Simulasi `npm install --dry-run --strict-peer-deps` berhasil dengan Node 24.11.0 dan npm 11.17.0. Ini memeriksa resolusi paket, bukan keberhasilan kompilasi.
+- **CI:** GitHub Actions menjalankan `npm ci`, pemeriksaan kualitas, uji Swift dan web, lalu membuat dua paket. Kunci versi dengan `Web/package-lock.json` dan `Package.resolved` saat implementasi. Perubahan versi harus melewati pengujian yang sama. Jangan memasukkan kredensial pengguna ke CI.
+- **Distribusi:** bangun A di Linux sebagai situs HTTPS statis. Distribusikan B sebagai satu biner `pangrupa` (`pangrupa.exe` di Windows). Tanam hasil build React dan aset runtime Pangrupa ke dalam biner saat pengemasan, tanpa direktori aset atau bundel SwiftPM pendamping. Uji B pada Linux, macOS 14+, dan Windows sejak tahap 1. Dukungan Windows belum terbukti. Jika server gagal dibangun atau dijalankan di Windows, tahan peralihan platform itu dan penghapusan UI lama sampai ada keputusan eksplisit.
+
+## 0. Tetapkan acuan dan uji risiko teknis
+
+**Hasil audit 29 Desember 2026:** lihat [batas modul dan bukti teknis](fase-0-arsitektur.md) serta [matriks paritas](fase-0-paritas.md). Acuan Linux tersimpan di `~/.pangrupa-sup/fase-0-20261229-1326/`. Tangkapan layar berasal dari arsip yang diperiksa ulang. Prototipe di `prototypes/` adalah bukti lokal dari eksperimen sebelumnya dan belum tercatat di Git.
+
+- [x] Catat alur kerja dari [UX](ux.md), [desain](design.md), [inti aplikasi](core.md), dan [bahasa skrip](script-language.md). Buat matriks fitur dengan kolom UI lama, B, A, bukti uji, dan alasan perbedaan. Pisahkan fitur khusus platform dari regresi.
+- [x] Jalankan `swift test` dan simpan versi alat, contoh proyek tanpa rahasia, tangkapan layar, serta hasil ekspor acuan. **Hasil: 955 dari 956 uji lulus.** Pengulangan terpisah mengonfirmasi kegagalan `BuiltinTests.testThreadUnionedWithShankIsWatertight` di `BuiltinTests.swift:200`.
+
+**Tindak lanjut di luar audit fase 0:** periksa penyebab kegagalan mesh ulir sebelum memakai hasil native kasus ini sebagai acuan kelulusan. Kegagalan sudah muncul sebelum migrasi.
+
+### 0.1. Siapkan SDK Swift untuk WebAssembly
+
+Ikuti [panduan resmi Swift](https://www.swift.org/documentation/articles/wasm-getting-started.html) di Linux atau macOS, termasuk jika Xcode sudah terpasang. Untuk versi ini, Windows belum didukung sebagai mesin kompilasi silang. Pengguna Mode A hanya memerlukan peramban.
+
+Pada mesin acuan, `swift sdk list` global kosong. SwiftPM mengenali SDK penuh di `~/.pangrupa-sup/wasm-export/` dan SHA-256 arsip cocok dengan nilai di bawah. Untuk mengulang tanpa instalasi global, ikuti [perintah SDK terisolasi](fase-0-arsitektur.md#bukti-acuan-linux-29-desember-2026).
+
+- [x] Periksa `swift --version`. Jika Swift 6.4.4 belum aktif, gunakan `swiftly install 6.4.4` bila perlu, lalu `swiftly use 6.4.4`. Versi SDK dan Swift harus sama persis, termasuk saat memperbarui lingkungan CI.
+- [x] Periksa `swift sdk list`. Jika SDK belum tersedia, pasang paket resmi berikut dan cocokkan ID hasil instalasi:
+
+```sh
+swift sdk install https://download.swift.org/swift-6.4.4-release/wasm-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_wasm.artifactbundle.tar.gz \
+  --checksum 01e9c7af493f398d545050d5279901fff0fd9f3d0bd2fb345fd5ea862063a734
+swift sdk list
+```
+
+- [x] Gunakan SDK penuh `swift-6.4.4-RELEASE_wasm` untuk uji awal. Pertimbangkan `swift-6.4.4-RELEASE_wasm-embedded` hanya sebagai eksperimen pengurangan ukuran setelah fitur CAD lulus uji. Embedded Swift masih eksperimental dan hanya mendukung sebagian fitur bahasa.
+- [x] Buat paket executable `Hello` terpisah di `~/.pangrupa-sup/` dengan `swift package init --type executable`. Gunakan `#if os(WASI)` untuk mencetak `Hello from WASI!` pada target WASI dan pesan berbeda pada mesin pengembang. Dari direktori paket tersebut, jalankan:
+
+```sh
+swift build --swift-sdk swift-6.4.4-RELEASE_wasm
+swift run --swift-sdk swift-6.4.4-RELEASE_wasm
+```
+
+- [x] Pastikan kompilasi menghasilkan `Hello.wasm` dan eksekusi mencetak `Hello from WASI!`. Jika `swift run` tidak menyediakan WasmKit, uji berkas dengan runtime WASI yang kompatibel. Catat hasil kompilasi dan eksekusi secara terpisah.
+- [ ] Opsional: untuk ruang kerja khusus WASM, pilih Swift 6.4.4 di editor dan isi `.sourcekit-lsp/config.json` dengan `{"swiftPM":{"swiftSDK":"swift-6.4.4-RELEASE_wasm"}}`. Jangan paksa target WASM pada ruang kerja utama karena Mode B dan CLI tetap native.
+
+### 0.2. Hasil uji mesin CAD di peramban
+
+- [x] Prototipe CSG (`prototypes/wasm-csg/`) menjalankan `PangrupaScript` dan `PangrupaGeometry` dengan Swift 6.4.4 WASI di Web Worker. Skrip [adaptor lensa](../examples/lens-adapter.pgs) memanggil Manifold WASM melalui `MeshGL64` untuk lima pengurangan dan tiga penggabungan. Semua operasi berhasil tanpa komputasi di server.
+- [x] Hasilnya berupa mesh tertutup berukuran 67,5 × 67,5 × 29,8 mm. Seluruh 15.192 segitiga STL beserta orientasinya cocok dengan hasil native setelah mengabaikan urutan segitiga dan pergeseran siklik titik sudut.
+- [x] Uji lubang silinder 50 kali, baut pendek, skrip tidak valid, dan status kesalahan Manifold berhasil. Setelah pembatalan pada pengurangan pertama, worker baru dapat menjalankan skrip kembali.
+- [x] `MeshRaster` merender adaptor di Chrome tanpa WebGPU. Prototipe WebGPU (`prototypes/webgpu/`) membuktikan jalur WGSL secara terpisah. Peralihan otomatis antara keduanya masih harus diuji pada tahap 6.
+- [x] Prototipe ekspor (`prototypes/wasm-export/`) menghasilkan berkas kubus yang identik dengan versi native. Untuk adaptor, unduhan STL, 3MF, STEP, dan GLB lulus pemeriksaan struktur dan koordinat. Uji impor di aplikasi CAD lain masih diperlukan.
+
+### 0.3. Acuan performa Mode A
+
+Hasil uji ulang adaptor di Chrome 158 tanpa jendela pada Linux. Angka ini bukan batas penerimaan atau jaminan performa pada perangkat lain.
+
+| Pengukuran | Hasil |
+|---|---:|
+| Inisialisasi modul di worker, tanpa waktu unduh | 168,9 ms |
+| Evaluasi skrip dan pengukuran geometri di WASM | 257,8 ms |
+| Evaluasi native pada perangkat yang sama, tiga kali | 196,6 / 188,6 / 188,4 ms |
+| Render `MeshRaster` | 85,2 ms |
+| Ekspor STL / 3MF / STEP / GLB | 5,4 / 70,9 / 19,3 / 1,9 ms |
+| Seluruh berkas pada pemuatan awal tanpa kompresi | 61,56 MB |
+| Dua modul WASM saja setelah kompresi gzip tingkat 6 | 20,49 MB |
+
+Kapasitas gabungan memori linear WASM mencapai 84,67 MB setelah evaluasi dan 105,91 MB setelah keluaran dibuat. Angka ini bukan pemakaian memori aktual dan tidak bisa dibandingkan langsung dengan puncak RSS native (36.504 KiB).
+
+**Syarat lanjut:** gunakan contoh native dan WASM yang dapat diulang sebagai acuan regresi. Lanjutkan implementasi B terlebih dahulu. Mode A tetap harus lulus pengujian aplikasi pada tahap 4–6.
+
+## 1. Kontrak bersama dan potongan pertama Mode B
+
+- [ ] Buat `Web/` untuk React, TypeScript, Vite, dan renderer WebGPU + WGSL. Di `Web/src/runtime/`, definisikan layanan AI, CAD, proyek, berkas, pengaturan, dan kredensial. Pilih `LocalRuntime` atau `WebRuntime` sekali saat aplikasi dimuat. Komponen membaca daftar kemampuan, bukan memeriksa mode satu per satu.
+- [ ] Sediakan halaman **Pengaturan → Penyedia AI** di web A dan B tanpa memerlukan CLI atau penyuntingan berkas. Pengguna dapat memilih penyedia, mengatur URL API, memasukkan, mengganti, atau menghapus kunci, memilih model teks dan gambar, menguji koneksi, dan menyimpan konfigurasi. Tampilkan lokasi penyimpanan dan status kunci tanpa menampilkan kembali nilainya.
+- [ ] Uji kedua titik masuk dengan Playwright: buka tautan langsung, muat ulang, gunakan tombol kembali dan maju, lalu pindah proyek saat chat berjalan. Pastikan riwayat tidak tertukar dan navigasi tidak memicu permintaan AI baru.
+- [ ] Tetapkan versi skema proyek, satuan, sistem koordinat, identitas bagian, format mesh biner, batas ukuran, serta kesalahan terstruktur. Pertahankan pesan kesalahan interpreter. Buat contoh data yang diuji oleh Swift dan TypeScript.
+- [ ] Tambahkan target `PangrupaServer` dan satu executable gabungan server dan CLI (nama build sementara `pangrupa-local` selama `pangrupa` masih dipakai UI lama) beserta direktori sumber dan pengujian dalam perubahan yang sama. Pisahkan dependensi server, UI desktop, dan WASM. Gunakan HTTP untuk perintah serta berkas, WebSocket untuk peristiwa pekerjaan.
+- [ ] Sajikan aset lokal, buka peramban, lalu jalankan satu alur tanpa AI: masukkan skrip, bangun mesh native, tampilkan model, putar, simpan, buka kembali, dan ekspor STL. Kamera bergerak di peramban tanpa permintaan per bingkai.
+
+**Syarat lanjut:** alur tersebut berhasil tanpa internet, Node.js tidak dibutuhkan saat menjalankan paket B, dan executable desktop lama masih berfungsi.
+
+## 2. Mode B: keamanan, AI, dan migrasi data
+
+### Server lokal
+
+- [ ] Dengarkan hanya pada alamat loopback. Validasi `Host`, `Origin`, dan sesi pada HTTP serta WebSocket. Gunakan kode pembuka sekali pakai, kuki sesi `HttpOnly` dan `SameSite=Strict`, perlindungan CSRF, serta kebijakan konten yang membatasi koneksi React ke server sendiri. Jangan mencatat kode atau kunci.
+- [ ] Jangan sediakan proksi URL bebas atau eksekusi perintah shell dari halaman web. Batasi akses berkas ke proyek yang disetujui. Ikat rahasia ke penyedia dan alamat tujuan. Minta konfirmasi saat alamat berubah dan jangan teruskan kredensial lintas tujuan saat pengalihan.
+- [ ] Pertahankan server dan pekerjaan aktif saat tab atau peramban ditutup. Tangani port sibuk dan konflik perubahan proyek antartab. Hentikan proses anak ACP saat server keluar.
+
+### AI dan kredensial
+
+- [ ] Di B, kirim perubahan pengaturan dari formulir web ke server lokal melalui sesi terautentikasi. Kosongkan kolom kunci setelah pengiriman. Server menyimpan kredensial, menguji koneksi, memuat daftar model, dan menghubungi penyedia. Jangan simpan kunci di peramban atau kirim kembali nilainya. Sediakan pilihan profil ACP yang sudah dikonfigurasi hanya di B.
+- [ ] Gunakan kembali `LLMClient`, `ACPClient`, `ACPProvider`, `TurnPipeline`, `VisionCapability`, dan `JournalStore`. Sediakan satu model bawaan untuk teks dan gambar, dengan model gambar terpisah jika diperlukan. Pertahankan konfigurasi dua model yang sudah ada.
+- [ ] Gunakan ID pekerjaan dan nomor urut peristiwa. Sediakan status, aliran balasan, pembatalan, dan penyambungan kembali setelah halaman dimuat ulang tanpa mengirim prompt dua kali. Jangan mengulang otomatis permintaan berbayar yang statusnya tidak diketahui.
+- [ ] Jalankan Antigravity melalui [ACP resmi](https://antigravity.google/docs/ide/extensions/acp/), bukan token atau WebSocket internal Hub. Pertahankan penolakan izin alat secara bawaan. Uji juga agen ACP generik, proses mati, dan sesi yang dibatalkan.
+- [ ] Pisahkan `api_key` dari `Settings.swift` dan data yang dikirim ke React. Gunakan Keychain, Credential Manager, atau Secret Service. Jika tidak tersedia, tawarkan sesi saja. Pertahankan `PANGRUPA_API_KEY` untuk proses native tanpa menyalinnya ke disk atau mengirimkannya kembali ke UI. Jangan wariskan rahasia yang tidak diperlukan ke proses agen.
+- [ ] Migrasikan `settings.json` lama hanya setelah persetujuan pengguna. Tulis kunci ke penyimpanan aman, verifikasi pembacaan, baru hapus nilai lama secara atomik. Jika gagal, jangan timpa sumber. Uji migrasi berulang, pembatalan, dan akses CLI. Hindari cadangan baru berisi kunci terbuka.
+- [ ] Buka salinan proyek lama, cocokkan riwayat, lampiran, referensi, dan hasil model. Cegah dua aplikasi menulis jurnal yang sama bersamaan. Sediakan ekspor proyek portabel tanpa kredensial untuk perpindahan A ↔ B.
+
+**Syarat lanjut:** penyedia uji tanpa header CORS berfungsi di B. Rekaman jaringan peramban hanya menunjukkan koneksi aplikasi ke server sendiri. Uji negatif untuk origin asing, sesi tidak valid, pembacaan rahasia, dan akses berkas di luar proyek harus lulus. Uji langsung dengan akun pengguna hanya atas izin pengguna, terpisah dari pengujian otomatis.
+
+## 3. Selesaikan antarmuka bersama dan rilis uji B
+
+- [ ] Petakan token dari `Sources/PangrupaDesign/Theme.swift`, `Metrics.swift`, dan `Typography.swift` ke variabel CSS untuk tema terang dan gelap. Daftarkan melalui `@theme inline` agar komponen memakai kelas semantik seperti `bg-sidebar`, `text-primary`, dan `rounded-panel`. Gunakan Inter dan Hugeicons lokal. Pertahankan pengaturan pengurangan gerak serta chat yang terlihat sejak awal dan bisa disembunyikan.
+- [ ] Cocokkan komponen React dengan UI SwiftCrossUI saat ini dan [tangkapan layar acuan](screenshots/). Bandingkan ukuran panel, jarak, tipografi, radius bertingkat, warna, dan keadaan interaktif pada ukuran jendela yang sama di kedua tema. Periksa khusus pengaruh Tailwind Preflight pada tombol dan kolom input. Jangan tiru bingkai jendela desktop di peramban.
+- [ ] Pindahkan daftar proyek, chat, lampiran, tampilan model, pemilihan bagian, inspektur, editor, pengaturan, riwayat, dan ekspor. Uji fokus, pintasan, seret-lepas, perubahan ukuran, status sibuk, pembatalan, serta pemulihan kesalahan. Catat perbedaan seperti transparansi desktop yang tidak tersedia di peramban.
+- [ ] Kemas hasil kompilasi titik masuk Local dari sumber UI bersama. Uji instalasi bersih, pembukaan peramban, penghentian server, dan pembaruan pada setiap platform yang akan didukung. Tandai platform yang belum diuji.
+
+### 3.1. Satu biner `pangrupa` untuk UI dan CLI Mode B
+
+- [ ] Kemas executable gabungan dengan nama `pangrupa` di paket uji B yang terpisah dari instalasi lama. Tanpa argumen, jalankan server loopback dan ikon tray dalam proses yang sama (§3.2). Dengan subperintah seperti `pangrupa run model.pgs`, panggil mesin Swift langsung tanpa membuka peramban, membuat ikon tray, atau menjalankan server. `--help` dan argumen tidak valid juga tetap di terminal.
+- [ ] Untuk skrip lama, sediakan nama `pangrupa-cli` sebagai tautan ke biner yang sama jika platform mendukungnya. Pertahankan perilaku CLI saat dipanggil lewat tautan, termasuk tanpa argumen. Dokumentasikan migrasi ke `pangrupa` tanpa menyalin biner atau memasang executable kedua.
+- [ ] Pertahankan kompatibilitas `run`, `ask`, `profile`, `render`, `sessions`, `show`, `settings`, dan `doctor` untuk skrip otomatisasi. Uji opsi yang didukung, termasuk `--stdin`, `--json`, dan `--offline-demo`, serta kode keluar, keluaran standar, pesan kesalahan, dan berkas ekspor.
+- [ ] Gunakan ruang kerja, pengaturan penyedia, profil ACP, dan penyimpanan kredensial yang sama dengan server B. Uji membuka sesi buatan CLI di React dan membaca sesi buatan React melalui CLI. Saat keduanya aktif, cegah penulisan yang bertabrakan tanpa kehilangan data. Jangan tampilkan kunci dalam laporan CLI.
+
+### 3.2. Pintasan desktop dan ikon system tray Mode B
+
+- [ ] Saat pengguna membuka pintasan desktop atau menjalankan `pangrupa` tanpa argumen, tampilkan ikon tray dan buka UI di peramban bawaan segera setelah server siap. Jika Pangrupa sudah berjalan, minta proses yang aktif membuka UI tanpa membuat server atau ikon kedua. Batasi komunikasi antarproses ke pengguna yang sama.
+- [ ] Klik utama pada ikon membuka UI. Menu konteks hanya berisi **Open** dan **Quit**. **Open** melakukan tindakan yang sama dengan klik utama. Gunakan kode pembuka sekali pakai yang baru untuk setiap pembukaan. Menutup tab tidak menghapus ikon atau menghentikan server.
+- [ ] **Quit** menghentikan penerimaan pekerjaan baru, membatalkan pekerjaan aktif secara aman, menyelesaikan penulisan jurnal, menghentikan agen ACP milik server, menutup koneksi dan port, lalu menghapus ikon dan mengakhiri proses. Jangan tutup peramban atau proses CLI mandiri.
+- [ ] Uji pintasan berulang, klik ikon, kedua pilihan menu, penutupan tab, pembukaan kembali, dan peluncuran setelah **Quit** di desktop nyata Linux, macOS, dan Windows. Catat lingkungan yang membatasi klik utama atau tidak menyediakan tray. Sediakan cara keluar dari UI lokal jika tray tidak tersedia. Uji pula bahwa subperintah CLI berjalan tanpa sesi grafis.
+**Syarat lanjut:** pengguna dapat mengatur penyedia AI lewat web B, menyelesaikan satu proyek dari prompt sampai ekspor, membuka kembali UI dari tray, lalu keluar melalui **Quit** tanpa meninggalkan server aktif. Salin hanya biner ke direktori kosong dan uji UI beserta asetnya secara luring. Paket terpasang harus lulus uji kompatibilitas CLI di atas, baik saat server aktif maupun berhenti. Periksa tangkapan layar sebagai gambar dan uji interaksi di jendela nyata. Jangan mengganti distribusi utama dulu.
+
+## 4. Mode A: CAD dalam peramban
+
+- [ ] Integrasikan dua modul dari prototipe ke build produksi. Pisahkan `CManifold` native dari target WASI. Aktifkan `-fwasm-exceptions` saat mengompilasi dan menautkan `bridge.cpp`. Uji penerusan status kesalahan ke React.
+- [ ] Jalankan interpreter di Web Worker melalui HTTPS. Uji kubus dan adaptor dari editor React tanpa server B. Batasi waktu dan memori, hentikan worker saat dibatalkan, lalu pulihkan skrip dan abaikan hasil pekerjaan lama.
+- [ ] Terapkan `WebRuntime` dengan kontrak mesh tahap 1. Bandingkan dimensi, volume, orientasi permukaan, keutuhan mesh, hasil ekspor, dan pesan kesalahan terhadap native. Jangan mensyaratkan urutan segitiga identik.
+- [ ] Terapkan penyimpanan lokal berversi, pemulihan setelah muat ulang, pemberitahuan kuota, dan ekspor cadangan. Jika OPFS tidak tersedia, sediakan jalur impor dan unduh berkas. Uji perpindahan proyek B → A → B.
+- [ ] Sajikan WASM dengan MIME yang benar melalui HTTPS. Simpan aset aplikasi berversi untuk penggunaan luring setelah pemuatan pertama. Jangan simpan permintaan AI, kredensial, atau respons pribadi di cache aplikasi. Uji pembaruan tanpa mencampur versi React dan WASM.
+
+### 4.1. Optimasi dan pengujian lintas peramban
+
+- [ ] Muat modul hanya saat fitur CAD pertama kali diperlukan. Bandingkan ukuran build Swift yang dioptimalkan, Brotli, dan gzip. Ukur waktu sampai model tampil dengan cache kosong dan terisi. Pastikan pembukaan chat saja tidak mengunduh mesin CAD.
+- [ ] Ulangi evaluasi, ekspor, dan pembatalan di Chrome, Firefox, dan Safari. Periksa pelepasan buffer kedua modul, pertumbuhan memori, dan respons UI. Tetapkan batas performa dan toleransi numerik berdasarkan perangkat sasaran sebelum uji penerimaan.
+- [ ] Buka hasil ekspor di aplikasi lain yang mendukung setiap format. Periksa skala, orientasi, dan keutuhan model, termasuk satuan STEP.
+
+**Syarat lanjut:** matikan server B dan jaringan setelah aset siap. Buka proyek, edit skrip, render, simpan, muat ulang, lalu ekspor. Ulangi pada peramban sasaran dan dokumentasikan batas perangkat.
+
+## 5. Mode A: AI milik pengguna dan rilis web
+
+- [ ] Terapkan akses langsung untuk penyedia yang mengizinkan penggunaan dari peramban. Uji daftar model, teks, gambar, streaming, pembatalan, dan kesalahan autentikasi. Samakan aturan prompt dan perbaikan skrip dengan B melalui contoh kontrak bersama. Jangan menduplikasi logika CAD di TypeScript.
+- [ ] Di pengaturan web A, gunakan memori sesi secara bawaan. Jika pengguna memilih penyimpanan permanen, enkripsi konfigurasi penyedia dan kunci API sebelum menyimpannya di `localStorage`. Gunakan salt acak untuk derivasi kunci dari kata sandi dan IV unik setiap kali mengenkripsi. Jangan simpan kata sandi atau kunci dekripsi. Uji simpan, muat ulang, buka kunci, ganti, hapus, kata sandi salah, data rusak, dan penyimpanan yang diblokir. Jangan beralih ke teks biasa jika penyimpanan gagal. Jelaskan risiko skrip berbahaya saat data terbuka.
+- [ ] Jika CORS, izin jaringan lokal, atau kebijakan penyedia menghalangi koneksi, tampilkan alasannya sejauh diketahui dan arahkan ke B. Jangan mengirim ulang prompt melalui layanan lain.
+- [ ] Pastikan paket A tidak menyertakan klien, opsi penyedia, pengaturan, atau koneksi ACP. Uji impor proyek B yang memakai ACP: model dan riwayat tetap bisa dibuka tanpa menghubungi agen. Minta pengguna memilih penyedia API yang kompatibel sebelum mengirim pesan baru.
+- [ ] Uji rilis statis tanpa server Pangrupa. Pastikan tidak ada rahasia dalam aset, log, ekspor, atau laporan kesalahan. Periksa tujuan permintaan jaringan dengan penyedia uji.
+
+**Syarat lanjut:** A berfungsi tanpa instalasi. Perbedaan kemampuan dengan B terlihat sebelum pengguna memilih penyedia. Pengguna bisa memindahkan proyek ke B tanpa ikut memindahkan rahasia.
+
+## 6. Persetujuan peralihan sebelum menghapus UI lama
+
+- [ ] Jalankan pengujian Swift, kontrak lintas bahasa, build produksi A/B, dan uji menyeluruh di peramban. Bedakan hasil penyedia simulasi dari pengujian nyata. Catat versi, platform, dan fitur yang belum terbukti.
+- [ ] Uji kedua mode tanpa WebGPU sejak awal dan saat perangkat GPU hilang setelah model tampil. Pastikan model terlihat, orbit dan zoom berfungsi, serta posisi kamera tidak berubah saat beralih. Bandingkan tangkapan layar dengan jalur GPU dan ukur latensi interaksi. Pesan tanpa model atau kanvas kosong tidak lulus.
+- [ ] Petakan 31 keadaan visual dan 5 langkah interaksi dari `Packaging/visual-check.sh` ke pengujian pengganti. Tinjau gambar terang, gelap, sempit, lebar, dan status kesalahan. Uji klik, papan ketik, roda tetikus, seret, dan gestur kamera pada jendela nyata. Simpan acuan lama sampai pengganti disetujui.
+- [ ] Tutup setiap selisih fitur kritis atau minta persetujuan atas pengecualian. Latih pemulihan dengan paket lama dan salinan proyek yang kompatibel. Untuk kunci yang sudah dimigrasikan, gunakan masukan ulang atau mekanisme sesi, bukan mengembalikan kunci terbuka ke JSON.
+- [ ] Jadikan B pengganti desktop dalam satu siklus rilis uji. Sediakan paket lama untuk pemulihan. Hentikan peralihan jika ada kehilangan data, kebocoran kredensial, regresi CAD, atau hambatan alur kerja utama.
+
+**Keputusan lanjut atau tunda:** minta persetujuan penghapusan setelah bukti A dan B ditinjau. Jika salah satu belum siap, pertahankan SwiftCrossUI.
+
+## 7. Terakhir: hapus UI desktop SwiftCrossUI
+
+Kerjakan sebagai perubahan tersendiri yang mudah dibatalkan. Jangan sertakan migrasi data baru di sini.
+
+- [ ] Jadikan executable gabungan sebagai produk `pangrupa`. Hapus target executable sementara dan `pangrupa-cli` terpisah setelah logika CLI dipindahkan. Periksa pemanggil lama, tautan kompatibilitas, ikon, dan pintasan desktop. Gunakan `pangrupa-bundle` hanya saat pengemasan, bukan sebagai bagian dari distribusi B.
+- [ ] Audit `Sources/PangrupaCLIKit/BundleAssets.swift` dan `PangrupaDesignTests`. `PangrupaCLIKit` masih bergantung pada `PangrupaDesign`. Pertahankan bagian bersama atau pindahkan aset dan token beserta lisensi dan pengujiannya sebelum menghapus bagian khusus desktop.
+- [ ] Setelah ada pengujian pengganti, hapus `Sources/PangrupaUI`, bagian khusus UI lama di `Sources/pangrupa`, dan pengujian yang hanya menguji SwiftCrossUI. Pindahkan pengujian perilaku inti yang masih relevan terlebih dahulu.
+- [ ] Bersihkan produk, target, dan dependensi di `Package.swift`. Lepas SwiftCrossUI, backend GTK, pin Android, dan paket gambar hanya jika tidak ada pengguna lain. Perbarui `Package.resolved` melalui SwiftPM. Jangan hapus `CManifold`, `PangrupaGeometry`, `PangrupaScript`, atau `PangrupaCore`.
+- [ ] Ganti skrip tangkapan layar lama, paket Linux/macOS/Windows, petunjuk instalasi, dan dokumentasi UX. Tandai rencana animasi desktop yang tidak lagi berlaku tanpa menghilangkan riwayat keputusan desain.
+- [ ] Dari lingkungan bersih tanpa GTK, jalankan `swift test`, build rilis `pangrupa` dan alat pengemasan `pangrupa-bundle`, serta build dan uji A/B. Uji paket terpasang, aset CLI, proyek lama, ACP khusus B, dan ekspor. Pastikan tidak ada jalur build aktif yang masih memerlukan SwiftCrossUI.
+
+**Selesai bila** React menjadi satu-satunya antarmuka ruang kerja, ikon tray native B tetap berfungsi, kedua mode lolos matriks penerimaan, dan pengguna tetap dapat membuka proyek serta menjalankan CLI tanpa dependensi UI lama. Jika pemeriksaan akhir gagal, batalkan perubahan penghapusan dan gunakan paket sebelumnya.
