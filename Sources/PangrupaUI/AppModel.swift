@@ -18,6 +18,7 @@ import SwiftCrossUI
 
 public enum ExportKind: String, CaseIterable, Sendable {
     case stl
+    case threemf
     case step
     case glb
     case script
@@ -25,6 +26,7 @@ public enum ExportKind: String, CaseIterable, Sendable {
     public var defaultFileName: String {
         switch self {
         case .stl: return "model.stl"
+        case .threemf: return "model.3mf"
         case .step: return "model.step"
         case .glb: return "model.glb"
         case .script: return UIText.scriptFileNameDefault
@@ -329,8 +331,10 @@ public final class AppModel: ObservableObject {
 
     @Published public var collapsedCards: Set<String> = []
     @Published public var expandedCards: Set<String> = []
-    @Published public var openDisclosures: Set<String> = ["sec-dimensions", "sec-exports"]
+    @Published public var openDisclosures: Set<String> = ["sec-dimensions", "sec-printability", "sec-exports"]
     @Published public var copiedID: String?
+    /// 3D-printing readiness metrics for the currently loaded mesh.
+    public private(set) var printability: PrintabilityReport?
 
     // MARK: Settings
 
@@ -1348,6 +1352,7 @@ public final class AppModel: ObservableObject {
         renderGeneration &+= 1
         guard let model else {
             mesh = nil
+            printability = nil
             meshModelID = nil
             preview = nil
             return
@@ -1356,6 +1361,7 @@ public final class AppModel: ObservableObject {
         preview = nil
         meshModelID = model.id
         mesh = nil
+        printability = nil
         guard let url = workspace.modelFileURL(modelID: model.id, filename: "model.stl"),
             let data = FileManager.default.contents(atPath: url.path)
         else {
@@ -1363,6 +1369,7 @@ public final class AppModel: ObservableObject {
         }
         mesh = try? STLImport.load(data)
         if let mesh {
+            printability = MeshProfiler.printability(for: mesh)
             var next = camera
             next.target = mesh.bbox.center
             camera = next
@@ -1724,6 +1731,10 @@ public final class AppModel: ObservableObject {
                 available: fileExists(workspace.modelFileURL(modelID: model.id, filename: "model.stl"))))
         options.append(
             ExportOption(
+                kind: .threemf, title: UIText.exportThreeMF, fileName: "model.3mf",
+                available: fileExists(workspace.modelFileURL(modelID: model.id, filename: "model.3mf")) || mesh != nil))
+        options.append(
+            ExportOption(
                 kind: .step, title: UIText.exportStep, fileName: "model.step",
                 available: fileExists(workspace.modelFileURL(modelID: model.id, filename: "model.step"))))
         if model.hasGLB {
@@ -1745,6 +1756,7 @@ public final class AppModel: ObservableObject {
         guard let model else { return kind.defaultFileName }
         switch kind {
         case .stl: return "model.stl"
+        case .threemf: return "model.3mf"
         case .step: return "model.step"
         case .glb: return "model.glb"
         case .script: return model.scriptFile ?? UIText.scriptFileNameDefault
@@ -1756,6 +1768,7 @@ public final class AppModel: ObservableObject {
         guard let model else { return nil }
         switch kind {
         case .stl: return workspace.modelFileURL(modelID: model.id, filename: "model.stl")
+        case .threemf: return workspace.modelFileURL(modelID: model.id, filename: "model.3mf")
         case .step: return workspace.modelFileURL(modelID: model.id, filename: "model.step")
         case .glb: return workspace.modelFileURL(modelID: model.id, filename: "model.glb")
         case .script: return scriptURL()
@@ -1764,6 +1777,26 @@ public final class AppModel: ObservableObject {
 
     /// Copies an artifact to the place the save dialog chose.
     public func export(_ kind: ExportKind, to destination: URL) {
+        if kind == .threemf {
+            do {
+                let manager = FileManager.default
+                if manager.fileExists(atPath: destination.path) {
+                    try manager.removeItem(at: destination)
+                }
+                if let source = exportURL(.threemf), fileExists(source) {
+                    try manager.copyItem(at: source, to: destination)
+                } else if let mesh {
+                    try ThreeMFExport.write(mesh, to: destination, name: model?.id ?? "part")
+                } else {
+                    showNotice(UIText.exportMissing)
+                    return
+                }
+                showNotice("\(UIText.exportSaved) \(destination.lastPathComponent)")
+            } catch {
+                showNotice(UIText.exportFailed)
+            }
+            return
+        }
         guard let source = exportURL(kind), fileExists(source) else {
             showNotice(UIText.exportMissing)
             return

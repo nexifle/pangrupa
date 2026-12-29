@@ -39,7 +39,10 @@ public enum Prompts {
           sweeps and hundreds of booleans; each boolean is a triangle-mesh operation.
 
         Language essentials (see the skills reference for the complete API):
-        - Primitives: `Box(length, width, height)`, `Cylinder(radius: 6, height: 8)`,
+        - Primitives: `Box(length, width, height)`,
+          `ChamferedBox(length, width, height, chamfer)`,
+          `RoundedBox(length, width, height, radius, segments: 6)`,
+          `Cylinder(radius: 6, height: 8)`,
           `Cone(bottomRadius: 6, topRadius: 2, height: 8)`, `Sphere(radius: 5)`,
           `Torus(majorRadius: 10, minorRadius: 2)`, `Wedge(20, 10, 8)`.
           Pass keyword labels exactly as documented (`radius:`, `height:`).
@@ -48,7 +51,8 @@ public enum Prompts {
           `Ellipse(radiusX, radiusY)`, `Slot(width, height)`,
           `RegularPolygon(radius, sides, majorRadius: true)`, `Polygon([[x, y], …])`.
           Sketch methods: `.translated(x:, y:)`, `.rotated(degrees:)`,
-          `.scaled(factor)`, `.on(plane)`.
+          `.scaled(factor)`, `.filleted(radius, segments: 8)`,
+          `.chamfered(size)`, `.on(plane)`.
         - Sketch → solid: `extrude(sketch, amount)` (negative extrudes the other
           way; optional `taperDegrees`), `revolve(sketch, degrees)` (default 360,
           about the sketch's local Y axis — the profile must sit at x >= 0),
@@ -144,12 +148,13 @@ public enum Prompts {
         - Self-check mentally after each boolean: the volume must change. A cut that
           removes nothing means the tool missed the body.
 
-        No 3D fillets or chamfers:
-        - The language has no `fillet`/`chamfer` on solids. Do not invent one.
-        - If an edge treatment is wanted, approximate it in 2D BEFORE extruding:
-          `RoundedRectangle(width, height, radius)` for rounded corners, a `Polygon`
-          profile with bevelled corners, or a revolved triangular profile for a
-          chamfered/riveted edge; or leave the edge sharp and say so in the reply.
+        No arbitrary post-boolean 3D fillets or chamfers:
+        - The language has no `fillet`/`chamfer` method on arbitrary solids. Do not invent one.
+        - For chamfered or rounded boxes, use `ChamferedBox(length, width, height, chamfer)`
+          or `RoundedBox(length, width, height, radius, segments: 6)`.
+        - For 2D profiles before extruding, use `RoundedRectangle(width, height, radius)`,
+          `.filleted(radius, segments: 8)` or `.chamfered(size)` on any `Sketch`, or a
+          revolved profile; otherwise leave post-boolean edges sharp and say so in the reply.
 
         Threads (screw/bolt/nut):
         - The shank is the MINOR diameter; the thread ridge brings it out to the MAJOR

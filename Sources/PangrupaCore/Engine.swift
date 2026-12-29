@@ -30,14 +30,19 @@ public struct ModelArtifacts: Equatable, Sendable {
     public var step: URL
     /// Absolute URL of `model.glb` when the GLB export succeeded.
     public var glb: URL?
+    /// Absolute URL of `model.3mf` when the 3MF export succeeded.
+    public var threeMF: URL?
     /// Absolute URL of the generated script (`model.pgs`).
     public var script: URL?
 
-    public init(modelID: String, stl: URL, step: URL, glb: URL? = nil, script: URL? = nil) {
+    public init(
+        modelID: String, stl: URL, step: URL, glb: URL? = nil, threeMF: URL? = nil, script: URL? = nil
+    ) {
         self.modelID = modelID
         self.stl = stl
         self.step = step
         self.glb = glb
+        self.threeMF = threeMF
         self.script = script
     }
 }
@@ -146,10 +151,11 @@ public final class ScriptCadEngine: CadEngine, @unchecked Sendable {
             return EngineRun(
                 ok: false, stage: .exec, error: describe(error), execMS: elapsedMS(), modelDir: dir)
         }
-        // Exports: STL and STEP are required; GLB is best effort.
+        // Exports: STL and STEP are required; GLB and 3MF are best effort.
         let stlURL = dir.appendingPathComponent("model.stl")
         let stepURL = dir.appendingPathComponent("model.step")
         let glbURL = dir.appendingPathComponent("model.glb")
+        let threeMFURL = dir.appendingPathComponent("model.3mf")
         do {
             let stlData = STLExport.binaryData(mesh)
             try AtomicFile.write(stlData, to: stlURL, permissions: 0o600)
@@ -170,6 +176,16 @@ public final class ScriptCadEngine: CadEngine, @unchecked Sendable {
         } catch {
             glb = nil
         }
+        var threeMF: URL? = nil
+        do {
+            let threeMFData = ThreeMFExport.data(mesh, name: modelID)
+            if !threeMFData.isEmpty {
+                try AtomicFile.write(threeMFData, to: threeMFURL, permissions: 0o600)
+                threeMF = threeMFURL
+            }
+        } catch {
+            threeMF = nil
+        }
 
         // Extra guard: both required exports must exist on disk.
         if !FileManager.default.fileExists(atPath: stlURL.path)
@@ -182,7 +198,7 @@ public final class ScriptCadEngine: CadEngine, @unchecked Sendable {
 
         let figures = ScriptCadEngine.meshFigures(for: mesh)
         let artifacts = ModelArtifacts(
-            modelID: modelID, stl: stlURL, step: stepURL, glb: glb, script: scriptURL)
+            modelID: modelID, stl: stlURL, step: stepURL, glb: glb, threeMF: threeMF, script: scriptURL)
         return EngineRun(
             ok: true, stage: .exec, error: nil, artifacts: artifacts, mesh: figures,
             guides: guides, execMS: elapsedMS(), modelDir: dir)

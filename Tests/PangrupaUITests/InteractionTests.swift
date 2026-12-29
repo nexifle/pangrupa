@@ -342,6 +342,52 @@ final class InteractionTests: XCTestCase {
     }
     #endif
 
+    func testPrintabilityPopulatesAndOnTheFlyThreeMFExports() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: root) }
+
+        let paths = AppPaths(configDir: root, dataDir: root)
+        let firstWorkspace = Workspace(paths: paths)
+        let session = firstWorkspace.newSession(title: "Chamfered")
+        let modelID = "m9876543210"
+        let modelDir = paths.modelsDir
+            .appendingPathComponent(session.ownerID, isDirectory: true)
+            .appendingPathComponent(modelID, isDirectory: true)
+        try FileManager.default.createDirectory(at: modelDir, withIntermediateDirectories: true)
+        let mesh = Primitives.chamferedBox(length: 20, width: 10, height: 8, chamfer: 1.5).baseAtZ()
+        try STLExport.binaryData(mesh).write(to: modelDir.appendingPathComponent("model.stl"))
+
+        let store = try JournalStore(dataDir: paths.dataDir)
+        _ = store.recordTurn(
+            session: session,
+            user: UserDraft(content: "chamfered box"),
+            assistant: AssistantDraft(content: "done"),
+            model: ModelDraft(
+                id: modelID,
+                mesh: MeshFigures(triangles: mesh.triangles.count, bboxMM: [20, 10, 8], volumeMM3: mesh.volume),
+                hasGLB: false,
+                scriptFile: nil
+            )
+        )
+
+        let model = AppModel(workspace: Workspace(paths: paths))
+        let report = try XCTUnwrap(model.printability)
+        XCTAssertTrue(report.isWatertight)
+        XCTAssertEqual(report.components, 1)
+        XCTAssertEqual(report.overhangFraction, 0, accuracy: 1e-6)
+        XCTAssertTrue(report.restsOnBuildPlate)
+        XCTAssertTrue(model.exportOptions.contains { $0.kind == .threemf && $0.available })
+
+        // No model.3mf on disk -> verifies on-the-fly 3MF export fallback.
+        let out = root.appendingPathComponent("exported.3mf")
+        model.export(.threemf, to: out)
+        let data = try Data(contentsOf: out)
+        XCTAssertEqual(Array(data.prefix(4)), [0x50, 0x4B, 0x03, 0x04])
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(text.contains("3D/3dmodel.model"))
+    }
+
     func testLatestViewportRequestWinsWithoutBlockingTheCaller() async throws {
         let model = try makeModel()
         model.setCanvasSize(width: 180, height: 160)

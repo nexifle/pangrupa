@@ -234,6 +234,108 @@ public struct Sketch: Equatable, Sendable {
         Sketch(rawLoops: loops, plane: plane)
     }
 
+    /// Returns a copy with every sharp corner bevelled by `size` mm along both
+    /// incident edges. Each corner's chamfer distance is clamped to 49 % of
+    /// its shorter adjacent edge so neighbouring bevels never cross.
+    public func chamfered(_ size: Double) -> Sketch {
+        guard size > 1e-12 else { return self }
+        var newLoops: [[Vec2]] = []
+        newLoops.reserveCapacity(loops.count)
+        for loop in loops {
+            let n = loop.count
+            guard n >= 3 else { continue }
+            var out: [Vec2] = []
+            out.reserveCapacity(n * 2)
+            for i in 0..<n {
+                let prev = loop[(i - 1 + n) % n]
+                let p = loop[i]
+                let next = loop[(i + 1) % n]
+                let vPrev = prev - p
+                let vNext = next - p
+                let lenPrev = vPrev.length
+                let lenNext = vNext.length
+                guard lenPrev > 1e-9, lenNext > 1e-9 else {
+                    out.append(p)
+                    continue
+                }
+                let uPrev = vPrev / lenPrev
+                let uNext = vNext / lenNext
+                if abs(uPrev.x * uNext.y - uPrev.y * uNext.x) < 1e-6 {
+                    out.append(p)
+                    continue
+                }
+                let d = min(size, lenPrev * 0.49, lenNext * 0.49)
+                out.append(p + uPrev * d)
+                out.append(p + uNext * d)
+            }
+            newLoops.append(out)
+        }
+        return Sketch(loops: newLoops, plane: plane)
+    }
+
+    /// Returns a copy with every sharp corner rounded to an arc of `radius` mm
+    /// sampled into `segments` steps (minimum 2). Works on both convex and
+    /// concave polygon corners; trim distance is clamped to 49 % of the
+    /// shorter adjacent edge so neighbouring arcs never overlap.
+    public func filleted(_ radius: Double, segments: Int = 8) -> Sketch {
+        guard radius > 1e-12 else { return self }
+        let arcSteps = max(2, segments)
+        var newLoops: [[Vec2]] = []
+        newLoops.reserveCapacity(loops.count)
+        for loop in loops {
+            let n = loop.count
+            guard n >= 3 else { continue }
+            var out: [Vec2] = []
+            out.reserveCapacity(n * (arcSteps + 1))
+            for i in 0..<n {
+                let prev = loop[(i - 1 + n) % n]
+                let p = loop[i]
+                let next = loop[(i + 1) % n]
+                let vPrev = prev - p
+                let vNext = next - p
+                let lenPrev = vPrev.length
+                let lenNext = vNext.length
+                guard lenPrev > 1e-9, lenNext > 1e-9 else {
+                    out.append(p)
+                    continue
+                }
+                let uPrev = vPrev / lenPrev
+                let uNext = vNext / lenNext
+                let dot = min(1.0, max(-1.0, uPrev.x * uNext.x + uPrev.y * uNext.y))
+                let theta = acos(dot)
+                if theta < 1e-4 || abs(theta - Double.pi) < 1e-4 {
+                    out.append(p)
+                    continue
+                }
+                let sinHalf = sin(theta * 0.5)
+                let tanHalf = tan(theta * 0.5)
+                let trim = min(radius / tanHalf, lenPrev * 0.49, lenNext * 0.49)
+                let r = trim * tanHalf
+                let bSum = uPrev + uNext
+                let bLen = bSum.length
+                guard r > 1e-9, bLen > 1e-9, sinHalf > 1e-9 else {
+                    out.append(p)
+                    continue
+                }
+                let t1 = p + uPrev * trim
+                let t2 = p + uNext * trim
+                let bUnit = bSum / bLen
+                let center = p + bUnit * (r / sinHalf)
+                let a1 = atan2(t1.y - center.y, t1.x - center.x)
+                let a2 = atan2(t2.y - center.y, t2.x - center.x)
+                var delta = a2 - a1
+                while delta <= -Double.pi { delta += 2.0 * Double.pi }
+                while delta > Double.pi { delta -= 2.0 * Double.pi }
+                for k in 0...arcSteps {
+                    let a = a1 + delta * Double(k) / Double(arcSteps)
+                    out.append(Vec2(center.x + r * cos(a), center.y + r * sin(a)))
+                }
+            }
+            newLoops.append(out)
+        }
+        return Sketch(loops: newLoops, plane: plane)
+    }
+
     // MARK: Derived values
 
     /// Net area of the sketch in mm²: the outer loop area minus the hole

@@ -70,7 +70,7 @@ final class Interpreter {
         "united", "subtracted", "intersected",
     ]
     private static let shapeProperties = ["bounds", "size", "volume"]
-    private static let sketchMethods = ["translated", "rotated", "scaled", "on"]
+    private static let sketchMethods = ["translated", "rotated", "scaled", "on", "filleted", "chamfered"]
 
     /// - Parameters:
     ///   - limits: execution limits.
@@ -1088,6 +1088,31 @@ final class Interpreter {
                 line: line
             )
             return .sketch(sketch.on(plane))
+
+        case "filleted":
+            let binder = ArgumentBinder("filleted", ["radius", "segments"], line: line)
+            let values = try binder.bind(arguments)
+            let radius = try ScriptConvert.positive(
+                try binder.value("radius", from: values),
+                "filleted radius",
+                line: line
+            )
+            let segmentsValue = try binder.value("segments", from: values, default: .number(8))
+            let segments = try ScriptConvert.integer(segmentsValue, "filleted segments", line: line)
+            guard (2...64).contains(segments) else {
+                throw runtimeError("filleted segments must be between 2 and 64, got \(segments)", line)
+            }
+            return .sketch(sketch.filleted(radius, segments: segments))
+
+        case "chamfered":
+            let binder = ArgumentBinder("chamfered", ["size"], line: line)
+            let values = try binder.bind(arguments)
+            let size = try ScriptConvert.positive(
+                try binder.value("size", from: values),
+                "chamfered size",
+                line: line
+            )
+            return .sketch(sketch.chamfered(size))
 
         default:
             throw runtimeError(

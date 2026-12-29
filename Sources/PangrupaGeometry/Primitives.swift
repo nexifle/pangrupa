@@ -265,12 +265,195 @@ public enum Primitives {
         return Mesh(triangles: tris)
     }
 
+    // MARK: - Chamfered Box
+
+    /// Axis-aligned box with 45° bevels of size `chamfer` on all 12 edges and
+    /// triangular corner facets, centred on the origin. Full extents `length`
+    /// (x), `width` (y) and `height` (z). Exact 24-vertex, 44-triangle closed
+    /// manifold mesh with zero CSG overhead.
+    public static func chamferedBox(
+        length: Double,
+        width: Double,
+        height: Double,
+        chamfer: Double
+    ) -> Mesh {
+        let hx = length * 0.5
+        let hy = width * 0.5
+        let hz = height * 0.5
+        guard hx > 0, hy > 0, hz > 0 else { return .empty }
+        if chamfer <= 0 {
+            return box(length: length, width: width, height: height)
+        }
+        let c = min(chamfer, hx * 0.999, hy * 0.999, hz * 0.999)
+        let ix = hx - c
+        let iy = hy - c
+        let iz = hz - c
+
+        func vx(_ sx: Double, _ sy: Double, _ sz: Double) -> Vec3 { Vec3(sx * hx, sy * iy, sz * iz) }
+        func vy(_ sx: Double, _ sy: Double, _ sz: Double) -> Vec3 { Vec3(sx * ix, sy * hy, sz * iz) }
+        func vz(_ sx: Double, _ sy: Double, _ sz: Double) -> Vec3 { Vec3(sx * ix, sy * iy, sz * hz) }
+
+        var tris: [Tri] = []
+        tris.reserveCapacity(44)
+
+        // 6 main rectangular faces
+        addOutwardQuad(vx(1, -1, -1), vx(1, 1, -1), vx(1, 1, 1), vx(1, -1, 1), outward: Vec3(1, 0, 0), into: &tris)
+        addOutwardQuad(vx(-1, -1, -1), vx(-1, 1, -1), vx(-1, 1, 1), vx(-1, -1, 1), outward: Vec3(-1, 0, 0), into: &tris)
+        addOutwardQuad(vy(-1, 1, -1), vy(1, 1, -1), vy(1, 1, 1), vy(-1, 1, 1), outward: Vec3(0, 1, 0), into: &tris)
+        addOutwardQuad(vy(-1, -1, -1), vy(1, -1, -1), vy(1, -1, 1), vy(-1, -1, 1), outward: Vec3(0, -1, 0), into: &tris)
+        addOutwardQuad(vz(-1, -1, 1), vz(1, -1, 1), vz(1, 1, 1), vz(-1, 1, 1), outward: Vec3(0, 0, 1), into: &tris)
+        addOutwardQuad(vz(-1, -1, -1), vz(1, -1, -1), vz(1, 1, -1), vz(-1, 1, -1), outward: Vec3(0, 0, -1), into: &tris)
+
+        // 4 vertical edge bevels
+        for sx in [-1.0, 1.0] {
+            for sy in [-1.0, 1.0] {
+                addOutwardQuad(
+                    vx(sx, sy, -1), vy(sx, sy, -1), vy(sx, sy, 1), vx(sx, sy, 1),
+                    outward: Vec3(sx, sy, 0), into: &tris)
+            }
+        }
+        // 4 X-parallel edge bevels
+        for sy in [-1.0, 1.0] {
+            for sz in [-1.0, 1.0] {
+                addOutwardQuad(
+                    vy(-1, sy, sz), vz(-1, sy, sz), vz(1, sy, sz), vy(1, sy, sz),
+                    outward: Vec3(0, sy, sz), into: &tris)
+            }
+        }
+        // 4 Y-parallel edge bevels
+        for sx in [-1.0, 1.0] {
+            for sz in [-1.0, 1.0] {
+                addOutwardQuad(
+                    vx(sx, -1, sz), vz(sx, -1, sz), vz(sx, 1, sz), vx(sx, 1, sz),
+                    outward: Vec3(sx, 0, sz), into: &tris)
+            }
+        }
+        // 8 triangular corner facets
+        for sx in [-1.0, 1.0] {
+            for sy in [-1.0, 1.0] {
+                for sz in [-1.0, 1.0] {
+                    addOutwardTri(
+                        vx(sx, sy, sz), vy(sx, sy, sz), vz(sx, sy, sz),
+                        outward: Vec3(sx, sy, sz), into: &tris)
+                }
+            }
+        }
+        return Mesh(triangles: tris)
+    }
+
+    // MARK: - Rounded Box
+
+    /// Axis-aligned box with rounded edges and spherical corners of `radius`,
+    /// centred on the origin. Full extents `length` (x), `width` (y) and
+    /// `height` (z). `segments` controls quarter-arc steps per corner (min 2).
+    /// Closed watertight manifold with zero CSG overhead.
+    public static func roundedBox(
+        length: Double,
+        width: Double,
+        height: Double,
+        radius: Double,
+        segments: Int = 6
+    ) -> Mesh {
+        let hx = length * 0.5
+        let hy = width * 0.5
+        let hz = height * 0.5
+        guard hx > 0, hy > 0, hz > 0 else { return .empty }
+        if radius <= 0 {
+            return box(length: length, width: width, height: height)
+        }
+        let r = min(radius, hx * 0.999, hy * 0.999, hz * 0.999)
+        let ix = hx - r
+        let iy = hy - r
+        let iz = hz - r
+        let n = max(2, segments)
+
+        var samples: [(sign: Double, val: Double)] = []
+        samples.reserveCapacity(2 * n + 2)
+        for k in 0...n {
+            samples.append((-1.0, -1.0 + Double(k) / Double(n)))
+        }
+        for k in 0...n {
+            samples.append((1.0, Double(k) / Double(n)))
+        }
+
+        func point(
+            _ sx: Double, _ vx: Double,
+            _ sy: Double, _ vy: Double,
+            _ sz: Double, _ vz: Double
+        ) -> Vec3 {
+            let u = Vec3(vx, vy, vz).normalized
+            return Vec3(sx * ix + r * u.x, sy * iy + r * u.y, sz * iz + r * u.z)
+        }
+
+        let m = samples.count - 1
+        var tris: [Tri] = []
+        tris.reserveCapacity(6 * m * m * 2)
+
+        for side in [-1.0, 1.0] {
+            // ±Z faces
+            let outZ = Vec3(0, 0, side)
+            for i in 0..<m {
+                for j in 0..<m {
+                    let a = samples[i], b = samples[i + 1]
+                    let c = samples[j], d = samples[j + 1]
+                    addOutwardQuad(
+                        point(a.sign, a.val, c.sign, c.val, side, side),
+                        point(b.sign, b.val, c.sign, c.val, side, side),
+                        point(b.sign, b.val, d.sign, d.val, side, side),
+                        point(a.sign, a.val, d.sign, d.val, side, side),
+                        outward: outZ, into: &tris)
+                }
+            }
+            // ±Y faces
+            let outY = Vec3(0, side, 0)
+            for i in 0..<m {
+                for j in 0..<m {
+                    let a = samples[i], b = samples[i + 1]
+                    let c = samples[j], d = samples[j + 1]
+                    addOutwardQuad(
+                        point(a.sign, a.val, side, side, c.sign, c.val),
+                        point(b.sign, b.val, side, side, c.sign, c.val),
+                        point(b.sign, b.val, side, side, d.sign, d.val),
+                        point(a.sign, a.val, side, side, d.sign, d.val),
+                        outward: outY, into: &tris)
+                }
+            }
+            // ±X faces
+            let outX = Vec3(side, 0, 0)
+            for i in 0..<m {
+                for j in 0..<m {
+                    let a = samples[i], b = samples[i + 1]
+                    let c = samples[j], d = samples[j + 1]
+                    addOutwardQuad(
+                        point(side, side, a.sign, a.val, c.sign, c.val),
+                        point(side, side, b.sign, b.val, c.sign, c.val),
+                        point(side, side, b.sign, b.val, d.sign, d.val),
+                        point(side, side, a.sign, a.val, d.sign, d.val),
+                        outward: outX, into: &tris)
+                }
+            }
+        }
+        return Mesh(triangles: tris)
+    }
+
     // MARK: - Helpers
 
     /// Appends a quad as two counter-clockwise triangles.
     private static func addQuad(_ a: Vec3, _ b: Vec3, _ c: Vec3, _ d: Vec3, into out: inout [Tri]) {
         out.append(Tri(a, b, c))
         out.append(Tri(a, c, d))
+    }
+
+    /// Appends a triangle wound so its normal agrees with `outward`.
+    private static func addOutwardTri(_ a: Vec3, _ b: Vec3, _ c: Vec3, outward: Vec3, into out: inout [Tri]) {
+        let t = Tri(a, b, c)
+        out.append(t.normal.dot(outward) < 0 ? t.flipped() : t)
+    }
+
+    /// Appends a quad as two triangles both wound outward along `outward`.
+    private static func addOutwardQuad(_ a: Vec3, _ b: Vec3, _ c: Vec3, _ d: Vec3, outward: Vec3, into out: inout [Tri]) {
+        addOutwardTri(a, b, c, outward: outward, into: &out)
+        addOutwardTri(a, c, d, outward: outward, into: &out)
     }
 
     /// A ring of `segments` points on a circle of the given radius at height

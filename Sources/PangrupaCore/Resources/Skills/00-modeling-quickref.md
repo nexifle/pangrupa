@@ -27,6 +27,8 @@ Every complete program below ends by defining `part`.
 | Call | Meaning |
 |---|---|
 | `Box(length, width, height)` | full extents along x, y, z — the ONE full-extent primitive |
+| `ChamferedBox(length, width, height, chamfer)` | box with 45° bevels on all 12 edges and corners (watertight, great for 3D printing) |
+| `RoundedBox(length, width, height, radius, segments: 6)` | box with rounded edges and spherical corners (watertight, zero CSG) |
 | `Cylinder(radius: 6, height: 8)` | circular cylinder; `radius` is a RADIUS |
 | `Cone(bottomRadius: 6, topRadius: 2, height: 8)` | `topRadius: 0` gives a point |
 | `Sphere(radius: 5)` | sphere |
@@ -46,6 +48,7 @@ Every complete program below ends by defining `part`.
 | `Polygon([[x, y], …])` | any simple polygon |
 
 Sketch methods: `.translated(x:, y:)`, `.rotated(degrees:)`, `.scaled(factor)`,
+`.filleted(radius, segments: 8)`, `.chamfered(size)`,
 `.on(plane)` where the plane is `Plane.XY`, `Plane.XZ`, `Plane.YZ` or
 `Plane(origin: [0, 0, 5], normal: [0, 0, 1])`.
 
@@ -97,8 +100,9 @@ min max floor ceil round trunc exp log log10 radians degrees fmod copysign`.
 | `part` binding | required; must evaluate to a Shape |
 
 Errors carry a line number and a short message. There is no fillet or chamfer
-on solids: round in 2D (`RoundedRectangle`, a bevelled `Polygon`), or leave the
-edge sharp. Cutting tools overshoot the material by at least 1 mm, and keep
+method on arbitrary solids: use `ChamferedBox`/`RoundedBox` for boxes, or round
+in 2D (`.filleted(radius)`, `.chamfered(size)`, `RoundedRectangle`) before
+extruding. Cutting tools overshoot the material by at least 1 mm, and keep
 loops small (each boolean is a triangle-mesh operation).
 
 ## Precision guides (display-only)

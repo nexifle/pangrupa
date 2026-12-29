@@ -11,12 +11,11 @@ less fragile than stacking primitives and cutting them apart.
   normal: positive goes along the normal, negative goes the other way. On
   `Plane.XY` that is z = 0 → z = amount, so a sketch is extruded upward by
   default; call `.baseAtZ()` at the end if the part must rest on z = 0.
-- Rounding lives in 2D. There is no fillet or chamfer on solids, so a rounded
-  corner is a `RoundedRectangle(width, height, radius)` and a rounded outline is
-  a `Slot`, a `RegularPolygon`, or a `Polygon` whose vertices you place on the
-  arc yourself (`for i in 0..<n { ... }` plus `sin`/`cos` with `radians(...)`).
-  Round the profile BEFORE extruding; a rounded 3D edge after a boolean is not
-  available.
+- Rounding lives in 2D (plus `ChamferedBox`/`RoundedBox` primitives). There is
+  no fillet or chamfer method on arbitrary solids after a boolean, so round
+  profiles BEFORE extruding with `.filleted(radius, segments: 8)`,
+  `.chamfered(size)`, `RoundedRectangle(width, height, radius)`, `Slot`, or a
+  bevelled `Polygon`.
 - Revolve turned parts instead of stacking cylinders:
   `revolve(profile.on(Plane.XZ), 360)`. On `Plane.XZ` the sketch's local x is
   the distance from the axis (world X) and local y is the height (world Z), so

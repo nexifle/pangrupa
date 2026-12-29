@@ -223,7 +223,7 @@ enum Builtins {
     ]
 
     static let constructorNames: Set<String> = [
-        "Box", "Cylinder", "Cone", "Sphere", "Torus", "Wedge",
+        "Box", "ChamferedBox", "RoundedBox", "Cylinder", "Cone", "Sphere", "Torus", "Wedge",
         "Rectangle", "RoundedRectangle", "Circle", "Ellipse", "Slot",
         "RegularPolygon", "Polygon", "Plane",
         "extrude", "revolve", "sweep", "thread",
@@ -271,6 +271,44 @@ enum Builtins {
             let width = try ScriptConvert.positive(try binder.value("width", from: values), "Box width", line: line)
             let height = try ScriptConvert.positive(try binder.value("height", from: values), "Box height", line: line)
             return .shape(Primitives.box(length: length, width: width, height: height))
+
+        case "ChamferedBox":
+            let binder = ArgumentBinder("ChamferedBox", ["length", "width", "height", "chamfer"], line: line)
+            let values = try binder.bind(arguments)
+            let length = try ScriptConvert.positive(try binder.value("length", from: values), "ChamferedBox length", line: line)
+            let width = try ScriptConvert.positive(try binder.value("width", from: values), "ChamferedBox width", line: line)
+            let height = try ScriptConvert.positive(try binder.value("height", from: values), "ChamferedBox height", line: line)
+            let chamfer = try ScriptConvert.positive(try binder.value("chamfer", from: values), "ChamferedBox chamfer", line: line)
+            let limit = min(length, min(width, height)) * 0.5
+            guard chamfer < limit else {
+                throw ScriptConvert.fail(
+                    "ChamferedBox chamfer \(ScriptFormat.number(chamfer)) must be smaller than \(ScriptFormat.number(limit)) (half the shortest side)",
+                    line
+                )
+            }
+            return .shape(Primitives.chamferedBox(length: length, width: width, height: height, chamfer: chamfer))
+
+        case "RoundedBox":
+            let binder = ArgumentBinder("RoundedBox", ["length", "width", "height", "radius", "segments"], line: line)
+            let values = try binder.bind(arguments)
+            let length = try ScriptConvert.positive(try binder.value("length", from: values), "RoundedBox length", line: line)
+            let width = try ScriptConvert.positive(try binder.value("width", from: values), "RoundedBox width", line: line)
+            let height = try ScriptConvert.positive(try binder.value("height", from: values), "RoundedBox height", line: line)
+            let radius = try ScriptConvert.positive(try binder.value("radius", from: values), "RoundedBox radius", line: line)
+            let limit = min(length, min(width, height)) * 0.5
+            guard radius < limit else {
+                throw ScriptConvert.fail(
+                    "RoundedBox radius \(ScriptFormat.number(radius)) must be smaller than \(ScriptFormat.number(limit)) (half the shortest side)",
+                    line
+                )
+            }
+            let segments = try segmentCount(
+                try binder.value("segments", from: values, default: .number(6)),
+                "RoundedBox segments",
+                range: 2...32,
+                line: line
+            )
+            return .shape(Primitives.roundedBox(length: length, width: width, height: height, radius: radius, segments: segments))
 
         case "Cylinder":
             let binder = ArgumentBinder("Cylinder", ["radius", "height", "segments"], line: line)

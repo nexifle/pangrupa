@@ -58,6 +58,11 @@ final class GuideExportTests: XCTestCase {
         XCTAssertFalse(glbPlain.isEmpty)
         XCTAssertEqual(glbPlain, glbGuided, "model.glb must not contain guides")
 
+        let threeMFPlain = ThreeMFExport.data(plain.mesh, name: "pcb-case")
+        let threeMFGuided = ThreeMFExport.data(withGuides.mesh, name: "pcb-case")
+        XCTAssertFalse(threeMFPlain.isEmpty)
+        XCTAssertEqual(threeMFPlain, threeMFGuided, "model.3mf must not contain guides")
+
         // MeshFigures are identical too.
         let figuresPlain = ScriptCadEngine.meshFigures(for: plain.mesh)
         let figuresGuided = ScriptCadEngine.meshFigures(for: withGuides.mesh)

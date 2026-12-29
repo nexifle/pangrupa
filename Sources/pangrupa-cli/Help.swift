@@ -45,6 +45,7 @@ enum Help {
           model.stl   binary STL      (3D printing, slicers)
           model.step  STEP AP214      (CAD)
           model.glb   glTF binary     (viewers, the web)
+          model.3mf   3MF package     (modern 3D-printing slicers)
           model.pgs   the script itself
 
         OPTIONS
@@ -75,7 +76,7 @@ enum Help {
         the script, the mesh stats and the artifact paths.
 
         OPTIONS
-          --out DIR        Copy the artifacts into DIR as model.stl/.step/.glb/.pgs
+          --out DIR        Copy the artifacts into DIR as model.stl/.step/.glb/.3mf/.pgs
           --session ID     Continue an existing part (see `pangrupa-cli sessions`)
           --new            Start a new part (the default)
           --offline-demo   Deterministic local turn: no network, no API key. The
@@ -86,8 +87,8 @@ enum Help {
                            code, error, error_detail, repaired, repair_rounds,
                            code_missing, triangles, bbox_mm, volume_mm3, guides,
                            model_id (the model folder's name), files (absolute
-                           paths: stl, step, glb, pgs), artifacts (model_id,
-                           stl, step, glb, script) and meta (model, vision,
+                           paths: stl, step, glb, 3mf, pgs), artifacts (model_id,
+                           stl, step, glb, 3mf, script) and meta (model, vision,
                            llm_ms, exec_ms)
           -h, --help       Show this help
 

@@ -211,12 +211,12 @@ public final class Workspace: @unchecked Sendable {
     // MARK: Artifacts
 
     /// File names the host is allowed to serve/download.
-    public static let allowedArtifactNames = ["model.stl", "model.step", "model.glb", "model.pgs"]
+    public static let allowedArtifactNames = ["model.stl", "model.step", "model.glb", "model.3mf", "model.pgs"]
 
     /// The on-disk URL of a model artifact.
     ///
     /// Only the whitelisted names (`model.stl`, `model.step`, `model.glb`,
-    /// `model.pgs`) are served, only for a model that belongs to this
+    /// `model.3mf`, `model.pgs`) are served, only for a model that belongs to this
     /// workspace's owner, and only when the file exists.
     public func modelFileURL(modelID: String, filename: String) -> URL? {
         guard Workspace.allowedArtifactNames.contains(filename) else { return nil }

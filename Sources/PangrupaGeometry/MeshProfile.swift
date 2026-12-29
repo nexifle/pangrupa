@@ -127,6 +127,33 @@ public struct MeshProfile: Codable, Equatable, Sendable {
     }
 }
 
+/// 3D-printing readiness metrics derived purely from a mesh.
+public struct PrintabilityReport: Codable, Equatable, Sendable {
+    public var isWatertight: Bool
+    public var components: Int
+    /// Fraction of total surface area steeper than the overhang threshold (0…1).
+    public var overhangFraction: Double
+    public var overhangAreaMM2: Double
+    public var baseContactAreaMM2: Double
+    public var restsOnBuildPlate: Bool
+
+    public init(
+        isWatertight: Bool = false,
+        components: Int = 0,
+        overhangFraction: Double = 0,
+        overhangAreaMM2: Double = 0,
+        baseContactAreaMM2: Double = 0,
+        restsOnBuildPlate: Bool = false
+    ) {
+        self.isWatertight = isWatertight
+        self.components = components
+        self.overhangFraction = overhangFraction
+        self.overhangAreaMM2 = overhangAreaMM2
+        self.baseContactAreaMM2 = baseContactAreaMM2
+        self.restsOnBuildPlate = restsOnBuildPlate
+    }
+}
+
 // MARK: - Profiler
 
 public enum MeshProfiler {
@@ -146,6 +173,46 @@ public enum MeshProfiler {
         let sections = MeshProfiler.sections(for: safe)
         let renders = MeshRaster.orthographicViews(mesh: safe).map { $0.base64EncodedString() }
         return MeshProfile(stats: stats, sections: sections, renders: renders)
+    }
+
+    /// Evaluates watertightness, disconnected bodies, bed contact and overhang
+    /// area for 3D printing. A +0.5° margin avoids flagging exact 45° chamfers.
+    public static func printability(
+        for mesh: Mesh,
+        overhangThresholdDegrees: Double = 45.0
+    ) -> PrintabilityReport {
+        let triangles = mesh.triangles.filter(MeshRaster.isFiniteTriangle)
+        guard !triangles.isEmpty else { return PrintabilityReport() }
+        let safe = Mesh(triangles: triangles)
+        let minZ = safe.bbox.min.z
+        let bedTol = 0.05
+        let overhangSin = sin((overhangThresholdDegrees + 0.5) * Double.pi / 180.0)
+
+        var totalArea = 0.0
+        var overhangArea = 0.0
+        var baseContactArea = 0.0
+
+        for t in triangles {
+            let area = t.area
+            guard area > 1e-12 else { continue }
+            totalArea += area
+            let n = t.unitNormal
+            if max(t.a.z, max(t.b.z, t.c.z)) <= minZ + bedTol && n.z < -0.5 {
+                baseContactArea += area
+            } else if n.z < -overhangSin {
+                overhangArea += area
+            }
+        }
+
+        let fraction = totalArea > 0 ? min(1.0, max(0.0, overhangArea / totalArea)) : 0
+        return PrintabilityReport(
+            isWatertight: safe.isWatertight,
+            components: safe.componentCount,
+            overhangFraction: fraction,
+            overhangAreaMM2: overhangArea,
+            baseContactAreaMM2: baseContactArea,
+            restsOnBuildPlate: abs(minZ) <= bedTol && baseContactArea > 0
+        )
     }
 
     // MARK: Stats

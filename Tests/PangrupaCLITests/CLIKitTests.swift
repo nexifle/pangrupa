@@ -537,13 +537,14 @@ final class TurnJSONTests: XCTestCase {
         XCTAssertEqual(object["triangles"] as? Int, 12)
         let artifacts = try XCTUnwrap(object["artifacts"] as? [String: Any])
         XCTAssertEqual(
-            Set(artifacts.keys), ["model_id", "stl", "step", "glb", "script"])
+            Set(artifacts.keys), ["model_id", "stl", "step", "glb", "3mf", "script"])
         XCTAssertEqual(artifacts["model_id"] as? String, "m-1")
         XCTAssertEqual(artifacts["stl"] as? String, "/d/model.stl")
         XCTAssertEqual(artifacts["script"] as? String, "/d/model.pgs")
         XCTAssertTrue(artifacts["glb"] is NSNull, "no GLB is null, not an empty path")
+        XCTAssertTrue(artifacts["3mf"] is NSNull, "no 3MF is null, not an empty path")
         let filesJSON = try XCTUnwrap(object["files"] as? [String: Any])
-        XCTAssertEqual(Set(filesJSON.keys), ["stl", "step", "glb", "pgs"])
+        XCTAssertEqual(Set(filesJSON.keys), ["stl", "step", "glb", "3mf", "pgs"])
         let meta = try XCTUnwrap(object["meta"] as? [String: Any])
         XCTAssertEqual(Set(meta.keys), ["model", "vision", "llm_ms", "exec_ms"])
     }

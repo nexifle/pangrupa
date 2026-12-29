@@ -140,7 +140,8 @@ enum CLI {
         }
 
         let produced = ArtifactFiles(
-            stl: artifacts.stl, step: artifacts.step, glb: artifacts.glb, pgs: artifacts.script)
+            stl: artifacts.stl, step: artifacts.step, glb: artifacts.glb,
+            threeMF: artifacts.threeMF, pgs: artifacts.script)
         let files = try copy(produced, into: outDir)
         let figures = run.mesh ?? MeshFigures(triangles: 0, bboxMM: [], volumeMM3: 0)
 
@@ -278,6 +279,7 @@ enum CLI {
             stl: result.artifacts?.stl.map { URL(fileURLWithPath: $0) },
             step: result.artifacts?.step.map { URL(fileURLWithPath: $0) },
             glb: result.artifacts?.glb.map { URL(fileURLWithPath: $0) },
+            threeMF: result.artifacts.flatMap { workspace.modelFileURL(modelID: $0.modelID, filename: "model.3mf") },
             pgs: result.artifacts?.script.map { URL(fileURLWithPath: $0) })
         var files = workspaceFiles
         if let outArg, result.ok, result.artifacts != nil {
@@ -557,6 +559,7 @@ enum CLI {
             stl: model.flatMap { workspace.modelFileURL(modelID: $0.id, filename: "model.stl") },
             step: model.flatMap { workspace.modelFileURL(modelID: $0.id, filename: "model.step") },
             glb: model.flatMap { workspace.modelFileURL(modelID: $0.id, filename: "model.glb") },
+            threeMF: model.flatMap { workspace.modelFileURL(modelID: $0.id, filename: "model.3mf") },
             pgs: model.flatMap { workspace.modelFileURL(modelID: $0.id, filename: "model.pgs") })
 
         if parsed.flag("json") {
@@ -912,6 +915,7 @@ enum CLI {
             stl: try place(files.stl, "model.stl"),
             step: try place(files.step, "model.step"),
             glb: try place(files.glb, "model.glb"),
+            threeMF: try place(files.threeMF, "model.3mf"),
             pgs: try place(files.pgs, "model.pgs"))
     }
 

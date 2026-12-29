@@ -328,4 +328,34 @@ final class BuiltinTests: XCTestCase {
         XCTAssertTrue(scriptError("let part = Box(1, 1, 1)\nlet p = Plane(origin: [0, 0], normal: [0, 0, 1])").message.contains("must be 3 numbers"))
         XCTAssertTrue(scriptError("let part = Box(1, 1, 1)\nlet p = Plane(origin: [0, 0, 0], normal: [0, 0, 0])").message.contains("zero vector"))
     }
+
+    func testChamferedAndRoundedBoxBuiltins() throws {
+        let chamfered = try runScript("let part = ChamferedBox(30, 20, 10, 2).baseAtZ()")
+        XCTAssertTrue(chamfered.mesh.isWatertight)
+        XCTAssertEqual(chamfered.mesh.componentCount, 1)
+        XCTAssertEqual(chamfered.mesh.triangles.count, 44)
+
+        let rounded = try runScript("let part = RoundedBox(30, 20, 12, 3, segments: 5).baseAtZ()")
+        XCTAssertTrue(rounded.mesh.isWatertight)
+        XCTAssertEqual(rounded.mesh.componentCount, 1)
+
+        XCTAssertTrue(scriptError("let part = ChamferedBox(10, 10, 10, 5)").message.contains("must be smaller"))
+        XCTAssertTrue(scriptError("let part = RoundedBox(10, 10, 10, 5)").message.contains("must be smaller"))
+        XCTAssertTrue(scriptError("let part = RoundedBox(10, 10, 10, 2, segments: 1)").message.contains("between 2 and 32"))
+    }
+
+    func testSketchFilletedAndChamferedMethods() throws {
+        let filleted = try runScript("let part = extrude(Rectangle(20, 10).filleted(2, segments: 10), 4)")
+        XCTAssertTrue(filleted.mesh.isWatertight)
+        let expectedFilletVol = (20 * 10 - (4 - Double.pi) * 4) * 4
+        XCTAssertEqual(filleted.mesh.volume, expectedFilletVol, accuracy: 1.0)
+
+        let chamfered = try runScript("let part = extrude(Rectangle(20, 10).chamfered(2), 4)")
+        XCTAssertTrue(chamfered.mesh.isWatertight)
+        XCTAssertEqual(chamfered.mesh.volume, (200 - 8) * 4, accuracy: 1e-3)
+
+        XCTAssertTrue(scriptError("let part = extrude(Rectangle(10, 10).filleted(0), 2)").message.contains("greater than 0"))
+        XCTAssertTrue(scriptError("let part = extrude(Rectangle(10, 10).chamfered(-1), 2)").message.contains("greater than 0"))
+        XCTAssertTrue(scriptError("let part = extrude(Rectangle(10, 10).filleted(2, segments: 1), 2)").message.contains("between 2 and 64"))
+    }
 }

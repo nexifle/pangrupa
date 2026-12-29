@@ -3,6 +3,7 @@
 
 import PangrupaCore
 import PangrupaDesign
+import PangrupaGeometry
 import SwiftCrossUI
 
 struct InspectorPanel: View {
@@ -79,6 +80,7 @@ struct InspectorPanel: View {
     private func content(_ figures: MeshFigures) -> some View {
         heroMetric(figures)
         dimensionsSection(figures)
+        if let report = model.printability { printabilitySection(report) }
         if model.model != nil { exportSection }
         scriptSection
         detailsSection
@@ -136,6 +138,33 @@ struct InspectorPanel: View {
                 surface: model.surface,
                 title: UIText.triangles.capitalized,
                 value: Display.grouped(figures.triangles)
+            )
+        }
+    }
+
+    private func printabilitySection(_ report: PrintabilityReport) -> some View {
+        InspectorSection(model: model, id: "sec-printability", title: UIText.printability) {
+            InspectorRow(
+                surface: model.surface,
+                title: UIText.manifold,
+                value: report.isWatertight ? UIText.watertight : UIText.openMesh
+            )
+            InspectorRow(
+                surface: model.surface,
+                title: UIText.bodies,
+                value: Display.grouped(report.components)
+            )
+            InspectorRow(
+                surface: model.surface,
+                title: UIText.overhangs,
+                value: report.overhangFraction < 0.001
+                    ? UIText.overhangNone
+                    : "\(Display.oneDecimal(report.overhangFraction * 100))%"
+            )
+            InspectorRow(
+                surface: model.surface,
+                title: UIText.bedContact,
+                value: "\(Display.oneDecimal(report.baseContactAreaMM2)) mm²"
             )
         }
     }
