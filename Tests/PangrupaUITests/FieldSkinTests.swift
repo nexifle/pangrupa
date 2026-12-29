@@ -334,9 +334,7 @@ final class FieldSkinTests: XCTestCase {
 
     func testTheDarkSkinPaintsNoLightEntrySurface() {
         // The reported dark regression: a GTK entry painting a light box over a
-        // charcoal panel. The skin paints no entry surface at all — the only
-        // painted backgrounds in the sheet are the accent wash (selection) and
-        // the ink block cursor, both tokens.
+        // charcoal panel. The skin paints no entry surface at all.
         let sheet = dark
         let entry = rule(sheet, "entry,")
         XCTAssertFalse(entry.contains("background-color: #"))
@@ -345,15 +343,31 @@ final class FieldSkinTests: XCTestCase {
         XCTAssertFalse(sheet.contains("background-color: #D6C0B3"))
         // Two rules clear the background (the entry and its text subnode).
         XCTAssertEqual(sheet.components(separatedBy: "background-color: transparent").count - 1, 2)
-        // The only painted background left is the block cursor's ink, and the
-        // selection's wash — no sand or linen fills.
+        // Only the scrollbar hover/drag accents, selection and block cursor.
         let painted = sheet.components(separatedBy: "background-color: ").dropFirst()
             .map { $0.prefix(while: { $0 != ";" }) }
             .filter { $0 != "transparent" }
             .map(String.init)
         XCTAssertEqual(
             painted,
-            [css(darkColors.accentSoft), css(darkColors.text)])
+            [css(darkColors.accent.opacity(0.76)), css(darkColors.accent.opacity(0.86)),
+             css(darkColors.accentSoft), css(darkColors.text)])
+    }
+
+    func testScrollbarKeepsFourPointThumbAndFourteenPointTarget() {
+        for sheet in [light, dark] {
+            let thumb = rule(sheet, "window.pangrupa-workspace scrollbar slider {")
+            XCTAssertTrue(thumb.contains("min-width: 4px;"))
+            XCTAssertTrue(thumb.contains("min-height: 4px;"))
+            XCTAssertTrue(thumb.contains("border: 5px solid transparent;"))
+            XCTAssertTrue(thumb.contains("background-clip: padding-box;"))
+            for selector in ["scrollbar.hovering slider", "scrollbar.dragging slider"] {
+                let state = rule(sheet, selector)
+                XCTAssertTrue(state.contains("background-color:"))
+                XCTAssertFalse(["transform:", "width:", "height:", "border:"].contains(where: state.contains))
+            }
+            XCTAssertTrue(rule(sheet, "pangrupa-reduced-motion scrollbar").contains("transition: none;"))
+        }
     }
 
     func testTheLightAndDarkSheetsDiffer() {

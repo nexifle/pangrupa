@@ -466,3 +466,45 @@ public struct Theme: Equatable, Sendable {
         isDark ? .dark : .light
     }
 }
+
+// MARK: - Workspace materials
+
+extension Theme {
+    /// A continuous neutral side field flanking the paper. Resolve the two
+    /// base colours here so the native window and both renderers agree.
+    public var workspacePane: RGBA {
+        isDark
+            ? Palette.charcoal.mix(Palette.white, amount: 0.018)
+            : Palette.linen.mix(Palette.white, amount: 0.68)
+    }
+
+    /// Opaque frost when the desktop cannot promise inter-window blur.
+    public var workspacePaneHighlight: RGBA {
+        workspacePane.mix(Palette.white, amount: isDark ? 0.025 : 0.30)
+    }
+
+    /// Translucency is reserved for compositors that advertise native blur.
+    public var workspacePaneTint: RGBA {
+        workspacePane.opacity(isDark ? 0.90 : 0.86)
+    }
+    public var workspaceCanvas: RGBA {
+        isDark
+            ? Palette.charcoal.mix(Palette.black, amount: 0.18)
+            : Palette.linen.mix(Palette.white, amount: 0.98)
+    }
+
+    /// Translucent materials retain the tone of the pane or paper below them.
+    public var workspaceGroup: RGBA {
+        (isDark ? Palette.white : Palette.espresso).opacity(0.043)
+    }
+    public var workspaceGlass: RGBA { Palette.white.opacity(isDark ? 0.05 : 0.55) }
+    public var workspaceShine: RGBA { Palette.white.opacity(isDark ? 0.13 : 0.85) }
+    public var workspaceSelection: RGBA {
+        (isDark ? Palette.white : Palette.espresso).opacity(isDark ? 0.12 : 0.09)
+    }
+
+    /// Controls over the model need more backing than controls over a pane.
+    public var workspaceFloatingGlass: RGBA {
+        workspaceGlass.composited(over: workspaceCanvas).opacity(isDark ? 0.81 : 0.76)
+    }
+}

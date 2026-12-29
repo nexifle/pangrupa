@@ -1,22 +1,27 @@
-// Pangrupa — the shell tells `SheetFocus` about its window on every commit.
-//
-// `SheetFocus` parks the keyboard when a modal sheet opens and hands it back
-// when the sheet closes. The chat column reports the same thing through
-// `attachGestures(modal:)`, but the chat column is not always on screen: the
-// narrow tabbed layout drops it when the Model tab is selected, and Settings
-// can still be opened from the rail's gear there. The shell is always in the
-// tree, so it reports too; `SheetFocusState.sync` is idempotent, so two call
-// sites reporting the same answer move nothing twice.
+// The persistent shell installs the workspace material once per native
+// surface. SheetFocus parks the keyboard for a modal sheet and restores it
+// on dismissal, even when the navigator and conversation are both hidden.
 
 import SwiftCrossUI
+#if canImport(Gtk)
+import CGtk
+#endif
 
 extension View {
     /// Reports the shell's window and whether a modal sheet is over it.
     /// A no-op off GTK, where a sheet is a native window of its own.
     @ViewBuilder
-    func shellFocusHook(sheetOpen: Bool) -> some View {
+    func shellFocusHook(sheetOpen: Bool, reduceMotion: Bool = false) -> some View {
         #if canImport(Gtk)
             self.inspectWindow { window in
+                // Scope native control styling even when desktop glass is unavailable.
+                if gtk_widget_has_css_class(window.widgetPointer, "pangrupa-workspace") == 0 {
+                    gtk_widget_add_css_class(window.widgetPointer, "pangrupa-workspace")
+                    if reduceMotion {
+                        gtk_widget_add_css_class(window.widgetPointer, "pangrupa-reduced-motion")
+                    }
+                }
+                WorkspaceGlass.install(window: window.widgetPointer)
                 SheetFocus.sync(window: window.widgetPointer, sheetOpen: sheetOpen)
             }
         #else

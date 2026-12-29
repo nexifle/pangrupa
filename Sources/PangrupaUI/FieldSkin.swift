@@ -122,14 +122,57 @@ public enum FieldSkin {
         let radius = UILayout.controlRadius
         let frameRadius = radius - 2
         return """
+            /* Preserve native overlay fade and a 14px target around the
+               4px thumb. Hover and drag affect only the accent opacity. */
+            window.pangrupa-workspace scrolledwindow > overshoot,
+            window.pangrupa-workspace scrolledwindow > undershoot,
+            window.pangrupa-workspace scrolledwindow > junction,
+            window.pangrupa-workspace scrollbar,
+            window.pangrupa-workspace scrollbar > range,
+            window.pangrupa-workspace scrollbar > range > trough {
+                background: transparent;
+                background-image: none;
+                border: none;
+                box-shadow: none;
+                padding: 0;
+                transition: none;
+            }
+            window.pangrupa-workspace scrollbar slider {
+                margin: 0;
+                min-width: 4px;
+                min-height: 4px;
+                background: \(cssColor(colors.accent.opacity(isDark ? 0.66 : 0.533)));
+                background-clip: padding-box;
+                border: 5px solid transparent;
+                border-radius: 9px;
+                box-shadow: none;
+                transition: background-color 140ms ease-out;
+            }
+            window.pangrupa-workspace.pangrupa-reduced-motion scrollbar slider {
+                transition: none;
+            }
+            window.pangrupa-workspace scrollbar.vertical slider {
+                min-height: 36px;
+            }
+            window.pangrupa-workspace scrollbar.horizontal slider {
+                min-width: 36px;
+            }
+            window.pangrupa-workspace scrollbar.hovering slider,
+            window.pangrupa-workspace scrollbar:hover slider {
+                background-color: \(cssColor(colors.accent.opacity(isDark ? 0.76 : 0.66)));
+            }
+            window.pangrupa-workspace scrollbar.dragging slider,
+            window.pangrupa-workspace scrollbar slider:active {
+                background-color: \(cssColor(colors.accent.opacity(isDark ? 0.86 : 0.79)));
+            }
             label.pangrupa-prompt {
-                font: \(Typography.body.size)px Inter, sans-serif;
-                color: \(inkRing);
+                font: \(Typography.bodySmall.size)px Inter, sans-serif;
+                color: \(ink);
             }
             /* Pangrupa — a field is flat and shows the surface behind it. */
             textview.pangrupa-composer,
             textview.pangrupa-composer > text {
-                font: \(Typography.body.size)px Inter, sans-serif;
+                font: \(Typography.bodySmall.size)px Inter, sans-serif;
                 background: transparent;
                 color: \(ink);
                 caret-color: \(ink);

@@ -188,7 +188,6 @@ public struct SettingsDraft: Equatable, Sendable {
     }
 
     /// The four providers the client speaks, with the labels the switch shows.
-    /// Four options wrap into a two-column grid (UILayout.segmentWidth).
     public static let providers: [(label: String, value: String)] = [
         (UIText.providerChatLabel, UIText.providerChatValue),
         (UIText.providerResponsesLabel, UIText.providerResponsesValue),

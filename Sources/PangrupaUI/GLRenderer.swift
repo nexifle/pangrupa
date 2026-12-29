@@ -23,6 +23,7 @@ final class GLRenderer {
         var depth: GLint = -1
         var viewportSize: GLint = -1
         var spacing: GLint = -1
+        var matteKey: GLint = -1
         var background: GLint = -1
         var grid: GLint = -1
         var shadow: GLint = -1
@@ -92,6 +93,7 @@ final class GLRenderer {
             depth: glGetUniformLocation(program, "depth"),
             viewportSize: glGetUniformLocation(program, "viewportSize"),
             spacing: glGetUniformLocation(program, "spacing"),
+            matteKey: glGetUniformLocation(program, "matteKey"),
             background: glGetUniformLocation(program, "background"),
             grid: glGetUniformLocation(program, "grid"),
             shadow: glGetUniformLocation(program, "shadow"),
@@ -164,8 +166,9 @@ final class GLRenderer {
         }
         guard let box = bounds else { return false }
         let w = GLsizei(request.width), h = GLsizei(request.height)
-        let camera = CameraModel(camera: request.camera, box: box, width: request.width, height: request.height)
-        let colors = Theme.of(isDark: request.isDark).colors
+        let camera = CameraModel(camera: request.fittedCamera, box: box, width: request.width, height: request.height)
+        let theme = Theme.of(isDark: request.isDark)
+        let colors = theme.colors
         target.begin(w, h)
         glViewport(0, 0, w, h)
         glDisable(GLenum(GL_BLEND))
@@ -204,11 +207,12 @@ final class GLRenderer {
             let near = max(camera.near, far * 0.001)
             glUniform2f(uniforms.depth, Float((far + near) / (far - near)), Float(-2 * far * near / (far - near)))
         }
-        let step = ViewportRenderer.niceStep(max(box.size.x, box.size.y, box.size.z) / 4)
+        let step = ViewportRenderer.gridStep(box)
         glUniform1f(uniforms.spacing, (request.showGrid && abs(camera.forward.z) >= 1e-3) ? Float(step) : 0)
-        set(uniforms.background, colors.viewerBackground)
-        set(uniforms.grid, colors.viewerGrid)
-        set(uniforms.shadow, colors.shadow)
+        set(uniforms.background, theme.workspaceCanvas)
+        set(uniforms.grid, ViewportRenderer.gridColour(colors))
+        set(uniforms.shadow, ViewportRenderer.shadowColour(colors))
+        set(uniforms.matteKey, ViewportRenderer.matteKey)
         switch request.faceStyle {
         case .hiddenLine:
             set(uniforms.solid, ViewportRenderer.hiddenLineColour(colors, isDark: request.isDark))
@@ -216,7 +220,7 @@ final class GLRenderer {
             set(uniforms.solid, ViewportRenderer.monochromeFrontColour(colors, isDark: request.isDark))
             set(uniforms.backSolid, ViewportRenderer.monochromeBackColour())
         case .shaded, .wireframe:
-            set(uniforms.solid, ViewportRenderer.modelColour(colors))
+            set(uniforms.solid, ViewportRenderer.modelColour)
         }
         set(uniforms.edge, colors.solidEdge)
         let pass = uniforms.pass

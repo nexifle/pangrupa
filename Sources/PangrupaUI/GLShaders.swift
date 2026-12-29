@@ -13,6 +13,7 @@ enum GLShaders {
         uniform int pass;
         uniform int isOrtho;
         uniform int faceMode;
+        uniform vec3 matteKey;
         uniform vec3 eye, rightAxis, upAxis, forwardAxis;
         uniform vec2 scale, shift, depth, viewportSize;
         out vec2 screen;
@@ -59,9 +60,7 @@ enum GLShaders {
             if (faceMode == 2) {
                 light = 0.35 + 0.55 * max(0.0, dot(n, key)) + 0.22 * max(0.0, dot(n, fill));
             } else {
-                vec3 halfVector = normalize(key + vec3(0.0, 0.0, 1.0));
-                light = 0.26 + 0.70 * max(0.0, dot(n, key)) + 0.28 * max(0.0, dot(n, fill))
-                    + 0.16 * pow(max(0.0, dot(n, halfVector)), 28.0);
+                light = 0.66 + 0.34 * max(0.0, dot(n, normalize(matteKey)));
             }
         }
         """
@@ -107,13 +106,13 @@ enum GLShaders {
             vec2 floorPoint = rayOrigin.xy + t * ray.xy;
             vec2 cell = floorPoint / max(spacing, 1e-8);
             vec2 distancePx = abs(cell - round(cell)) / max(fwidth(cell), vec2(1e-6));
-            vec3 field = mix(background.rgb, shadow.rgb, shadow.a * 0.35 * smoothstep(0.65, 1.55, length(screen)));
+            vec3 field = background.rgb;
             if (abs(ray.z) > 1e-4 && t > 0.0) {
-                float r = length(floorPoint / max(halfSize.xy + length(halfSize) * 0.3, vec2(1e-7)));
-                field = mix(field, shadow.rgb, shadow.a * pow(max(0.0, 1.0 - r), 2.0));
-                if (spacing > 0.0 && max(abs(cell.x), abs(cell.y)) < 7.0) {
-                    vec2 intensity = mix(vec2(1.0), vec2(0.45), step(vec2(0.5), mod(round(cell), 5.0)));
-                    vec2 lines = intensity * (1.0 - smoothstep(vec2(0.0), vec2(1.0), distancePx));
+                vec2 footprint = floorPoint / max(halfSize.xy + length(halfSize) * 0.6, vec2(1e-7));
+                float fade = max(0.0, 1.0 - dot(footprint, footprint));
+                field = mix(field, shadow.rgb, shadow.a * fade * fade);
+                if (spacing > 0.0 && max(abs(cell.x), abs(cell.y)) < 14.0) {
+                    vec2 lines = 1.0 - smoothstep(vec2(0.0), vec2(0.9), distancePx);
                     field = mix(field, grid.rgb, grid.a * max(lines.x, lines.y));
                 }
             }

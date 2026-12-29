@@ -54,27 +54,24 @@ public struct ExportOption: Identifiable, Equatable, Sendable {
 /// The sizes the shell hands out, so the preview is rendered for exactly the
 /// rectangle the canvas will occupy.
 public enum ViewportGeometry {
-    /// The canvas (the viewport panel's inner box) for a window of this size.
-    /// It is derived from the same `UILayout` functions the shell lays out
-    /// with, so the preview is rendered for exactly the rectangle the canvas
-    /// occupies in every band (full rail, compact rail, narrow 50/50).
+    /// Face the model's front and right side without perspective distortion.
+    /// This is a workspace framing choice, not a change to export cameras.
+    static func initialCamera(target: Vec3 = .zero) -> OrbitCamera {
+        OrbitCamera(azimuthDegrees: -58, elevationDegrees: 20, target: target, projection: .parallel)
+    }
+
+    /// The full centre column below the title bar.
     public static func canvasSize(
         windowWidth: Double,
         windowHeight: Double,
-        narrow: Bool,
+        leftColumn: Bool,
         inspectorColumn: Bool
     ) -> (width: Double, height: Double) {
-        let gap = UILayout.panelGap
-        let chrome = UILayout.topBarHeight + Metrics.borderWidth + gap * 2
-        let height = max(120, windowHeight - chrome)
-        let width = UILayout.viewerColumnWidth(windowWidth: windowWidth)
+        let height = max(120, windowHeight - UILayout.topBarHeight)
+        let width = UILayout.viewerColumnWidth(
+            windowWidth: windowWidth, leftColumn: leftColumn, inspectorColumn: inspectorColumn)
         return (max(120, width), height)
     }
-}
-
-public enum Tab: String, Equatable, Sendable {
-    case chat
-    case model
 }
 
 public enum NavigationTool: String, CaseIterable, Equatable, Sendable {
@@ -160,20 +157,43 @@ final class InteractionState {
     let elapsedSeconds = Published(wrappedValue: 0)
     let preview = Published<PreviewImage?>(wrappedValue: nil)
     let overlay = Published(wrappedValue: OverlayKind.none)
+    let leftPanels = Published(wrappedValue: LeftPanels())
+    let navigatorLayout = Published(wrappedValue: true)
+    let inspectorPinned = Published(wrappedValue: true)
+    struct LeftPanels {
+        var navigator = true
+        var chat = true
+    }
     let dock = Published(wrappedValue: DockState())
+    let menu = Published<DockState.Menu?>(wrappedValue: nil)
+    let menuExports = Published(wrappedValue: [ExportOption]())
+    let inspectorDisclosures = Published<Set<String>>(
+        wrappedValue: ["sec-dimensions", "sec-printability", "sec-exports"])
+    let chatDisclosures = Published(wrappedValue: ChatDisclosures())
+
+    struct ChatDisclosures {
+        var open: Set<String> = []
+        var expanded: Set<String> = []
+        var collapsed: Set<String> = []
+    }
 
     struct DockState {
+        var zoomPercent = 100
         var showEdges = true
         var showGrid = true
         var showGuides = true
         var autoRotate = false
         var navigationTool: NavigationTool = .orbit
+        enum Menu { case view, export }
+    }
+
+    let viewOptions = Published(wrappedValue: ViewOptions())
+    struct ViewOptions {
         var faceStyle: FaceStyle = .shaded
         var xRay = false
         var showBackEdges = false
-        var projection: CameraProjection = .perspective
+        var projection = ViewportGeometry.initialCamera().projection
         var activeStandardView: StandardView? = nil
-        var viewMenuOpen = false
     }
     let settingsDraft: Published<SettingsDraft>
 
@@ -256,7 +276,15 @@ public final class AppModel: ObservableObject {
         set { interaction.preview.wrappedValue = newValue }
     }
     // Camera changes become visible through the rendered frame.
-    public var camera = OrbitCamera()
+    public var camera = ViewportGeometry.initialCamera() {
+        didSet {
+            guard camera.zoom != oldValue.zoom else { return }
+            let percent = Int((camera.zoom * 100).rounded())
+            if percent != interaction.dock.wrappedValue.zoomPercent {
+                interaction.dock.wrappedValue.zoomPercent = percent
+            }
+        }
+    }
     public var showEdges: Bool {
         get { interaction.dock.wrappedValue.showEdges }
         set { interaction.dock.wrappedValue.showEdges = newValue }
@@ -281,28 +309,39 @@ public final class AppModel: ObservableObject {
     }
     public private(set) var isCameraInteracting = false
     public var faceStyle: FaceStyle {
-        get { interaction.dock.wrappedValue.faceStyle }
-        set { interaction.dock.wrappedValue.faceStyle = newValue }
+        get { interaction.viewOptions.wrappedValue.faceStyle }
+        set { interaction.viewOptions.wrappedValue.faceStyle = newValue }
     }
     public var xRay: Bool {
-        get { interaction.dock.wrappedValue.xRay }
-        set { interaction.dock.wrappedValue.xRay = newValue }
+        get { interaction.viewOptions.wrappedValue.xRay }
+        set { interaction.viewOptions.wrappedValue.xRay = newValue }
     }
     public var showBackEdges: Bool {
-        get { interaction.dock.wrappedValue.showBackEdges }
-        set { interaction.dock.wrappedValue.showBackEdges = newValue }
+        get { interaction.viewOptions.wrappedValue.showBackEdges }
+        set { interaction.viewOptions.wrappedValue.showBackEdges = newValue }
     }
     public var projection: CameraProjection {
-        get { interaction.dock.wrappedValue.projection }
-        set { interaction.dock.wrappedValue.projection = newValue }
+        get { interaction.viewOptions.wrappedValue.projection }
+        set { interaction.viewOptions.wrappedValue.projection = newValue }
     }
     public var activeStandardView: StandardView? {
-        get { interaction.dock.wrappedValue.activeStandardView }
-        set { interaction.dock.wrappedValue.activeStandardView = newValue }
+        get { interaction.viewOptions.wrappedValue.activeStandardView }
+        set { interaction.viewOptions.wrappedValue.activeStandardView = newValue }
     }
     public var viewMenuOpen: Bool {
-        get { interaction.dock.wrappedValue.viewMenuOpen }
-        set { interaction.dock.wrappedValue.viewMenuOpen = newValue }
+        get { interaction.menu.wrappedValue == .view }
+        set {
+            guard viewMenuOpen != newValue else { return }
+            interaction.menu.wrappedValue = newValue ? .view : nil
+        }
+    }
+    public var exportOpen: Bool {
+        get { interaction.menu.wrappedValue == .export }
+        set {
+            guard exportOpen != newValue else { return }
+            if newValue { refreshMenuExports() }
+            interaction.menu.wrappedValue = newValue ? .export : nil
+        }
     }
 
     /// True when the current model carries display-only precision guides.
@@ -312,7 +351,6 @@ public final class AppModel: ObservableObject {
 
     // MARK: Chrome
 
-    @Published public var tab: Tab = .chat
     #if canImport(Gtk)
     public var overlay: OverlayKind {
         get { interaction.overlay.wrappedValue }
@@ -321,17 +359,37 @@ public final class AppModel: ObservableObject {
     #else
     @Published public var overlay: OverlayKind = .none
     #endif
-    @Published public var drawerOpen: Bool = false
-    @Published public var inspectorOpen: Bool = false
-    @Published public var exportOpen: Bool = false
+    // Only the last pane leaving or the first one returning changes canvas width.
+    @Published private var leftColumnEnabled = true
+    var leftColumnVisible: Bool { leftColumnEnabled && !inspectorOpen }
+    @Published public private(set) var inspectorOpen = false
     @Published public var notice: String?
-    @Published public var fade: Double = 1
 
     // MARK: Transcript controls
 
-    @Published public var collapsedCards: Set<String> = []
-    @Published public var expandedCards: Set<String> = []
-    @Published public var openDisclosures: Set<String> = ["sec-dimensions", "sec-printability", "sec-exports"]
+    public var collapsedCards: Set<String> {
+        get { interaction.chatDisclosures.wrappedValue.collapsed }
+        set { interaction.chatDisclosures.wrappedValue.collapsed = newValue }
+    }
+    public var expandedCards: Set<String> {
+        get { interaction.chatDisclosures.wrappedValue.expanded }
+        set { interaction.chatDisclosures.wrappedValue.expanded = newValue }
+    }
+    /// Keep the public, combined set for presets while invalidating only the
+    /// affected pane. Inspector section identifiers use the `sec-` namespace.
+    public var openDisclosures: Set<String> {
+        get { interaction.inspectorDisclosures.wrappedValue.union(interaction.chatDisclosures.wrappedValue.open) }
+        set {
+            let sections = newValue.filter { $0.hasPrefix("sec-") }
+            let chat = newValue.subtracting(sections)
+            if interaction.inspectorDisclosures.wrappedValue != sections {
+                interaction.inspectorDisclosures.wrappedValue = sections
+            }
+            if interaction.chatDisclosures.wrappedValue.open != chat {
+                interaction.chatDisclosures.wrappedValue.open = chat
+            }
+        }
+    }
     @Published public var copiedID: String?
     /// 3D-printing readiness metrics for the currently loaded mesh.
     public private(set) var printability: PrintabilityReport?
@@ -364,14 +422,9 @@ public final class AppModel: ObservableObject {
     private var dotTimer: Timer?
     private var autoRotateTimer: Timer?
     private var renderTimer: Timer?
-    private var fadeTimer: Timer?
     private var noticeTimer: Timer?
     private var feedbackTimer: Timer?
     private var saveTimer: Timer?
-    private var fadeStart: Date?
-    private var fadeFrom: Double = 1
-    private var fadeTo: Double = 1
-    private var fadeDuration: Double = 0.16
     // MARK: Session isolation
 
     /// What the user has typed and staged for one part but not sent yet.
@@ -454,8 +507,50 @@ public final class AppModel: ObservableObject {
     public var theme: Theme { Theme.of(isDark: isDark) }
     var surface: Surface { Surface(theme: theme) }
     public var isNarrow: Bool { windowWidth < UILayout.narrowBreakpoint }
-    public var showsInspectorColumn: Bool { windowWidth >= UILayout.inspectorBreakpoint }
-    public var inspectorVisible: Bool { showsInspectorColumn || inspectorOpen }
+    // Narrow windows fit just one side. Opening the inspector temporarily
+    // displaces the left column without changing its layout preferences.
+    public var navigatorVisible: Bool { interaction.leftPanels.wrappedValue.navigator && !inspectorOpen }
+    public var chatVisible: Bool { interaction.leftPanels.wrappedValue.chat && !inspectorOpen }
+    public var inspectorVisible: Bool { isNarrow ? inspectorOpen : interaction.inspectorPinned.wrappedValue }
+    public var viewerWidth: Double { workspaceCanvasSize.width }
+
+    private var workspaceCanvasSize: (width: Double, height: Double) {
+        ViewportGeometry.canvasSize(
+            windowWidth: windowWidth, windowHeight: windowHeight,
+            leftColumn: leftColumnVisible, inspectorColumn: inspectorVisible)
+    }
+
+    public func toggleNavigator() { toggleLeftPanel(\.navigator) }
+    public func toggleChat() { toggleLeftPanel(\.chat) }
+
+    private func toggleLeftPanel(_ panel: WritableKeyPath<InteractionState.LeftPanels, Bool>) {
+        var panes = interaction.leftPanels.wrappedValue
+        if inspectorOpen {
+            inspectorOpen = false
+            panes[keyPath: panel] = true
+        } else {
+            panes[keyPath: panel].toggle()
+        }
+        if panes.chat && panes.navigator != interaction.navigatorLayout.wrappedValue {
+            TranscriptScroll.prepareForResize()
+        }
+        interaction.leftPanels.wrappedValue = panes
+        if interaction.navigatorLayout.wrappedValue != panes.navigator {
+            interaction.navigatorLayout.wrappedValue = panes.navigator
+        }
+        let enabled = panes.navigator || panes.chat
+        if leftColumnEnabled != enabled { leftColumnEnabled = enabled }
+        updateCanvasSize()
+    }
+
+    public func toggleInspector() {
+        if isNarrow {
+            inspectorOpen.toggle()
+        } else {
+            interaction.inspectorPinned.wrappedValue.toggle()
+        }
+        updateCanvasSize()
+    }
     public var isRunning: Bool { turn.isRunning }
     public var currentSession: PartSession? {
         sessions.first { $0.id == currentSessionID }
@@ -518,10 +613,7 @@ public final class AppModel: ObservableObject {
             model = nil
             mesh = nil
             meshModelID = nil
-            camera = OrbitCamera()
-            projection = .perspective
-            activeStandardView = nil
-            viewMenuOpen = false
+            resetPartTools()
             refreshPreview(crisp: true)
             return
         }
@@ -532,7 +624,6 @@ public final class AppModel: ObservableObject {
         turn = .idle
         stopRunningTimers()
         loadMesh(for: model)
-        fadeContent(from: 0, to: 1, duration: UILayout.fadeSwitch)
         let info = workspace.turnInfo(sessionID: id)
         if info.running {
             turn = .running(stage: UIText.stageWorking, startedMS: info.startedMS)
@@ -553,12 +644,7 @@ public final class AppModel: ObservableObject {
         }
         stashDraft()
         currentSessionID = id
-        camera = OrbitCamera()
-        projection = .perspective
-        activeStandardView = nil
-        viewMenuOpen = false
-        autoRotate = false
-        tab = .chat
+        resetPartTools()
         closeOverlay()
         loadCurrentSession()
         loadDraft(for: id)
@@ -568,16 +654,24 @@ public final class AppModel: ObservableObject {
         stashDraft()
         let session = workspace.newSession()
         reloadSessions(selecting: session.id)
-        camera = OrbitCamera()
-        projection = .perspective
-        activeStandardView = nil
-        viewMenuOpen = false
-        tab = .chat
+        resetPartTools()
+        if !chatVisible { toggleChat() }
         closeOverlay()
         loadCurrentSession()
         loadDraft(for: session.id)
     }
 
+    private func resetPartTools() {
+        if autoRotate {
+            autoRotate = false
+            stopAutoRotate()
+        }
+        camera = ViewportGeometry.initialCamera()
+        if projection != camera.projection { projection = camera.projection }
+        if activeStandardView != nil { activeStandardView = nil }
+        if viewMenuOpen { viewMenuOpen = false }
+        if exportOpen { exportOpen = false }
+    }
     // MARK: Drafts
 
     /// Keeps the composer as the current session's draft. A blank composer
@@ -973,14 +1067,8 @@ public final class AppModel: ObservableObject {
         )
         self.model = model
         loadMesh(for: model)
-        if isNarrow, tab == .chat {
-            // The Model tab carries a dot until it is visited.
-            tabDot = true
-        }
         refreshPreview(crisp: true)
     }
-
-    @Published public var tabDot: Bool = false
 
     private func reloadTranscript() {
         guard let id = currentSessionID else { return }
@@ -1126,8 +1214,8 @@ public final class AppModel: ObservableObject {
     }
 
     public func resetView() {
-        camera = OrbitCamera(target: mesh?.bbox.center ?? .zero)
-        projection = .perspective
+        camera = ViewportGeometry.initialCamera(target: mesh?.bbox.center ?? .zero)
+        projection = camera.projection
         activeStandardView = nil
         autoRotate = false
         stopAutoRotate()
@@ -1191,11 +1279,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func toggleViewMenu() {
-        let opening = !viewMenuOpen
-        viewMenuOpen = opening
-        if opening, exportOpen {
-            exportOpen = false
-        }
+        viewMenuOpen.toggle()
     }
 
     public func setNavigationTool(_ tool: NavigationTool) {
@@ -1290,14 +1374,15 @@ public final class AppModel: ObservableObject {
     /// The shell tells the model how big the window is; the layout decision and
     /// the canvas size the preview is rendered for both follow from it.
     public func noteWindowSize(width: Double, height: Double) {
+        guard width.isFinite, height.isFinite else { return }
         if abs(width - windowWidth) > 0.5 { windowWidth = width }
         if abs(height - windowHeight) > 0.5 { windowHeight = height }
-        let canvas = ViewportGeometry.canvasSize(
-            windowWidth: windowWidth,
-            windowHeight: windowHeight,
-            narrow: isNarrow,
-            inspectorColumn: showsInspectorColumn
-        )
+        if !isNarrow && inspectorOpen { inspectorOpen = false }
+        updateCanvasSize()
+    }
+
+    private func updateCanvasSize() {
+        let canvas = workspaceCanvasSize
         setCanvasSize(width: canvas.width, height: canvas.height)
     }
 
@@ -1348,7 +1433,12 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    private func refreshMenuExports() {
+        let rows = exportOptions
+        if rows != interaction.menuExports.wrappedValue { interaction.menuExports.wrappedValue = rows }
+    }
     private func loadMesh(for model: BuiltModel?) {
+        defer { refreshMenuExports() }
         renderGeneration &+= 1
         guard let model else {
             mesh = nil
@@ -1653,59 +1743,7 @@ public final class AppModel: ObservableObject {
         feedbackTimer = timer
     }
 
-    // MARK: - Tabs
-
-    public func show(tab next: Tab) {
-        guard tab != next else { return }
-        tab = next
-        if next == .model { tabDot = false }
-        fadeContent(from: 0, to: 1, duration: UILayout.fadeSwitch)
-        if next == .model, preview == nil, mesh != nil {
-            refreshPreview(crisp: true)
-        }
-    }
-
-    // MARK: - Cross-fade
-
-    /// Steps `fade` from `from` to `to` over `duration` with the design system's
-    /// ease-out, one animation frame at a time.
-    public func fadeContent(from: Double, to: Double, duration: Double) {
-        guard !reduceMotion, duration > 0 else {
-            fade = to
-            return
-        }
-        fadeTimer?.invalidate()
-        fadeFrom = fade
-        fadeTo = to
-        fadeDuration = duration
-        fadeStart = Date()
-        fade = from
-        let timer = Timer(timeInterval: UILayout.animationStep, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.stepFade() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        fadeTimer = timer
-        stepFade()
-    }
-
-    private func stepFade() {
-        guard let start = fadeStart else {
-            fadeTimer?.invalidate()
-            return
-        }
-        let elapsed = Date().timeIntervalSince(start)
-        let t = min(1, elapsed / max(0.001, fadeDuration))
-        let eased = Metrics.easeOut.sample(at: t)
-        let next = fadeFrom + (fadeTo - fadeFrom) * eased
-        if next != fade { fade = next }
-        if t >= 1 {
-            fadeTimer?.invalidate()
-            fadeTimer = nil
-            if fade != fadeTo { fade = fadeTo }
-            fadeStart = nil
-        }
-    }
-
+    // MARK: - Running status
     /// The opacity of the running dots at the current phase.
     public var dotOpacities: [Double] {
         guard turn.isRunning else { return [0, 0, 0] }

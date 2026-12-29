@@ -63,6 +63,7 @@ Choose the package for your platform. Every installer works without a separate r
 
 **Platform runtime notes.** The Linux desktop app renders with GTK 4 (`libgtk-4-1`), preinstalled on GNOME 42+ and most modern desktops. The Windows build uses WinUI 3 and requires the Microsoft Windows App Runtime. `pangrupa-cli` has no GUI dependency.
 
+**Linux sidebar blur.** Pangrupa uses opaque panes unless the compositor advertises supported blur. If you have already configured a compositor rule to blur the Pangrupa window, start `pangrupa --compositor-blur` to make only its panes translucent. The flag does not install or enable blur. Without that rule, other windows may show through sharply; omit the flag to restore the safe default.
 ### Build from source
 
 Building requires Swift 5.10 or newer (developed with Swift 6.4) and a C++17 compiler (`clang`) for the vendored Manifold kernel. On Linux, also install the GTK 4 and OpenGL development headers:

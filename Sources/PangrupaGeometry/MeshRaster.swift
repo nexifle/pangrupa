@@ -218,6 +218,8 @@ public struct RenderStyle: Equatable, Sendable {
     public var background: Vec3
     /// Surface colour, 0...1 per channel.
     public var baseColor: Vec3
+    /// Optional camera-space diffuse key for a matte material (no specular highlight).
+    public var matteKey: Vec3? = nil
     /// Draw crease, boundary and silhouette edges.
     public var showEdges: Bool
     /// Edge colour, 0...1 per channel.
@@ -333,6 +335,7 @@ public enum MeshRaster {
         let fillLight = ((-forward) * 0.25 - right * 0.85 - up * 0.20).normalized
         let viewDir = (-forward).normalized
         let ambient = 0.26
+        let matteLight = style.matteKey.map { (right * $0.x + up * $0.y + viewDir * $0.z).normalized }
         let base = style.baseColor
         let hiddenLineByte = byteColor(style.hiddenLineColor)
 
@@ -359,11 +362,16 @@ public enum MeshRaster {
             case .hiddenLine:
                 shades[i] = hiddenLineByte
             case .shaded:
-                let key = max(0, n.dot(keyLight))
-                let fill = max(0, n.dot(fillLight))
-                let half = (keyLight + viewDir).normalized
-                let spec = pow(max(0, n.dot(half)), 28) * 0.16
-                let lum = ambient + 0.70 * key + 0.28 * fill + spec
+                let lum: Double
+                if let matteLight {
+                    lum = 0.66 + 0.34 * max(0, n.dot(matteLight))
+                } else {
+                    let key = max(0, n.dot(keyLight))
+                    let fill = max(0, n.dot(fillLight))
+                    let half = (keyLight + viewDir).normalized
+                    let spec = pow(max(0, n.dot(half)), 28) * 0.16
+                    lum = ambient + 0.70 * key + 0.28 * fill + spec
+                }
                 shades[i] = (
                     clampByte(base.x * lum),
                     clampByte(base.y * lum),

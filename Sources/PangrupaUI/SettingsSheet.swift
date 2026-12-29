@@ -15,26 +15,34 @@ import SwiftCrossUI
 #endif
 struct SettingsSheet: View {
     @Bindable var model: AppModel
+    var availableWidth: Double? = nil
+    var availableHeight: Double? = nil
 
     var body: some View {
         VStack(spacing: 0) {
             header
             hairline
-            HStack(alignment: .top, spacing: Int(UILayout.sheetColumnGap)) {
-                providerColumn
-                    .frame(width: columnWidth, alignment: .topLeading)
-                generationColumn
-                    .frame(width: columnWidth, alignment: .topLeading)
+            ScrollView {
+                HStack(alignment: .top, spacing: Int(UILayout.sheetColumnGap)) {
+                    providerColumn
+                        .frame(width: columnWidth, alignment: .topLeading)
+                    generationColumn
+                        .frame(width: columnWidth, alignment: .topLeading)
+                }
+                .padding(.horizontal, UILayout.pad20)
+                .padding(.vertical, UILayout.pad12)
             }
-            .padding(UILayout.pad20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .scrollNotFocusable()
+            .frame(width: sheetWidth, height: sheetHeight - 2 * Metrics.borderWidth
+                - UILayout.sheetHeaderHeight - UILayout.sheetFooterHeight, alignment: .topLeading)
             hairline
             footer
         }
         .frame(width: sheetWidth, height: sheetHeight)
         .background(
-            PanelFill(fill: model.surface.raised, ring: model.surface.edgeSurface, radius: UILayout.panelRadius)
+            PanelFill(fill: model.workspaceFloatingGlass, ring: model.surface.hairline, radius: UILayout.panelRadius)
         )
+        .workspaceBlur(radius: UILayout.panelRadius)
         .onSubmit { model.saveSettings() }
         // The keyboard must land on the sheet, not on the composer behind the
         // scrim: a keystroke meant for a field here would edit the chat draft.
@@ -43,75 +51,47 @@ struct SettingsSheet: View {
 
     // MARK: Sizes
 
-    /// The design's 820 × 560 card on a wide window. Below that the card pulls
-    /// in by 12 pt a side so the scrim still shows and the sheet never hangs off
-    /// the window — the tabbed layout opens it in an 820 pt window.
+    /// Keep 12 pt of scrim on each side at the minimum desktop width.
     private var sheetWidth: Double {
-        min(UILayout.sheetWidth, max(SettingsSheet.minSheetWidth, model.windowWidth - Double(UILayout.pad12 * 2)))
+        min(UILayout.sheetWidth, max(SettingsSheet.minSheetWidth, (availableWidth ?? model.windowWidth) - Double(UILayout.pad12 * 2)))
     }
 
-    /// Below this the two columns stop fitting their own controls (the 2 × 2
-    /// provider grid and the meter tracks are the widest).
+    /// The provider segments and meter tracks set the minimum column width.
     private static let minSheetWidth: Double = 680
 
-    /// The card's height: the design's 820 × 620 (docs/ux.md §3.6) when the
-    /// window allows, pulled in by 12 pt a side on a shorter one. The extra 60 pt
-    /// over the generation column alone pays for the vision row (switch + status
-    /// + the two explicit actions).
+    /// Leave room for vision actions without pushing the footer past the sheet edge.
     private var sheetHeight: Double {
-        min(SettingsSheet.maxSheetHeight, max(480, model.windowHeight - Double(UILayout.pad12 * 2)))
+        min(UILayout.sheetHeight, max(480, (availableHeight ?? model.windowHeight) - Double(UILayout.pad12 * 2)))
     }
-
-    private static let maxSheetHeight: Double = 620
     /// One column: the sheet less its padding and the gap between the columns.
     private var columnWidth: Double {
         ((sheetWidth - Double(UILayout.pad20 * 2) - UILayout.sheetColumnGap) / 2).rounded(.down)
     }
 
-    /// A stepper row's meter: the column less the two step tiles and their gaps.
+    private var contentWidth: Double { columnWidth - Double(SettingsStyle.inset * 2) }
     private var stepTrackWidth: Double {
-        columnWidth - 2 * (UILayout.stepButton + Double(UILayout.pad8))
-    }
-
-    /// The hero's meter: the same, inside the card's own padding.
-    private var heroTrackWidth: Double {
-        columnWidth - Double(UILayout.pad12 * 2) - 2 * (UILayout.stepButton + Double(UILayout.pad8))
+        contentWidth - 2 * (UILayout.stepButton + Double(UILayout.pad8))
     }
 
     /// The `Add agent` button's target width: the column less room for the
     /// `Remove agent` action beside it.
     private var addAgentWidth: Double {
-        max(120, columnWidth - 118)
+        max(120, contentWidth - 118)
     }
     // MARK: Header
 
     private var header: some View {
         HStack(spacing: UILayout.pad12) {
-            PanelFill(
-                fill: model.surface.accentFill,
-                ring: nil,
-                radius: UILayout.tileRadius
-            )
-            .overlay {
-                Glyph(model: model, icon: .gear, points: 18, role: .onAccent)
-            }
-            .frame(width: UILayout.settingsIconTile, height: UILayout.settingsIconTile)
-
-            VStack(alignment: .leading, spacing: 0) {
-                Text(UIText.settings)
-                    .textStyle(Typography.sectionTitle, model.surface.text)
-                    .lineLimit(1)
-                Text(UIText.settingsSubtitle)
-                    .textStyle(Typography.caption, model.surface.muted)
-                    .lineLimit(1)
-            }
+            Glyph(model: model, icon: .gear, points: 20, role: .muted)
+            Text(UIText.settings)
+                .textStyle(Typography.sectionTitle, model.surface.text)
+                .lineLimit(1)
+                .help(UIText.settingsSubtitle)
             Spacer(minLength: UILayout.pad8)
-            StatPill(
-                model: model,
-                icon: nil,
-                text: model.settingsDraft.providerSummary,
-                dot: model.surface.success
-            )
+            Text(model.settingsDraft.providerSummary)
+                .textStyle(Typography.bodySmall, model.surface.muted)
+                .lineLimit(1)
+                .help(model.settingsDraft.providerSummary)
             IconButton(
                 model: model,
                 icon: .close,
@@ -122,7 +102,6 @@ struct SettingsSheet: View {
         }
         .padding(.horizontal, UILayout.pad20)
         .frame(maxWidth: .infinity, minHeight: UILayout.sheetHeaderHeight, maxHeight: UILayout.sheetHeaderHeight)
-        .background(model.surface.surface)
     }
 
     private var hairline: some View {
@@ -133,13 +112,12 @@ struct SettingsSheet: View {
     // MARK: Left column — the provider
 
     private var providerColumn: some View {
-        VStack(alignment: .leading, spacing: UILayout.pad12) {
-            // The section caps *are* the provider's label — a second "Provider"
-            // caption under them only said the same thing twice.
-            Text(UIText.settingsSectionProviderCaps)
-                .sectionLabel(model.surface)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(UIText.sectionProvider)
+                .textStyle(Typography.label, model.surface.muted)
             SegmentedChoice(
                 surface: model.surface,
+                columnWidth: columnWidth,
                 options: SettingsDraft.providers,
                 selection: model.settingsDraft.provider,
                 onSelect: { provider in
@@ -156,7 +134,6 @@ struct SettingsSheet: View {
             } else {
                 httpRows
             }
-            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
@@ -164,51 +141,51 @@ struct SettingsSheet: View {
     /// The HTTP providers: a URL and a key, then the two model ids.
     @ViewBuilder
     private var httpRows: some View {
-        FormRow(
-            surface: model.surface,
-            label: UIText.fieldEndpoint,
-            hint: UIText.fieldEndpointHint,
-            error: model.settingsErrors[.endpoint]
-        ) {
-            FieldSurface(surface: model.surface) {
-                // The provider's own default is the placeholder, so the helper
-                // line does not repeat the URL under the field.
-                TextField(
-                    SettingsDraft.defaultEndpoint(for: model.settingsDraft.provider), text: endpoint)
-                    .font(.token(Typography.body))
-                    .foregroundColor(model.surface.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 10) {
+            FormRow(
+                model: model, icon: .grid,
+                label: UIText.fieldEndpoint,
+                hint: UIText.fieldEndpointHint,
+                error: model.settingsErrors[.endpoint]
+            ) {
+                SettingsField(model: model) {
+                    // The provider's own default is the placeholder, so the helper
+                    // line does not repeat the URL under the field.
+                    TextField(
+                        SettingsDraft.defaultEndpoint(for: model.settingsDraft.provider), text: endpoint)
+                        .font(.token(Typography.bodySmall))
+                        .foregroundColor(model.surface.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-        }
-        FormRow(
-            surface: model.surface,
-            label: UIText.fieldAPIKey,
-            hint: UIText.fieldAPIKeyHint,
-            error: model.settingsErrors[.apiKey]
-        ) {
-            FieldSurface(surface: model.surface) {
-                SecureField(UIText.fieldAPIKeyPlaceholder, text: apiKey)
-                    .font(.token(Typography.body))
-                    .foregroundColor(model.surface.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            FormRow(
+                model: model, icon: .shield,
+                label: UIText.fieldAPIKey,
+                hint: UIText.fieldAPIKeyHint,
+                error: model.settingsErrors[.apiKey]
+            ) {
+                SettingsField(model: model) {
+                    SecureField(UIText.fieldAPIKeyPlaceholder, text: apiKey)
+                        .font(.token(Typography.bodySmall))
+                        .foregroundColor(model.surface.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-        }
-        if model.settingsDraft.separateVisionModel {
-            HStack(alignment: .top, spacing: UILayout.pad12) {
+            if model.settingsDraft.separateVisionModel {
+                HStack(alignment: .top, spacing: UILayout.pad12) {
+                    textModelRow
+                    visionModelRow
+                }
+            } else {
                 textModelRow
-                visionModelRow
             }
-        } else {
-            textModelRow
         }
-        // One model is the default; a second is a deliberate opt-in, so the
-        // vision field only exists while the switch is on. The caption sits on
-        // its own line — beside the label it squeezed into "Images use the text
-        // mo…" at the column's 374 pt.
-        VStack(alignment: .leading, spacing: UILayout.pad6) {
+        .settingsGroup(model)
+        VStack(alignment: .leading, spacing: UILayout.pad8) {
             HStack(spacing: UILayout.pad8) {
+                Glyph(model: model, icon: .eye, points: 16, role: .muted)
                 Text(UIText.fieldSeparateVisionModel)
-                    .textStyle(Typography.fieldLabel, model.surface.text)
+                    .textStyle(SettingsStyle.label, model.surface.text)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: UILayout.pad4)
@@ -223,12 +200,13 @@ struct SettingsSheet: View {
             .help(UIText.fieldSeparateVisionModelHint)
             if !model.settingsDraft.separateVisionModel {
                 Text(UIText.fieldVisionUsesPrimary)
-                    .textStyle(Typography.fieldMessage, model.surface.muted)
-                    .lineLimit(1)
+                    .textStyle(Typography.caption, model.surface.muted)
+                    .padding(.leading, 24)
             }
+            hairline.opacity(0.55)
+            visionStatus
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        visionStatus
+        .settingsGroup(model)
     }
 
     /// The model row. While the separate-model switch is off this is the one id
@@ -236,16 +214,16 @@ struct SettingsSheet: View {
     /// switch on it becomes `Text model` beside its `Vision model` partner.
     private var textModelRow: some View {
         FormRow(
-            surface: model.surface,
+            model: model, icon: .chat,
             label: model.settingsDraft.separateVisionModel
                 ? UIText.fieldTextModel
                 : UIText.fieldModel,
             hint: nil,
             error: model.settingsErrors[.textModel]
         ) {
-            FieldSurface(surface: model.surface) {
+            SettingsField(model: model) {
                 TextField(UIText.fieldTextModelPlaceholder, text: textModel)
-                    .font(.token(Typography.body))
+                    .font(.token(Typography.bodySmall))
                     .foregroundColor(model.surface.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -256,14 +234,14 @@ struct SettingsSheet: View {
     /// default, and the vision field exists to name the exception.
     private var visionModelRow: some View {
         FormRow(
-            surface: model.surface,
+            model: model, icon: .eye,
             label: UIText.fieldVisionModel,
             hint: nil,
             error: model.settingsErrors[.visionModel]
         ) {
-            FieldSurface(surface: model.surface) {
+            SettingsField(model: model) {
                 TextField(UIText.fieldVisionModelPlaceholder, text: visionModel)
-                    .font(.token(Typography.body))
+                    .font(.token(Typography.bodySmall))
                     .foregroundColor(model.surface.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -331,7 +309,7 @@ struct SettingsSheet: View {
                     PanelFill(fill: visionStatusColour, radius: 3)
                         .frame(width: 6, height: 6)
                     Text(visionStatusLabel)
-                        .textStyle(Typography.fieldLabel, model.surface.text)
+                        .textStyle(SettingsStyle.label, model.surface.text)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                     if let source = visionSourceLabel {
@@ -346,8 +324,8 @@ struct SettingsSheet: View {
                     !model.settingsDraft.separateVisionModel
                 {
                     Text(UIText.visionSuggestSeparate)
-                        .textStyle(Typography.fieldMessage, model.surface.muted)
-                        .lineLimit(1)
+                        .textStyle(Typography.caption, model.surface.muted)
+                        .lineLimit(2)
                 }
             }
             visionActions
@@ -417,79 +395,82 @@ struct SettingsSheet: View {
     /// another. No endpoint, no key — the agent's own CLI signs in.
     @ViewBuilder
     private var acpRows: some View {
-        FormRow(
-            surface: model.surface,
-            label: UIText.acpAgent,
-            hint: UIText.acpHint,
-            error: model.settingsErrors[.acpAgents] ?? model.settingsErrors[.acpAgentId]
-        ) {
-            acpPicker
-        }
-        HStack(alignment: .top, spacing: UILayout.pad12) {
-            FormRow(surface: model.surface, label: UIText.acpName, hint: nil, error: nil) {
-                FieldSurface(surface: model.surface) {
-                    TextField(UIText.acpNamePlaceholder, text: agent(\.name))
-                        .font(.token(Typography.body))
+        VStack(alignment: .leading, spacing: 10) {
+            FormRow(
+                model: model, icon: .parts,
+                label: UIText.acpAgent,
+                hint: UIText.acpHint,
+                error: model.settingsErrors[.acpAgents] ?? model.settingsErrors[.acpAgentId]
+            ) {
+                acpPicker
+            }
+            HStack(alignment: .top, spacing: UILayout.pad12) {
+                FormRow(model: model, icon: .info, label: UIText.acpName, hint: nil, error: nil) {
+                    SettingsField(model: model) {
+                        TextField(UIText.acpNamePlaceholder, text: agent(\.name))
+                            .font(.token(Typography.bodySmall))
+                            .foregroundColor(model.surface.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                FormRow(model: model, icon: .code, label: UIText.acpCommand, hint: nil, error: nil) {
+                    SettingsField(model: model) {
+                        TextField(
+                            UIText.acpCommandPlaceholder, text: agent(\.command)
+                        )
+                        .font(.token(Typography.bodySmall))
                         .foregroundColor(model.surface.text)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
             }
-            FormRow(surface: model.surface, label: UIText.acpCommand, hint: nil, error: nil) {
-                FieldSurface(surface: model.surface) {
-                    TextField(
-                        UIText.acpCommandPlaceholder, text: agent(\.command)
-                    )
-                    .font(.token(Typography.body))
-                    .foregroundColor(model.surface.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .top, spacing: UILayout.pad12) {
+                FormRow(model: model, icon: .parts, label: UIText.acpArgs, hint: nil, error: nil) {
+                    SettingsField(model: model) {
+                        TextField(UIText.acpArgsPlaceholder, text: agent(\.args))
+                            .font(.token(Typography.bodySmall))
+                            .foregroundColor(model.surface.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                FormRow(model: model, icon: .chat, label: UIText.acpModel, hint: nil, error: nil) {
+                    SettingsField(model: model) {
+                        TextField(UIText.acpModelPlaceholder, text: agent(\.model))
+                            .font(.token(Typography.bodySmall))
+                            .foregroundColor(model.surface.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
             }
-        }
-        HStack(alignment: .top, spacing: UILayout.pad12) {
-            FormRow(surface: model.surface, label: UIText.acpArgs, hint: nil, error: nil) {
-                FieldSurface(surface: model.surface) {
-                    TextField(UIText.acpArgsPlaceholder, text: agent(\.args))
-                        .font(.token(Typography.body))
-                        .foregroundColor(model.surface.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            FormRow(surface: model.surface, label: UIText.acpModel, hint: nil, error: nil) {
-                FieldSurface(surface: model.surface) {
-                    TextField(UIText.acpModelPlaceholder, text: agent(\.model))
-                        .font(.token(Typography.body))
-                        .foregroundColor(model.surface.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-        HStack(spacing: UILayout.pad12) {
-            Button(action: { model.updateSettingsDraft { _ = $0.addAgent() } }) {
-                HStack(spacing: UILayout.pad6) {
-                    Glyph(model: model, icon: .plus, points: 13, role: .muted)
-                    Text(UIText.acpAddAgent)
-                        .textStyle(Typography.buttonSmall, model.surface.text)
-                        .lineLimit(1)
-                    Spacer(minLength: UILayout.pad4)
-                }
-                .frame(
-                    minWidth: addAgentWidth, maxWidth: addAgentWidth,
-                    minHeight: UILayout.rowCompact, alignment: .leading)
-            }
-            .buttonStyle(.plain)
-            .help(UIText.acpAddAgent)
-            if model.settingsDraft.acpAgents.count > 1 {
-                Button(action: { model.updateSettingsDraft { $0.removeAgent($0.acpAgentID) } }) {
-                    Text(UIText.acpRemoveAgent)
-                        .textStyle(Typography.buttonSmall, model.surface.muted)
-                        .lineLimit(1)
+            HStack(spacing: UILayout.pad12) {
+                Button(action: { model.updateSettingsDraft { _ = $0.addAgent() } }) {
+                    HStack(spacing: UILayout.pad6) {
+                        Glyph(model: model, icon: .plus, points: 13, role: .muted)
+                        Text(UIText.acpAddAgent)
+                            .textStyle(Typography.buttonSmall, model.surface.text)
+                            .lineLimit(1)
+                        Spacer(minLength: UILayout.pad4)
+                    }
+                    .frame(
+                        minWidth: addAgentWidth, maxWidth: addAgentWidth,
+                        minHeight: UILayout.rowCompact, alignment: .leading)
                 }
                 .buttonStyle(.plain)
-                .help(UIText.acpRemoveAgent)
+                .help(UIText.acpAddAgent)
+                if model.settingsDraft.acpAgents.count > 1 {
+                    Button(action: { model.updateSettingsDraft { $0.removeAgent($0.acpAgentID) } }) {
+                        Text(UIText.acpRemoveAgent)
+                            .textStyle(Typography.buttonSmall, model.surface.muted)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .help(UIText.acpRemoveAgent)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        visionStatus
+        .settingsGroup(model)
+        visionStatus.settingsGroup(model)
     }
 
     /// The saved profiles as a compact select list: name on top, the command it
@@ -519,19 +500,14 @@ struct SettingsSheet: View {
                     }
                     .padding(.horizontal, UILayout.pad12)
                     .frame(
-                        minWidth: columnWidth, maxWidth: columnWidth,
+                        minWidth: contentWidth, maxWidth: contentWidth,
                         minHeight: UILayout.runningCardHeight, alignment: .leading
                     )
                     .background(
-                        Group {
-                            if profile.id == model.settingsDraft.acpAgentID {
-                                Wash(surface: model.surface, radius: UILayout.controlRadius)
-                            } else {
-                                PanelFill(
-                                    fill: model.surface.raised, ring: model.surface.edgeCard,
-                                    radius: UILayout.controlRadius)
-                            }
-                        }
+                        PanelFill(
+                            fill: profile.id == model.settingsDraft.acpAgentID ? model.workspaceSelection : model.workspaceGlass,
+                            radius: SettingsStyle.innerRadius
+                        )
                     )
                 }
                 .buttonStyle(.plain)
@@ -559,121 +535,95 @@ struct SettingsSheet: View {
     // MARK: Right column — generation limits
 
     private var generationColumn: some View {
-        VStack(alignment: .leading, spacing: UILayout.pad12) {
-            Text(UIText.settingsSectionGenerationCaps)
-                .sectionLabel(model.surface)
-            maxTokensHero
-            SliderRow(
-                model: model,
-                label: UIText.fieldTimeout,
-                value: Display.seconds(Int(model.settingsDraft.timeoutSeconds.rounded())),
-                binding: timeoutBinding,
-                range: SettingsDraft.timeoutRange,
-                step: 30,
-                trackWidth: stepTrackWidth
-            )
-            SliderRow(
-                model: model,
-                label: UIText.fieldRepairRounds,
-                value: Display.rounds(Int(model.settingsDraft.repairRounds.rounded())),
-                binding: repairRoundsBinding,
-                range: SettingsDraft.repairRoundsRange,
-                step: 1,
-                trackWidth: stepTrackWidth
-            )
-            SliderRow(
-                model: model,
-                label: UIText.fieldTurnBudget,
-                value: Display.seconds(Int(model.settingsDraft.turnBudgetSeconds.rounded())),
-                binding: turnBudgetBinding,
-                range: SettingsDraft.turnBudgetRange,
-                step: 30,
-                trackWidth: stepTrackWidth
-            )
-            SliderRow(
-                model: model,
-                label: UIText.fieldMaxSTL,
-                value: Display.megabytesLimit(Int(model.settingsDraft.maxSTLMB.rounded())),
-                binding: maxSTLBinding,
-                range: SettingsDraft.maxSTLRange,
-                step: 1,
-                trackWidth: stepTrackWidth
-            )
+        VStack(alignment: .leading, spacing: 10) {
+            Text(UIText.sectionGeneration)
+                .textStyle(Typography.label, model.surface.muted)
+            VStack(spacing: UILayout.pad8) {
+                SliderRow(
+                    model: model, icon: .layers, label: UIText.fieldMaxTokens,
+                    value: "\(Display.grouped(Int(model.settingsDraft.maxTokens.rounded()))) \(UIText.tokensUnit)",
+                    binding: maxTokensBinding, range: SettingsDraft.maxTokensRange, step: 512,
+                    trackWidth: stepTrackWidth
+                )
+                limitDivider
+                SliderRow(
+                    model: model, icon: .clock,
+                    label: UIText.fieldTimeout,
+                    value: Display.seconds(Int(model.settingsDraft.timeoutSeconds.rounded())),
+                    binding: timeoutBinding,
+                    range: SettingsDraft.timeoutRange,
+                    step: 30,
+                    trackWidth: stepTrackWidth
+                )
+                limitDivider
+                SliderRow(
+                    model: model, icon: .rotateLeft,
+                    label: UIText.fieldRepairRounds,
+                    value: Display.rounds(Int(model.settingsDraft.repairRounds.rounded())),
+                    binding: repairRoundsBinding,
+                    range: SettingsDraft.repairRoundsRange,
+                    step: 1,
+                    trackWidth: stepTrackWidth
+                )
+                limitDivider
+                SliderRow(
+                    model: model, icon: .play,
+                    label: UIText.fieldTurnBudget,
+                    value: Display.seconds(Int(model.settingsDraft.turnBudgetSeconds.rounded())),
+                    binding: turnBudgetBinding,
+                    range: SettingsDraft.turnBudgetRange,
+                    step: 30,
+                    trackWidth: stepTrackWidth
+                )
+                limitDivider
+                SliderRow(
+                    model: model, icon: .triangle,
+                    label: UIText.fieldMaxSTL,
+                    value: Display.megabytesLimit(Int(model.settingsDraft.maxSTLMB.rounded())),
+                    binding: maxSTLBinding,
+                    range: SettingsDraft.maxSTLRange,
+                    step: 1,
+                    trackWidth: stepTrackWidth
+                )
+            }
+            .settingsGroup(model)
             #if canImport(Gtk)
             HStack(spacing: UILayout.pad8) {
-                Text("3D renderer").textStyle(Typography.fieldLabel, model.surface.text)
+                Glyph(model: model, icon: .cube, points: 16, role: .muted)
+                Text("3D renderer").textStyle(SettingsStyle.label, model.surface.text)
                 Spacer()
                 Text(model.settingsDraft.useGPU ? "GPU" : "CPU")
-                    .textStyle(Typography.fieldLabel, model.surface.muted)
+                    .textStyle(Typography.bodySmall, model.surface.muted)
                 FieldToggle(
                     surface: model.surface, isOn: model.settingsDraft.useGPU,
                     label: "Use GPU for 3D rendering",
                     action: { model.updateSettingsDraft { $0.useGPU.toggle() } }
                 )
             }
+            .settingsGroup(model)
             .help("Use GPU when available. Turn off for CPU rendering.")
             #endif
-            // docs/ux.md §3.6: the one caption the column ends on.
             Text(UIText.storedLocally)
-                .textStyle(Typography.fieldMessage, model.surface.muted)
-                .lineLimit(1)
+                .textStyle(Typography.caption, model.surface.muted)
+                .padding(.leading, SettingsStyle.inset)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    /// The one number the column exists for: the token ceiling, washed, with
-    /// its own stepper. It replaces the separate Max tokens row, so the value
-    /// is never shown twice.
-    private var maxTokensHero: some View {
-        VStack(alignment: .leading, spacing: UILayout.pad8) {
-            LimitLabelRow(
-                surface: model.surface,
-                label: UIText.fieldMaxTokens,
-                value: Display.grouped(Int(model.settingsDraft.maxTokens.rounded())),
-                unit: UIText.tokensUnit,
-                valueStyle: Typography.title
-            )
-            HStack(spacing: UILayout.pad8) {
-                StepButton(
-                    model: model, icon: .minus, label: UIText.decrease(UIText.fieldMaxTokens),
-                    enabled: model.settingsDraft.maxTokens > SettingsDraft.maxTokensRange.lowerBound,
-                    action: { maxTokensBinding.wrappedValue = stepValue(maxTokensBinding.wrappedValue, by: -512, range: SettingsDraft.maxTokensRange) }
-                )
-                MeterBar(
-                    surface: model.surface,
-                    fraction: model.settingsDraft.maxTokens / SettingsDraft.maxTokensRange.upperBound,
-                    width: heroTrackWidth
-                )
-                StepButton(
-                    model: model, icon: .plus, label: UIText.increase(UIText.fieldMaxTokens),
-                    enabled: model.settingsDraft.maxTokens < SettingsDraft.maxTokensRange.upperBound,
-                    action: { maxTokensBinding.wrappedValue = stepValue(maxTokensBinding.wrappedValue, by: 512, range: SettingsDraft.maxTokensRange) }
-                )
-            }
-        }
-        .padding(UILayout.pad12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            PanelFill(fill: model.surface.accentSoft, ring: model.surface.edgeChip, radius: UILayout.controlRadius)
-        )
-    }
-
-    /// One nudge of a limit, kept inside its range.
-    private func stepValue(_ value: Double, by delta: Double, range: ClosedRange<Double>) -> Double {
-        min(max(value + delta, range.lowerBound), range.upperBound)
+    private var limitDivider: some View {
+        hairline.opacity(0.5).padding(.leading, 24)
     }
 
     // MARK: Footer
 
     private var footer: some View {
         HStack(spacing: UILayout.pad8) {
-            Text(UIText.settingsPathLabelCaps)
-                .sectionLabel(model.surface)
-                .lineLimit(1)
-            Text(model.settingsPath)
+            Glyph(model: model, icon: .code, points: 16, role: .muted)
+            Text(model.settingsPath.count > 52 ? "settings.json" : model.settingsPath)
                 .font(.token(Typography.caption))
                 .foregroundColor(model.surface.muted)
                 .lineLimit(1)
+                .help(model.settingsPath)
             Spacer(minLength: UILayout.pad8)
             ActionButton(
                 surface: model.surface,
@@ -686,27 +636,19 @@ struct SettingsSheet: View {
                 surface: model.surface,
                 title: UIText.cancel,
                 kind: .ghost,
-                size: .medium,
+                size: .small,
                 action: { model.cancelSettings() }
             )
             if model.settingsSaved {
-                // The acknowledgement is a **confirmation**, not a disabled
-                // Save (`docs/design.md` §5 `Button`, "Disabled labels and
-                // confirmation pills"): a disabled pill fades its label with
-                // `disabledOpacity` (0.45) and measured 1.47:1. `text` on the
-                // soft clay wash is 8.0:1 over `raised`, 7.29:1 over `surface`,
-                // and reads as a state rather than as an action. It is a plain
-                // `Text`, so there is nothing to hit; the geometry is the
-                // medium button's, so the footer does not move when the label
-                // changes.
+                // Keep confirmation legible and in the same slot as Save.
                 Text(UIText.saved)
-                    .font(.token(ActionButton.Size.medium.style))
+                    .font(.token(ActionButton.Size.small.style))
                     .foregroundColor(model.surface.text)
                     .lineLimit(1)
-                    .padding(.horizontal, Int(ActionButton.Size.medium.horizontal))
+                    .padding(.horizontal, Int(ActionButton.Size.small.horizontal))
                     .frame(
-                        minHeight: ActionButton.Size.medium.height,
-                        maxHeight: ActionButton.Size.medium.height
+                        minHeight: ActionButton.Size.small.height,
+                        maxHeight: ActionButton.Size.small.height
                     )
                     .background(
                         PanelFill(
@@ -719,18 +661,14 @@ struct SettingsSheet: View {
                     surface: model.surface,
                     title: UIText.save,
                     kind: .primary,
-                    size: .medium,
+                    size: .small,
                     enabled: model.settingsValid,
                     action: { model.saveSettings() }
                 )
-                // Focus ring comes from ActionButton `.primary`: kind-based —
-                // the `inkFill` inner frame, a band inside the pill's own ink
-                // at -5px.
             }
         }
         .padding(.horizontal, UILayout.pad20)
         .frame(maxWidth: .infinity, minHeight: UILayout.sheetFooterHeight, maxHeight: UILayout.sheetFooterHeight)
-        .background(model.surface.surface)
     }
 
     // MARK: Bindings
@@ -803,12 +741,38 @@ struct SettingsSheet: View {
 
 // MARK: - Form pieces
 
-/// The form-row pieces: the labelled control, then the limit rows the generation
-/// column is built from.
-///
-/// The on/off switch, drawn from the palette: the toolkit's own switch paints in
-/// the system accent, so the track is the quiet `track` when off and clay when
-/// on, with a raised knob at the leading or trailing end. 34 × 20, 16 pt knob.
+private enum SettingsStyle {
+    static let label = FontStyle(size: 13, weight: .medium, lineHeight: 18)
+    static let inset = 10
+    static let radius = 11
+    static let innerRadius = Int(UILayout.innerRadius(
+        outer: Double(radius), padding: Double(inset), standalone: Metrics.radiusControl
+    ).rounded())
+}
+
+private extension View {
+    func settingsGroup(_ model: AppModel) -> some View {
+        self.padding(SettingsStyle.inset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(PanelFill(fill: model.workspaceGroup, radius: SettingsStyle.radius))
+    }
+}
+
+private struct SettingsField<Content: View>: View {
+    let model: AppModel
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .padding(.horizontal, UILayout.pad8)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .background(PanelFill(fill: model.workspaceGlass, ring: model.surface.hairline, radius: SettingsStyle.innerRadius))
+            .fieldFocusRing()
+    }
+}
+
+/// Keep the neutral track and bright knob distinct over either glass tint.
+/// Clay marks the on state, in addition to the knob changing sides.
 struct FieldToggle: View {
     let surface: Surface
     let isOn: Bool
@@ -819,16 +783,21 @@ struct FieldToggle: View {
     static let width: Double = 34
     static let height: Double = 20
     private static let knob: Double = 16
-    private static let inset: Double = 2
-    private static let trackRadius: Int = 10
-    private static let knobRadius: Int = 8
+    private static let inset = (height - knob) / 2
+    private static let trackRadius = Int(height / 2)
+    private static let knobRadius = Int(UILayout.innerRadius(
+        outer: height / 2, padding: inset, standalone: knob / 2
+    ).rounded())
 
+    private var offTrack: SwiftCrossUI.Color {
+        Color(token: surface.isDark ? Palette.white.opacity(0.29) : Palette.black.opacity(0.30))
+    }
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .leading) {
-                PanelFill(fill: isOn ? surface.accent : surface.track, radius: FieldToggle.trackRadius)
+                PanelFill(fill: isOn ? surface.accent : offTrack, radius: FieldToggle.trackRadius)
                     .frame(width: FieldToggle.width, height: FieldToggle.height)
-                PanelFill(fill: surface.raised, ring: surface.edgeCard, radius: FieldToggle.knobRadius)
+                PanelFill(fill: Color(token: Palette.white), ring: surface.hairline, radius: FieldToggle.knobRadius)
                     .frame(width: FieldToggle.knob, height: FieldToggle.knob)
                     .padding(
                         .leading,
@@ -845,25 +814,29 @@ struct FieldToggle: View {
 
 /// A labelled control with an optional helper line and an inline error.
 struct FormRow<Content: View>: View {
-    let surface: Surface
+    let model: AppModel
+    let icon: Icon
     let label: String
     var hint: String?
     var error: String?
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: UILayout.pad6) {
-            Text(label)
-                .textStyle(Typography.fieldLabel, surface.text)
-                .lineLimit(1)
+        VStack(alignment: .leading, spacing: UILayout.pad4) {
+            HStack(spacing: UILayout.pad8) {
+                Glyph(model: model, icon: icon, points: 16, role: .muted)
+                Text(label)
+                    .textStyle(SettingsStyle.label, model.surface.text)
+                    .lineLimit(1)
+            }
             content()
             if let error {
                 Text(error)
-                    .textStyle(Typography.fieldMessage, surface.danger)
+                    .textStyle(Typography.fieldMessage, model.surface.danger)
                     .lineLimit(2)
             } else if let hint {
                 Text(hint)
-                    .textStyle(Typography.fieldMessage, surface.muted)
+                    .textStyle(Typography.caption, model.surface.muted)
                     .lineLimit(2)
             }
         }
@@ -871,46 +844,10 @@ struct FormRow<Content: View>: View {
     }
 }
 
-/// The label row of a limit: the name on the left, the value on the right of
-/// the column. Both are inflexible on purpose — this toolkit hands a flexible
-/// child an equal share of the row rather than the remainder, which is what
-/// squeezed "Max tokens" into "Max toke…" — so the `Spacer` takes the slack and
-/// the row fills the column.
-struct LimitLabelRow: View {
-    let surface: Surface
-    let label: String
-    let value: String
-    var unit: String? = nil
-    var valueStyle: FontStyle = Typography.sectionTitle
-
-    var body: some View {
-        HStack(alignment: .center, spacing: UILayout.pad8) {
-            Text(label)
-                .textStyle(Typography.fieldLabel, surface.text)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            Spacer(minLength: UILayout.pad4)
-            Text(value)
-                .font(.token(valueStyle).tabularDigits())
-                .foregroundColor(surface.text)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            if let unit {
-                Text(unit)
-                    .textStyle(Typography.caption, surface.muted)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// minus, the clay-filled track, plus, with the value in big tabular figures on
-/// the right. The toolkit's slider is drawn in the system accent, so the limit
-/// is nudged one step at a time instead. Every target is a 32 pt tile.
+/// Adjust limits one step at a time, retaining the meter as a readout.
 struct SliderRow: View {
     let model: AppModel
+    let icon: Icon
     let label: String
     let value: String
     let binding: Binding<Double>
@@ -929,8 +866,16 @@ struct SliderRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: UILayout.pad6) {
-            LimitLabelRow(surface: model.surface, label: label, value: value)
+        VStack(alignment: .leading, spacing: UILayout.pad4) {
+            HStack(spacing: UILayout.pad8) {
+                Glyph(model: model, icon: icon, points: 16, role: .muted)
+                Text(label).textStyle(SettingsStyle.label, model.surface.text).lineLimit(1)
+                Spacer(minLength: UILayout.pad4)
+                Text(value)
+                    .font(.token(Typography.bodySmall).tabularDigits())
+                    .foregroundColor(model.surface.text)
+                    .lineLimit(1)
+            }
             HStack(spacing: UILayout.pad8) {
                 StepButton(
                     model: model, icon: .minus, label: UIText.decrease(label),
@@ -955,6 +900,7 @@ struct StepButton: View {
     let icon: Icon
     let label: String
     let enabled: Bool
+    @State private var hovering = false
     let action: () -> Void
 
     var body: some View {
@@ -963,12 +909,13 @@ struct StepButton: View {
                 .frame(width: UILayout.stepButton, height: UILayout.stepButton)
                 .background(
                     PanelFill(
-                        fill: model.surface.raised, ring: model.surface.edgeSurface,
-                        radius: UILayout.controlRadius)
+                        fill: hovering && enabled ? model.workspaceSelection : model.workspaceGlass,
+                        ring: model.surface.hairline, radius: SettingsStyle.innerRadius)
                 )
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+        .onHover { hovering = $0 }
         .help(label)
         .opacity(enabled ? 1 : Metrics.disabledOpacity)
     }
@@ -984,12 +931,12 @@ struct MeterBar: View {
 
     var body: some View {
         let clamped = min(max(fraction, 0), 1)
-        let track = Double(UILayout.pad6)
+        let track = 4.0
         let filled = max(track, (clamped * width).rounded())
         return ZStack(alignment: .leading) {
-            PanelFill(fill: surface.track, radius: 3)
+            PanelFill(fill: surface.hairline, radius: 2)
                 .frame(width: width, height: track)
-            PanelFill(fill: surface.accent, radius: 3)
+            PanelFill(fill: surface.accent, radius: 2)
                 .frame(width: filled, height: track)
         }
         .frame(width: width, height: track)

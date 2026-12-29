@@ -15,13 +15,96 @@ final class InteractionTests: XCTestCase {
         return AppModel(workspace: Workspace(paths: AppPaths(configDir: root, dataDir: root)))
     }
 
+    func testDisclosureChangesStayInTheirPane() async throws {
+        let model = try makeModel()
+        var chat = 0, inspector = 0, window = 0
+        let observers = [
+            model.interaction.chatDisclosures.didChange.observe { chat += 1 },
+            model.interaction.inspectorDisclosures.didChange.observe { inspector += 1 },
+            model.didChange.observe { window += 1 },
+        ]
+        defer { withExtendedLifetime(observers) {} }
+        model.toggleDisclosure("script-1")
+        model.expandCard("script-1")
+        XCTAssertEqual(chat, 2)
+        XCTAssertEqual(inspector, 0)
+        model.openDisclosures = ["script-1", "sec-script"]
+        XCTAssertEqual(inspector, 1)
+        XCTAssertEqual(chat, 2)
+        XCTAssertTrue(model.expandedCards.contains("script-1"))
+        model.toggleDisclosure("script-1")
+        XCTAssertEqual(model.openDisclosures, ["sec-script"])
+        XCTAssertEqual(window, 0)
+    }
+
+    func testLeftPanelSwapDoesNotInvalidateTheWholeWindow() async throws {
+        let model = try makeModel()
+        var local = 0, window = 0
+        let observers = [
+            model.interaction.leftPanels.didChange.observe { local += 1 },
+            model.didChange.observe { window += 1 },
+        ]
+        defer { withExtendedLifetime(observers) {} }
+        model.toggleChat()
+        model.toggleChat()
+        model.toggleNavigator()
+        XCTAssertEqual(local, 3)
+        XCTAssertEqual(window, 0)
+        XCTAssertTrue(model.leftColumnVisible)
+        model.toggleChat()
+        XCTAssertFalse(model.leftColumnVisible)
+        XCTAssertEqual(window, 1)
+    }
+    func testWorkspaceTogglesAndNarrowInspectorKeepCanvasInSync() async throws {
+        let model = try makeModel()
+        model.noteWindowSize(width: 1440, height: 900)
+        XCTAssertTrue(model.chatVisible && model.navigatorVisible && model.inspectorVisible)
+        XCTAssertEqual(model.viewerWidth, 829)
+        model.toggleNavigator()
+        XCTAssertEqual(model.viewerWidth, 829)
+        model.toggleChat()
+        XCTAssertEqual(model.viewerWidth, 1160)
+        for _ in 0..<5 { model.toggleInspector() }
+        XCTAssertFalse(model.inspectorVisible)
+        XCTAssertEqual(model.viewportRequest(crisp: true).width, 1440)
+        model.toggleChat()
+        model.noteWindowSize(width: 820, height: 700)
+        model.composerText = "keep this draft"
+        model.toggleInspector()
+        XCTAssertTrue(model.inspectorVisible)
+        XCTAssertFalse(model.navigatorVisible || model.chatVisible)
+        XCTAssertEqual(model.viewerWidth, 540)
+        XCTAssertEqual(model.viewportRequest(crisp: true).height, 642)
+        model.toggleChat()
+        XCTAssertTrue(model.chatVisible)
+        XCTAssertFalse(model.navigatorVisible || model.inspectorVisible)
+        XCTAssertEqual(model.composerText, "keep this draft")
+        XCTAssertEqual(model.viewerWidth, 500)
+        model.toggleInspector()
+        model.noteWindowSize(width: 1440, height: 900)
+        XCTAssertFalse(model.inspectorOpen)
+        XCTAssertFalse(model.inspectorVisible)
+        XCTAssertEqual(model.viewportRequest(crisp: true).width, 1109)
+    }
+
+    func testNewPartReopensChatWithoutStaleTools() async throws {
+        let model = try makeModel()
+        model.toggleChat()
+        model.exportOpen = true
+        model.autoRotate = true
+        model.newPart()
+        XCTAssertTrue(model.chatVisible)
+        XCTAssertFalse(model.exportOpen)
+        XCTAssertFalse(model.autoRotate)
+    }
+
     func testCameraGesturesKeepResolutionAndReset() async throws {
         let model = try makeModel()
         model.setCanvasSize(width: 484, height: 782)
         let start = model.camera
         model.dragView(dx: 121, dy: -121, width: 484, height: 782, pan: false)
-        XCTAssertEqual(model.camera.azimuthDegrees, 350)
-        XCTAssertEqual(model.camera.elevationDegrees, -20)
+        XCTAssertEqual(model.camera.azimuthDegrees, 257)
+        XCTAssertEqual(model.camera.elevationDegrees, -25)
         model.dragView(dx: 121, dy: 391, width: 484, height: 782, pan: true)
         XCTAssertEqual(model.camera.panX, 0.25)
         XCTAssertEqual(model.camera.panY, 0.5)
@@ -30,8 +113,10 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(moving.height, 782)
         model.zoom(by: 1.16)
         XCTAssertEqual(model.camera.zoom, 1.16)
+        XCTAssertEqual(model.interaction.dock.wrappedValue.zoomPercent, 116)
         model.resetView()
         XCTAssertEqual(model.camera, start)
+        XCTAssertEqual(model.interaction.dock.wrappedValue.zoomPercent, 100)
     }
 
     func testRendererPreferenceRoundTripsAndDefaultsToGPU() throws {
@@ -64,6 +149,9 @@ final class InteractionTests: XCTestCase {
         model.setProjection(.twoPointPerspective)
         model.applyStandardView(.front)
         model.toggleViewMenu()
+        model.exportOpen = true
+        XCTAssertFalse(model.viewMenuOpen)
+        XCTAssertTrue(model.exportOpen)
         #if canImport(Gtk)
             model.overlay = .settings
             model.overlay = .none
@@ -78,7 +166,9 @@ final class InteractionTests: XCTestCase {
     func testDisplayModesAndStandardViewsStateTransitions() throws {
         let model = try makeModel()
         XCTAssertEqual(model.faceStyle, .shaded)
-        XCTAssertEqual(model.projection, .perspective)
+        XCTAssertEqual(model.projection, .parallel)
+        XCTAssertEqual(model.camera.azimuthDegrees, -58)
+        XCTAssertEqual(model.camera.elevationDegrees, 20)
         XCTAssertNil(model.activeStandardView)
 
         model.setFaceStyle(.hiddenLine)
@@ -118,9 +208,10 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(model.viewMenuOpen)
         XCTAssertFalse(model.exportOpen)
 
-        // Reset restores perspective defaults.
+        // Reset restores the workspace's initial parallel view.
+        model.setProjection(.perspective)
         model.resetView()
-        XCTAssertEqual(model.projection, .perspective)
+        XCTAssertEqual(model.projection, .parallel)
         XCTAssertNil(model.activeStandardView)
     }
 

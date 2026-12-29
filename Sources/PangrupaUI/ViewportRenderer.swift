@@ -1,7 +1,7 @@
 // Pangrupa — the studio canvas.
 //
 // `MeshRaster` draws the solid; this file decorates the frame it lands in:
-// the warm field, a soft vignette, a perspective ground grid and a contact
+// the paper field, a perspective ground grid and a contact
 // shadow under the part. Every colour is a theme token, so both themes are the
 // same picture seen from opposite ends of the palette.
 //
@@ -21,7 +21,7 @@ public enum ViewportQuality: String, Sendable {
 }
 
 public struct ViewportRequest: Equatable, Sendable {
-    /// The solid on the floor; `nil` draws the empty studio (field, vignette,
+    /// The solid on the floor; `nil` draws the empty studio (field,
     /// floor grid) so the canvas is never a flat rectangle.
     public var mesh: Mesh?
     public var camera: OrbitCamera
@@ -43,6 +43,14 @@ public struct ViewportRequest: Equatable, Sendable {
     public var showGuides: Bool
     public var quality: ViewportQuality
     var displayScale = 1.0
+
+    /// At 100% leave room for both floating toolbars. The mesh, guides, grid
+    /// and shadow share this camera; the user's zoom readout stays relative to fit.
+    var fittedCamera: OrbitCamera {
+        var fitted = camera
+        fitted.zoom *= 0.8
+        return fitted
+    }
 
     public init(
         mesh: Mesh?,
@@ -76,18 +84,20 @@ public struct ViewportRequest: Equatable, Sendable {
 }
 
 public enum ViewportRenderer {
-    /// The colour the solid is shaded with.
-    ///
-    /// `MeshRaster` multiplies its base by a lighting term that sits around 0.7
-    /// on the faces turned toward the key light. At the ramp's own `solidTone`
-    /// that product lands in the mid greys, where the palette's nearest-anchor
-    /// classifier is equidistant between clay and espresso — the solid would
-    /// read as an accent. Lifting the base one step toward the surface colour
-    /// keeps every lit face in the linen band (≈150–215) and every shaded face
-    /// in the espresso band (≈85–110), so the part is always a neutral. Clay
-    /// stays the app's accent; the part is the one thing that is not an accent.
-    static func modelColour(_ colors: ThemeColors) -> RGBA {
-        colors.solidLit.mix(colors.raised, amount: 0.55)
+    /// The same warm matte material in both themes. A camera-relative upper-left
+    /// key keeps top, front and side faces distinct as the part turns.
+    static let modelColour: RGBA = {
+        let base = Palette.linen.mix(Palette.clay, amount: 0.22).mix(Palette.white, amount: 0.26)
+        return RGBA(r: base.r * 1.05, g: base.g, b: base.b * 0.94)
+    }()
+    static let matteKey = Vec3(-0.43, 0.69, 0.58)
+
+    static func gridColour(_ colors: ThemeColors) -> RGBA {
+        colors.viewerGrid.multiplyingAlpha(0.46)
+    }
+
+    static func shadowColour(_ colors: ThemeColors) -> RGBA {
+        colors.shadow.multiplyingAlpha(2.6)
     }
 
     static func hiddenLineColour(_ colors: ThemeColors, isDark: Bool) -> RGBA {
@@ -103,20 +113,18 @@ public enum ViewportRenderer {
     }
 
     public static func render(_ request: ViewportRequest) -> RGBAImage {
-        let colors = Theme.of(isDark: request.isDark).colors
+        let theme = Theme.of(isDark: request.isDark)
+        let colors = theme.colors
         let width = max(8, request.width)
         let height = max(8, request.height)
 
-        let background = colors.viewerBackground
+        let background = theme.workspaceCanvas
         let hiddenLine = hiddenLineColour(colors, isDark: request.isDark)
         let monoFront = monochromeFrontColour(colors, isDark: request.isDark)
         let monoBack = monochromeBackColour()
-        let style = RenderStyle(
+        var style = RenderStyle(
             background: Vec3(background.r, background.g, background.b),
-            baseColor: {
-                let model = modelColour(colors)
-                return Vec3(model.r, model.g, model.b)
-            }(),
+            baseColor: Vec3(modelColour.r, modelColour.g, modelColour.b),
             showEdges: request.showEdges,
             edgeColor: {
                 // The outline and the facet seams: `solidEdge` is the ink of the
@@ -132,11 +140,12 @@ public enum ViewportRenderer {
             frontFaceColor: Vec3(monoFront.r, monoFront.g, monoFront.b),
             backFaceColor: Vec3(monoBack.r, monoBack.g, monoBack.b)
         )
+        style.matteKey = matteKey
         let requestMesh = request.mesh.flatMap { $0.isEmpty ? nil : $0 }
         let raster: RGBAImage? = requestMesh.map { mesh in
             MeshRaster.render(
                 mesh: mesh,
-                camera: request.camera,
+                camera: request.fittedCamera,
                 width: width,
                 height: height,
                 style: style
@@ -151,27 +160,22 @@ public enum ViewportRenderer {
         // An empty studio frames a 140 mm build plate at the origin.
         let box = requestMesh?.bbox ?? Self.emptyPlate(target: request.camera.target)
         let camera = CameraModel(
-            camera: request.camera, box: box, width: width, height: height)
+            camera: request.fittedCamera, box: box, width: width, height: height)
 
         // Ground pass: grid lines and the contact shadow share one coverage buffer.
         var ground = Coverage(width: width, height: height)
         if request.showGrid && abs(camera.forward.z) >= 1e-3 {
-            drawGrid(on: &ground, camera: camera, cameraSpec: request.camera, box: box)
+            drawGrid(on: &ground, camera: camera, box: box)
         }
         let shadow = requestMesh.flatMap { mesh in
             contactShadow(camera: camera, box: mesh.bbox, width: width, height: height)
         }
 
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        let shadowColour = colors.shadow
-        let gridColour = colors.viewerGrid
-        let vignetteStrength = request.isDark ? 0.55 : 0.30
-        let cx = Double(width) * 0.5
-        let cy = Double(height) * 0.5
-        let maxR = (cx * cx + cy * cy).squareRoot()
+        let shadowColour = Self.shadowColour(colors)
+        let gridColour = Self.gridColour(colors)
 
         for y in 0..<height {
-            let dy = Double(y) + 0.5 - cy
             for x in 0..<width {
                 let i = (y * width + x) * 4
                 if let raster {
@@ -187,23 +191,13 @@ public enum ViewportRenderer {
                     }
                 }
 
-                // Background pixel: vignette, contact shadow, grid, in that order.
+                // Background pixel: contact shadow, grid, in that order.
                 var r = background.r
                 var g = background.g
                 var b = background.b
 
-                let dx = Double(x) + 0.5 - cx
-                let radial = (dx * dx + dy * dy).squareRoot() / maxR
-                if radial > 0.45 {
-                    let t = min(1, (radial - 0.45) / 0.65)
-                    let a = t * t * (3 - 2 * t) * vignetteStrength * shadowColour.a
-                    r = r * (1 - a) + shadowColour.r * a
-                    g = g * (1 - a) + shadowColour.g * a
-                    b = b * (1 - a) + shadowColour.b * a
-                }
-
                 if let shadow {
-                    let a = shadow(x, y) * (request.isDark ? 0.85 : 0.55)
+                    let a = shadow(x, y) * shadowColour.a
                     if a > 0 {
                         r = r * (1 - a) + shadowColour.r * a
                         g = g * (1 - a) + shadowColour.g * a
@@ -236,8 +230,9 @@ public enum ViewportRenderer {
             DimensionOverlay.paint(request, camera: camera, box: box, pixels: &pixels)
         }
         #else
-        let colors = Theme.of(isDark: request.isDark).colors
-        let background = colors.viewerBackground
+        let theme = Theme.of(isDark: request.isDark)
+        let colors = theme.colors
+        let background = theme.workspaceCanvas
         let width = max(8, request.width), height = max(8, request.height)
         // Annotation layer: guides are painted last, on top of the solid and the
         // studio decoration, and only while the guide toggle is on.
@@ -286,45 +281,45 @@ public enum ViewportRenderer {
 
     // MARK: - Ground grid
 
+    static func gridStep(_ box: BBox) -> Double {
+        niceStep(max(box.size.x, box.size.y, box.size.z) / 6)
+    }
     /// A finite floor grid on the plane the part rests on, laid out around the
     /// footprint with a step chosen from the part's size.
     private static func drawGrid(
         on buffer: inout Coverage,
         camera: CameraModel,
-        cameraSpec: OrbitCamera,
         box: BBox
     ) {
-        let extent = max(box.size.x, max(box.size.y, box.size.z))
-        let step = niceStep(extent / 4)
+        let step = gridStep(box)
         let centre = Vec3((box.min.x + box.max.x) * 0.5, (box.min.y + box.max.y) * 0.5, box.min.z)
-        let cells = 7
+        let cells = 14
         let reach = Double(cells) * step
-        let lineWidth = max(1.0, Double(buffer.width) / 620)
+        let lineWidth = 0.9
 
-        func stroke(_ a: Vec3, _ b: Vec3, strength: Double) {
-            guard let p0 = camera.project(a), let p1 = camera.project(b) else { return }
-            guard p0.z > 0, p1.z > 0 else { return }
-            buffer.strength = strength
+        func stroke(_ a: Vec3, _ b: Vec3) {
+            // Clip before projecting: the larger grid can extend behind the eye.
+            let da = (a - camera.eye).dot(camera.forward)
+            let db = (b - camera.eye).dot(camera.forward)
+            let clip = camera.near * 2
+            guard max(da, db) > clip else { return }
+            let start = da < clip ? a + (b - a) * ((clip - da) / (db - da)) : a
+            let end = db < clip ? b + (a - b) * ((clip - db) / (da - db)) : b
+            guard let p0 = camera.project(start), let p1 = camera.project(end) else { return }
             buffer.line(
                 Coverage.Point(x: p0.x, y: p0.y), Coverage.Point(x: p1.x, y: p1.y), width: lineWidth)
         }
 
         for i in -cells...cells {
             let offset = Double(i) * step
-            let major = i % 5 == 0
-            let strength = major ? 1.0 : 0.45
-            // Fade the outer lines so the floor dissolves instead of ending.
-            let edgeFade = 1 - abs(Double(i)) / Double(cells + 1)
-            let s = strength * (0.45 + 0.55 * edgeFade)
             let x = centre.x + offset
             let y = centre.y + offset
-            stroke(Vec3(x, centre.y - reach, centre.z), Vec3(x, centre.y + reach, centre.z), strength: s)
-            stroke(Vec3(centre.x - reach, y, centre.z), Vec3(centre.x + reach, y, centre.z), strength: s)
+            stroke(Vec3(x, centre.y - reach, centre.z), Vec3(x, centre.y + reach, centre.z))
+            stroke(Vec3(centre.x - reach, y, centre.z), Vec3(centre.x + reach, y, centre.z))
         }
-        buffer.strength = 1
     }
 
-    /// 1, 2, 5 × 10ⁿ — the step that keeps the grid about four cells wide.
+    /// 1, 2, 5 × 10ⁿ.
     static func niceStep(_ raw: Double) -> Double {
         guard raw.isFinite, raw > 0 else { return 1 }
         let exponent = floor(log10(raw))
@@ -347,8 +342,7 @@ public enum ViewportRenderer {
         width: Int,
         height: Int
     ) -> ((Int, Int) -> Double)? {
-        let margin = max(box.size.x, box.size.y) * 0.30
-        let pad = max(margin * 0.25, 0.5)
+        let pad = max(box.size.length * 0.30, 0.5)
         let z = box.min.z
         let corners = [
             Vec3(box.min.x - pad, box.min.y - pad, z),
@@ -385,7 +379,7 @@ public enum ViewportRenderer {
             let v2 = (b - 0.5) * 2
             let r2 = u2 * u2 + v2 * v2
             guard r2 < 1 else { return 0 }
-            let t = 1 - r2.squareRoot()
+            let t = 1 - r2
             return t * t
         }
     }

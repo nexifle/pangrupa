@@ -127,6 +127,24 @@ enum TranscriptScroll {
             running: model.isRunning || model.pending != nil)
     }
 
+    /// Resizing the transcript can make GTK reveal the focused row instead
+    /// of the reader's current line. Preserve that line unless following live.
+    static func prepareForResize() {
+        #if canImport(Gtk)
+            if !atBottom { holdReadingPosition() }
+        #endif
+    }
+    /// Expanding a long script is a reading action, not a new message. Keep
+    /// the first line and Collapse button in place until the reader scrolls.
+    /// New rows still follow unconditionally via `.newestRow`.
+    static func holdReadingPosition() {
+        #if canImport(Gtk)
+            atBottom = false
+            if let adjustment = adjustment() {
+                readingOffset = gtk_adjustment_get_value(adjustment)
+            }
+        #endif
+    }
     /// A follow the reader's own action just asked for.
     static func follow(for key: TranscriptKey) {
         #if canImport(Gtk)
@@ -151,7 +169,12 @@ enum TranscriptScroll {
         /// that grows below then keeps the newest row in view; a reader who has
         /// scrolled up is not moved.
         private static var atBottom = true
+        private static var readingOffset: Double?
 
+        /// A disclosure snapshot must not race a pending scroll allocation.
+        static func hasPendingScroll(_ scroll: UnsafeMutablePointer<GtkWidget>) -> Bool {
+            watched == OpaquePointer(scroll) && (queued != nil || readingOffset != nil)
+        }
         /// Remembers the container and installs the two adjustment handlers once.
         ///
         /// `changed` fires when the content height, the page size or the range
@@ -210,6 +233,7 @@ enum TranscriptScroll {
         /// and the reach only grows: a send arriving while a turn's follow is
         /// still waiting for its pin takes it to the bottom.
         private static func schedule(_ intent: TranscriptIntent) {
+            if intent == .newestRow { readingOffset = nil }
             if let waiting = queued {
                 if waiting == .ifAtBottom, intent == .newestRow { queued = .newestRow }
                 return
@@ -243,6 +267,20 @@ enum TranscriptScroll {
         /// written here: see the note at the top of the file.
         static func contentChanged(from instance: UnsafeMutableRawPointer?) {
             guard let adjustment = current(instance) else { return }
+            // GTK can scroll to a different control as the focused Show All
+            // disappears. Restore the reader's offset once, after allocation.
+            if readingOffset != nil {
+                _ = g_idle_add({ _ in
+                    MainActor.assumeIsolated {
+                        if let offset = TranscriptScroll.readingOffset, let adjustment = TranscriptScroll.adjustment() {
+                            TranscriptScroll.readingOffset = nil
+                            gtk_adjustment_set_value(adjustment, offset)
+                        }
+                    }
+                    return 0
+                }, nil)
+                return
+            }
             guard atBottom else { return }
             let bottom =
                 gtk_adjustment_get_upper(adjustment) - gtk_adjustment_get_page_size(adjustment)

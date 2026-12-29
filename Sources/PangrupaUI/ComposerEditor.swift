@@ -43,7 +43,7 @@ struct PromptText: View {
     let model: AppModel
 
     var body: some View {
-        Text(text).textStyle(Typography.body, model.surface.onAccent)
+        Text(text).textStyle(Typography.bodySmall, model.surface.text)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -57,7 +57,7 @@ struct ComposerEditor: View {
         ZStack(alignment: .leading) {
             if model.composerText.isEmpty {
                 Text(UIText.composerPlaceholder)
-                    .textStyle(Typography.body, model.surface.muted)
+                    .textStyle(Typography.bodySmall, model.surface.muted)
                     .lineLimit(1)
             }
             #if canImport(Gtk)
@@ -65,7 +65,7 @@ struct ComposerEditor: View {
             #else
             ScrollView {
                 TextEditor(text: $model.composerText)
-                    .font(.token(Typography.body))
+                    .font(.token(Typography.bodySmall))
                     .foregroundColor(model.surface.text)
             }
             .frame(minHeight: UILayout.composerFieldHeight, maxHeight: UILayout.composerMaxHeight)

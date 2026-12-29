@@ -1,45 +1,21 @@
 // Pangrupa — the conversation panel: header, transcript, banners and composer.
-//
-// The transcript is one column of turns with generous breathing room: the user's
-// words on the right in a tinted bubble, the assistant's on the left in a raised
-// card whose fenced code became its own card. Nothing is a wall of text: every
-// long value sits behind a toggle row.
+// Messages flow directly over the navigator material; only the prompt and
+// expandable code need their own backgrounds.
 
 import PangrupaCore
 import PangrupaDesign
 import SwiftCrossUI
 
-struct ChatPanel: View {
-    @Bindable var model: AppModel
-    /// The toolkit's open-file action: the fallback the picker takes where the
-    /// platform dialog is not ours to build (see `ImagePicker`).
-    @Environment(\.chooseFile) var chooseFile
-
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            transcript
-            if model.noKeyNotice { noKeyBanner }
-            if let banner = model.banner { BannerView(model: model, banner: banner) }
-            // The suggestion cards are the empty transcript's whole content, so
-            // they only come back above the composer when a transcript exists
-            // without a user turn yet.
-            if model.showsSuggestions, !model.transcriptItems.isEmpty { suggestions }
-            if let notice = model.notice { noticeRow(notice) }
-            composer
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            PanelFill(fill: model.surface.surface, ring: model.surface.edgeCard, radius: UILayout.panelRadius)
-        )
-        // Ctrl+V and a dropped file attach a photo, and Escape closes what is
-        // open: one install on the native window covers all three (Linux; a
-        // no-op elsewhere). `modal` is true while a sheet is over the shell:
-        // the sheet then holds the keyboard and the composer behind the scrim
-        // takes none of it (`SheetFocus`).
-        .attachGestures(
+extension View {
+    /// Installed on the window's root so Escape also works when chat is hidden.
+    @MainActor
+    func workspaceGestures(_ model: AppModel) -> some View {
+        attachGestures(
             paste: { model.pasteClipboardImage() },
-            drop: { url in model.attach(url: url) },
+            drop: { url in
+                if !model.chatVisible { model.toggleChat() }
+                model.attach(url: url)
+            },
             dismiss: {
                 // Modules first: a sheet sits over everything else. Escape is
                 // Cancel, never Save — `cancelSettings` drops the draft.
@@ -56,19 +32,48 @@ struct ChatPanel: View {
                     model.closeOverlay()
                     return true
                 }
-                // Then the two panels that are drawers only at a narrow width.
-                if model.drawerOpen {
-                    model.drawerOpen = false
+                if model.viewMenuOpen {
+                    model.viewMenuOpen = false
                     return true
                 }
-                if model.inspectorOpen, !model.showsInspectorColumn {
-                    model.inspectorOpen = false
+                if model.exportOpen {
+                    model.exportOpen = false
+                    return true
+                }
+                if model.inspectorOpen {
+                    model.toggleInspector()
                     return true
                 }
                 return false
             },
             modal: SheetFocusState.isModal(model.overlay)
         )
+    }
+}
+struct ChatPanel: View {
+    @Bindable var model: AppModel
+    /// The toolkit's open-file action: the fallback the picker takes where the
+    /// platform dialog is not ours to build (see `ImagePicker`).
+    @Environment(\.chooseFile) var chooseFile
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            transcript
+            if let banner = model.banner, banner != ChatBanner(message: UIText.noKeyBanner, openSettings: true) {
+                BannerView(model: model, banner: banner)
+            } else if !model.hasAPIKey && !model.isRunning {
+                APIKeyAction(model: model)
+            }
+            // The suggestion cards are the empty transcript's whole content, so
+            // they only come back above the composer when a transcript exists
+            // without a user turn yet.
+            if model.showsSuggestions, !model.transcriptItems.isEmpty { suggestions }
+            if let notice = model.notice { noticeRow(notice) }
+            composer
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(model.workspacePane)
     }
 
     // MARK: Attaching
@@ -86,40 +91,16 @@ struct ChatPanel: View {
     // MARK: Header
 
     private var header: some View {
-        // On the field, washed rather than banded: the ink is carried by the
-        // title itself (docs/design.md §1 — no pale mid-tone slab).
         VStack(spacing: 0) {
-            HStack(spacing: UILayout.pad8) {
-                VStack(alignment: .leading, spacing: UILayout.pad4) {
-                    Text(model.currentTitle)
-                        .textStyle(Typography.sectionTitle, model.surface.text)
-                        .lineLimit(1)
-                    // Plain muted caption, not a chip: a ringed box inside a
-                    // filled card of the same tone is a box in a box.
-                    Text(subtitle)
-                        .textStyle(Typography.caption, model.surface.muted)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: UILayout.pad8)
-                if model.isRunning {
-                    StatPill(
-                        model: model,
-                        icon: nil,
-                        text: model.turn.stage ?? UIText.stageWorking,
-                        dot: model.surface.borderStrong
-                    )
-                }
+            hairline
+            HStack(spacing: 8) {
+                Text("Conversation").textStyle(Typography.label, model.surface.text)
+                Spacer(minLength: 0)
+                Text(subtitle).textStyle(Typography.caption, model.surface.muted)
             }
-            .padding(.horizontal, UILayout.pad12)
-            .padding(.vertical, UILayout.pad8)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40)
         }
-        // The current part's header is the accent wash (clay over sand, one
-        // layer deep): it names what this transcript is about, and it is the
-        // chat column's one accent object (docs/design.md §8.3).
-        .background(Wash(surface: model.surface, radius: UILayout.controlRadius))
-        .padding(.horizontal, UILayout.pad12)
-        .padding(.top, UILayout.pad12)
     }
 
     private var subtitle: String {
@@ -146,10 +127,10 @@ struct ChatPanel: View {
                             TranscriptRow(model: model, item: item)
                         }
                     }
-                    .padding(UILayout.pad16)
+                    .padding(.horizontal, 15)
+                    .padding(.top, 6)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(.bottom, UILayout.pad20)
-                    .opacity(model.fade)
                 }
                 .transcriptScroller()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -177,23 +158,21 @@ struct ChatPanel: View {
         TranscriptScroll.rowKey(model)
     }
 
-    /// The empty transcript is the chat column's one quiet invitation: a small    /// caps heading and three suggestion cards. It never repeats the studio's
-    /// "No model yet." — the viewer owns the primary invitation, this is the
-    /// secondary one (docs/ux.md §6).
     private var emptyTranscript: some View {
-        VStack(alignment: .leading, spacing: UILayout.pad12) {
-            Text(UIText.suggestionCaps)
-                .sectionLabel(model.surface)
-                .lineLimit(1)
-            suggestionCards
-            Text(UIText.transcriptEmptyCaption)
-                .textStyle(Typography.caption, model.surface.muted)
-                .lineLimit(1)
-            Spacer(minLength: 0)
+        ScrollView {
+            VStack(alignment: .leading, spacing: UILayout.pad12) {
+                Text(UIText.suggestionCaps)
+                    .sectionLabel(model.surface)
+                    .lineLimit(1)
+                suggestionCards
+                Text(UIText.transcriptEmptyCaption)
+                    .textStyle(Typography.caption, model.surface.muted)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
         }
-        .padding(UILayout.pad16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .opacity(model.fade)
     }
 
     /// The three cards, in the one style the empty transcript and the composer
@@ -245,30 +224,6 @@ struct ChatPanel: View {
         .padding(.bottom, UILayout.pad8)
     }
 
-    private var noKeyBanner: some View {
-        HStack(spacing: UILayout.pad8) {
-            Glyph(model: model, icon: .alert, points: 15, role: .muted)
-            Text(UIText.noKeyBanner)
-                .textStyle(Typography.bodySmall, model.surface.muted)
-                .lineLimit(1)
-            Spacer(minLength: UILayout.pad4)
-            ActionButton(
-                surface: model.surface,
-                title: UIText.openSettings,
-                kind: .ghost,
-                size: .small,
-                action: { model.openOverlay(.settings) }
-            )
-        }
-        .padding(.horizontal, UILayout.pad12)
-        .padding(.vertical, UILayout.pad8)
-        .background(
-            PanelFill(fill: model.surface.raised, ring: model.surface.edgeChip, radius: UILayout.controlRadius)
-        )
-        .padding(.horizontal, UILayout.pad12)
-        .padding(.bottom, UILayout.pad8)
-    }
-
     // MARK: Suggestions
 
     private var suggestions: some View {
@@ -279,6 +234,10 @@ struct ChatPanel: View {
 
     // MARK: Composer
 
+    private var providerLabel: String {
+        let llm = model.workspace.settings.llm
+        return llm.provider == UIText.providerACPValue ? llm.acpAgentId : llm.textModel
+    }
     private var composer: some View {
         VStack(alignment: .leading, spacing: UILayout.pad4) {
             if !model.attachments.isEmpty { attachmentChips }
@@ -291,31 +250,28 @@ struct ChatPanel: View {
                     model: model,
                     icon: .attach,
                     label: UIText.attach,
-                    side: UILayout.composerFieldHeight,
+                    side: 28,
+                    points: 16,
                     active: false,
                     raised: false,
                     action: { chooseFiles() }
                 )
+                Text(providerLabel)
+                    .textStyle(Typography.caption, model.surface.muted)
+                    .lineLimit(1)
                 Spacer(minLength: 0)
                 LocalRegion(source: model.interaction.composerText) {
                     SendButton(model: model)
                 }
             }
         }
-        .padding(UILayout.pad12)
+        .padding(.horizontal, 10)
+        .padding(.vertical, ComposerShape.inset)
         .frame(maxWidth: .infinity)
-        // The input tray is a raised field container (docs/design.md §5: the
-        // container is the field; the entry paints nothing). Opaque, so the
-        // scroll content ends at its edge.
-        .background(
-            PanelFill(fill: model.surface.tray, ring: model.surface.edgeTray, radius: UILayout.controlRadius)
-        )
-        // The tray is the composer field: the skin lights the token focus ring on
-        // it while the entry inside holds the keyboard (`FieldSkin`), and the
-        // entry paints no ring of its own.
+        .background(NavigatorField(model: model, radius: ComposerShape.radius))
         .fieldFocusRing()
-        .padding(.horizontal, UILayout.pad12)
-        .padding(.bottom, UILayout.pad12)
+        .padding(.horizontal, 11)
+        .padding(.bottom, 11)
     }
 
     private var attachmentChips: some View {
@@ -349,13 +305,9 @@ struct ChatPanel: View {
                 .frame(
                     minHeight: chipHeight(for: attachment), maxHeight: chipHeight(for: attachment)
                 )
-                // The ink chip on the raised composer tray: the same ink mass the
-                // user's bubble and the primary CTA carry, so an attachment reads
-                // as part of what will be sent.
                 .background(
-                    PanelFill(
-                        fill: model.surface.accentFill, ring: nil,
-                        radius: UILayout.controlRadius)
+                    RoundedRectangle(cornerRadius: ComposerShape.inner(standalone: Double(UILayout.controlRadius)))
+                        .fill(model.surface.accentFill)
                 )
             }
             Spacer(minLength: 0)
@@ -370,10 +322,42 @@ struct ChatPanel: View {
     }
 }
 
-/// One suggestion: a card on the field — the clay marker tile, the terse
-/// label and a quiet chevron. Washed (`accentSoft` over `raised`), so the
-/// three cards are the chat column's one accent object and the empty frame
-/// carries its clay share (docs/design.md §8.3).
+/// The composer ring is painted within the inset, not added to it.
+private enum ComposerShape {
+    static let radius = 14
+    static let inset = 8
+
+    static func inner(standalone: Double) -> Double {
+        UILayout.innerRadius(outer: Double(radius), padding: Double(inset), standalone: standalone)
+    }
+}
+
+/// Keep setup available after a refused send without treating it as a build error.
+private struct APIKeyAction: View {
+    let model: AppModel
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: { model.openOverlay(.settings) }) {
+            HStack(spacing: 6) {
+                Glyph(model: model, icon: .gear, points: 15, role: hovering ? .ink : .muted)
+                Text("Set up API key")
+                    .textStyle(Typography.bodySmall, hovering ? model.surface.text : model.surface.muted)
+                Glyph(model: model, icon: .chevronRight, points: 11, role: hovering ? .ink : .muted)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(UIText.openSettings)
+        .padding(.horizontal, 11)
+        .padding(.bottom, 4)
+    }
+}
+
+/// Suggestion rows reuse the navigator's translucent surface.
 struct SuggestionCard: View {
     let model: AppModel
     let title: String
@@ -383,22 +367,21 @@ struct SuggestionCard: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            HStack(spacing: UILayout.pad12) {
-                PanelFill(fill: model.surface.accent, radius: UILayout.tileRadius)
-                    .overlay { Glyph(model: model, icon: .sparkle, points: 13, role: .onClay) }
-                    .frame(width: UILayout.suggestionTile, height: UILayout.suggestionTile)
+            HStack(spacing: 6) {
+                Glyph(model: model, icon: .sparkle, points: 15, role: .clay)
                 Text(title)
                     .textStyle(Typography.bodySmall, model.surface.text)
-                    .lineLimit(1)
-                Spacer(minLength: UILayout.pad8)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
                 Glyph(model: model, icon: .chevronRight, points: 12, role: .muted)
             }
-            .padding(.horizontal, UILayout.pad12)
+            .padding(.horizontal, 10)
             .frame(
                 maxWidth: .infinity, minHeight: UILayout.suggestionCardHeight,
                 maxHeight: UILayout.suggestionCardHeight, alignment: .leading
             )
-            .background(Wash(surface: model.surface, radius: UILayout.controlRadius))
+            .background(PanelFill(fill: model.workspaceGlass, ring: model.surface.edgeCard, radius: 10))
         }
         .buttonStyle(.plain)
         .help(hint)
@@ -433,43 +416,27 @@ struct SendButton: View {
     }
 
     var body: some View {
-        switch action {
-            case .stop:
-                stopButton
-            case .send(let enabled):
-                sendButton(enabled: enabled)
-        }
-    }
-
-    private var stopButton: some View {
-        Button(action: { model.cancelRunning() }) {
-            HStack(spacing: UILayout.pad6) {
-                Glyph(model: model, icon: .close, points: 12, role: .onAccent)
-                Text(UIText.stop)
-                    .textStyle(Typography.button, model.surface.onAccent)
+        let stopping = action == .stop
+        let enabled = action != .send(enabled: false)
+        Button(action: {
+            if stopping { model.cancelRunning() } else if enabled { model.send() }
+        }) {
+            HStack(spacing: 6) {
+                Text(stopping ? UIText.stop : UIText.send)
+                    .textStyle(Typography.buttonSmall, model.surface.onAccent)
                     .lineLimit(1)
+                Glyph(model: model, icon: stopping ? .close : .send, points: 15, role: .onAccent)
             }
-            .padding(.horizontal, Int(Metrics.controlPaddingHorizontalMedium))
-            .frame(minHeight: UILayout.composerFieldHeight, maxHeight: UILayout.composerFieldHeight)
+            .frame(width: 76, height: 28)
             .background(
-                PanelFill(fill: model.surface.accentFill, ring: nil, radius: UILayout.controlRadius))
+                RoundedRectangle(cornerRadius: ComposerShape.inner(standalone: 14))
+                    .fill(model.surface.accentFill)
+            )
         }
         .buttonStyle(.plain)
-        // An ink pill on the light tray: the inner frame takes the pill's own
-        // ink (`inkFill` = `onAccent`, -5px).
         .inkFillFocusRing()
-        .help(UIText.stop)
-    }
-
-    private func sendButton(enabled: Bool) -> some View {
-        ActionButton(
-            surface: model.surface,
-            title: UIText.send,
-            kind: .primary,
-            enabled: enabled,
-            action: { model.send() }
-        )
-        .frame(height: UILayout.composerFieldHeight)
+        .disabled(!enabled)
+        .help(stopping ? UIText.stop : UIText.send)
     }
 }
 
@@ -533,28 +500,23 @@ struct UserBubble: View {
                     HStack(spacing: UILayout.pad8) {
                         ForEach(badges, id: \.self) { badge in
                             Text(badge)
-                                .textStyle(Typography.caption, model.surface.onAccent.opacity(0.78))
+                                .textStyle(Typography.caption, model.surface.muted)
                                 .lineLimit(1)
                         }
                     }
                 }
                 if let stl = Display.stlBadge(message.meta) {
-                    // A quiet line on the ink, not a box inside a box.
                     Text(stl)
                         .font(.token(Typography.monoStats).tabularDigits())
-                        .foregroundColor(model.surface.onAccent.opacity(0.78))
+                        .foregroundColor(model.surface.muted)
                         .lineLimit(1)
                 }
             }
-            .padding(UILayout.pad12)
-            // The user's voice is the transcript's ink mass: espresso with the
-            // sand label in the light theme (8.71:1), linen with the espresso
-            // label in the dark one — the same fill as the primary CTA.
-            .background(
-                PanelFill(fill: model.surface.accentFill, ring: nil, radius: UILayout.panelRadius)
-            )
+            .padding(.horizontal, 11)
+            .padding(.vertical, 10)
+            .background(PanelFill(fill: model.surface.accentSoft, radius: 11))
         }
-        .padding(.leading, UILayout.pad24)
+        .padding(.leading, 17)
         .frame(maxWidth: .infinity, alignment: .topTrailing)
     }
 }
@@ -578,19 +540,18 @@ struct PendingBubbleView: View {
                     HStack(spacing: UILayout.pad8) {
                         ForEach(bubble.chips, id: \.self) { chip in
                             Text(chip)
-                                .textStyle(Typography.caption, model.surface.onAccent.opacity(0.78))
+                                .textStyle(Typography.caption, model.surface.muted)
                                 .lineLimit(1)
                         }
                     }
                 }
             }
-            .padding(UILayout.pad12)
-            .background(
-                PanelFill(fill: model.surface.accentFill, ring: nil, radius: UILayout.panelRadius)
-            )
+            .padding(.horizontal, 11)
+            .padding(.vertical, 10)
+            .background(PanelFill(fill: model.surface.accentSoft, radius: 11))
             .opacity(0.66)
         }
-        .padding(.leading, UILayout.pad24)
+        .padding(.leading, 17)
         .frame(maxWidth: .infinity, alignment: .topTrailing)
     }
 }
@@ -603,11 +564,16 @@ struct AssistantCard: View {
     private var segments: [MarkdownSegment] { MessageMarkup.segments(message.content) }
 
     var body: some View {
-        // One raised card per answer: the prose on `raised`, the script as the ink
-        // editor card, the quiet meta rows under them. The bubbles (both voices)
-        // are raised; linen is spent on the inspector's tables and the composer
-        // tray, never on a message.
-        VStack(alignment: .leading, spacing: UILayout.pad12) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Glyph(model: model, icon: .sparkle, points: 15, role: .clay)
+                Text(UIText.appName).textStyle(Typography.label, model.surface.text)
+                Spacer(minLength: 0)
+                if let ms = message.meta["exec_ms"]?.intValue, ms > 0 {
+                    Text("\(ms) ms build").textStyle(Typography.caption, model.surface.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 20)
             ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
                 switch segment {
                 case .text(let text):
@@ -623,11 +589,6 @@ struct AssistantCard: View {
             }
             metaRows
         }
-        .padding(UILayout.pad16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            PanelFill(fill: model.surface.raised, ring: model.surface.edgeCard, radius: UILayout.panelRadius)
-        )
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -657,15 +618,13 @@ struct AssistantCard: View {
                 mono: true
             )
         }
-        if let code = message.code, !code.isEmpty {
-            DisclosureRow(
-                model: model,
-                id: "script-\(message.id)",
-                title: UIText.scriptDisclosure,
-                tone: model.surface.muted,
-                text: code,
-                mono: true
-            )
+        if let code = message.code, !code.isEmpty, !segments.contains(where: { segment in
+            if case .code(_, let body) = segment {
+                return body.trimmingCharacters(in: .whitespacesAndNewlines) == code.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return false
+        }) {
+            CodeCard(model: model, cardID: "script-\(message.id)", language: "pgs", text: code)
         }
     }
 }
@@ -681,7 +640,7 @@ struct ProseBlocks: View {
                 switch block {
                 case .paragraph(let tokens):
                     Text(MessageMarkup.plain(tokens))
-                        .textStyle(Typography.body, model.surface.text)
+                        .textStyle(Typography.bodySmall, model.surface.text)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 case .bullet(let tokens):
@@ -690,7 +649,7 @@ struct ProseBlocks: View {
                             .frame(width: UILayout.pad4, height: UILayout.pad4)
                             .padding(.top, UILayout.pad8)
                         Text(MessageMarkup.plain(tokens))
-                            .textStyle(Typography.body, model.surface.text)
+                            .textStyle(Typography.bodySmall, model.surface.text)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 case .numbered(let number, let tokens):
@@ -700,7 +659,7 @@ struct ProseBlocks: View {
                             .foregroundColor(model.surface.muted)
                             .frame(width: UILayout.pad20, alignment: .leading)
                         Text(MessageMarkup.plain(tokens))
-                            .textStyle(Typography.body, model.surface.text)
+                            .textStyle(Typography.bodySmall, model.surface.text)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -718,55 +677,54 @@ struct DisclosureRow: View {
     let text: String
     var mono: Bool = true
 
-    private var isOpen: Bool { model.openDisclosures.contains(id) }
+    private var isOpen: Bool { model.interaction.chatDisclosures.wrappedValue.open.contains(id) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: UILayout.pad8) {
-            Button(action: { model.toggleDisclosure(id) }) {
-                HStack(spacing: UILayout.pad6) {
-                    Glyph(model: model, icon: isOpen ? .chevronDown : .chevronRight, points: 13, role: .muted)
-                    Text(title)
-                        .textStyle(Typography.caption, tone)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
+        LocalRegion(source: model.interaction.chatDisclosures) {
+            VStack(alignment: .leading, spacing: UILayout.pad8) {
+                Button(action: { model.toggleDisclosure(id) }) {
+                    HStack(spacing: UILayout.pad6) {
+                        Glyph(model: model, icon: isOpen ? .chevronDown : .chevronRight, points: 13, role: .muted)
+                        Text(title)
+                            .textStyle(Typography.caption, tone)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.plain)
-            .help(title)
+                .buttonStyle(.plain)
+                .disclosureTrigger(model)
+                .help(title)
 
-            if isOpen {
-                Text(
-                    Display.wrapCode(
-                        Display.capLines(text, limit: UILayout.disclosureLineLimit),
-                        columns: UILayout.codeColumns(for: model.windowWidth))
-                )
-                .font(.token(Typography.monoCode))
-                .foregroundColor(model.surface.text)
-                .multilineTextAlignment(.leading)
-                .padding(UILayout.pad12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        PanelFill(fill: model.surface.raised, ring: model.surface.edgeCard, radius: UILayout.controlRadius)
+                if isOpen {
+                    Text(
+                        Display.wrapCode(
+                            Display.capLines(text, limit: UILayout.disclosureLineLimit),
+                            columns: UILayout.codeColumns(for: model.windowWidth))
                     )
+                    .font(.token(Typography.monoCode))
+                    .foregroundColor(model.surface.text)
+                    .multilineTextAlignment(.leading)
+                    .padding(UILayout.pad12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            PanelFill(fill: model.surface.raised, ring: model.surface.edgeCard, radius: UILayout.controlRadius)
+                        )
+                }
             }
+            .disclosureMotion(model, isOpen: isOpen)
         }
     }
 }
 
-/// A fenced code block: the script as an embedded editor card. In the light
-/// theme it is ink — the accent fill (espresso) with inverted sand mono text, a
-/// hairline header strip and Copy / Collapse in the inverted ink; in the dark
-/// theme a light card would glare, so it stays `raised` with the theme's own
-/// ink. No syntax colours: they cannot carry contrast on espresso. It carries
-/// at most `UILayout.codeLineLimit` lines in the flow.
+/// Compact code disclosure. Copy remains available without expanding the code.
 struct CodeCard: View {
     let model: AppModel
     let cardID: String
     let language: String?
     let text: String
 
-    private var isCollapsed: Bool { model.collapsedCards.contains(cardID) }
+    private var isCollapsed: Bool { !model.interaction.chatDisclosures.wrappedValue.open.contains(cardID) }
     private var showsAll: Bool { model.expandedCards.contains(cardID) }
     private var lineCount: Int { MessageMarkup.lineCount(text) }
     private var visibleLines: Int { showsAll ? lineCount : min(lineCount, UILayout.codeLineLimit) }
@@ -776,127 +734,90 @@ struct CodeCard: View {
             lines.joined(separator: "\n"), columns: UILayout.codeColumns(for: model.windowWidth))
     }
     private var hiddenLines: Int { max(0, lineCount - visibleLines) }
-    /// The ink card, both themes (docs/design.md §5): `accentFill` is espresso in
-    /// the light theme and linen in the dark one, and `onAccent` is the label on
-    /// it either way — in dark the card is the light mass the theme is built on.
-    private var cardFill: Color { model.surface.accentFill }
-    private var cardRing: Color? { nil }
-    /// The code and the header's actions.
-    private var cardInk: Color { model.surface.onAccent }
-    /// Everything second to the code: line counts, "more lines", collapsed chevron.
-    private var secondaryInk: Color { model.surface.onAccent.opacity(0.72) }
-    private var cardRadius: Int { UILayout.panelRadius }
 
     var body: some View {
-        if isCollapsed {
-            collapsedRow
-        } else {
-            expandedCard
-        }
-    }
-
-    private var collapsedRow: some View {
-        Button(action: { model.toggleCardCollapsed(cardID) }) {
-            HStack(spacing: UILayout.pad8) {
-                Glyph(model: model, icon: .chevronRight, points: 13, role: .onAccent)
-                languageChip
-                Text(UIText.lines(lineCount))
-                    .textStyle(Typography.caption, secondaryInk)
-                    .lineLimit(1)
-                Spacer(minLength: UILayout.pad4)
-                Text(UIText.show)
-                    .textStyle(Typography.buttonSmall, cardInk)
-                    .lineLimit(1)
+        LocalRegion(source: model.interaction.chatDisclosures) {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                if !isCollapsed { expandedCard }
             }
-            .padding(.horizontal, UILayout.pad12)
-            .frame(
-                maxWidth: .infinity, minHeight: UILayout.codeHeaderHeight,
-                maxHeight: UILayout.codeHeaderHeight, alignment: .leading
-            )
-            .background(
-                PanelFill(fill: cardFill, ring: cardRing, radius: cardRadius)
-            )
+            .background(PanelFill(fill: model.workspaceGlass, ring: model.surface.edgeCard, radius: 8))
+            .disclosureMotion(model, isOpen: !isCollapsed, expanded: showsAll)
         }
-        .buttonStyle(.plain)
-        .inkFocusRing()
     }
 
     private var expandedCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
             rule
             Text(visibleText)
                 .font(.token(Typography.monoCode))
-                .foregroundColor(cardInk)
+                .foregroundColor(model.surface.text)
                 .multilineTextAlignment(.leading)
                 .padding(UILayout.pad12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if hiddenLines > 0 || showsAll {
+            if hiddenLines > 0 {
                 rule
                 footer
             }
         }
-        .background(
-            PanelFill(fill: cardFill, ring: cardRing, radius: cardRadius)
-        )
     }
 
     private var rule: some View {
-        PanelFill(fill: model.surface.onAccent.opacity(0.16), radius: 0)
+        PanelFill(fill: model.surface.hairline, radius: 0)
             .frame(maxWidth: .infinity, minHeight: Metrics.borderWidth, maxHeight: Metrics.borderWidth)
     }
 
-    /// The language label: plain inverted mono, 72 % — not a chip, which would
-    /// be a light pill inside the ink card.
-    private var languageChip: some View {
-        Text(language ?? UIText.bareCodeLanguage)
-            .font(.token(Typography.monoStats))
-            .foregroundColor(secondaryInk)
-            .lineLimit(1)
-    }
-
     private var header: some View {
-        HStack(spacing: UILayout.pad6) {
-            languageChip
-            Spacer(minLength: UILayout.pad4)
-            cardAction(model.copiedID == cardID ? UIText.copied : UIText.copy) {
-                model.copy(text: text, id: cardID)
+        HStack(spacing: 6) {
+            Text(language?.uppercased() ?? UIText.bareCodeLanguage)
+                .textStyle(Typography.buttonSmall, model.surface.text)
+                .lineLimit(1)
+            Text(UIText.lines(lineCount))
+                .textStyle(Typography.caption, model.surface.muted)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button(action: { model.copy(text: text, id: cardID) }) {
+                HStack(spacing: 4) {
+                    Glyph(model: model, icon: model.copiedID == cardID ? .check : .copy, points: 14)
+                    Text(model.copiedID == cardID ? UIText.copied : UIText.copy)
+                        .textStyle(Typography.caption, model.surface.text)
+                        .lineLimit(1)
+                }
+                .frame(minHeight: 28)
             }
-            cardAction(UIText.hide) { model.toggleCardCollapsed(cardID) }
+            .buttonStyle(.plain)
+            cardAction(isCollapsed ? UIText.show : UIText.hide) { model.toggleDisclosure(cardID) }
         }
-        .padding(.horizontal, UILayout.pad8)
-        .frame(maxWidth: .infinity, minHeight: UILayout.codeHeaderHeight, maxHeight: UILayout.codeHeaderHeight)
+        .padding(.leading, 11)
+        .padding(.trailing, 4)
+        .frame(maxWidth: .infinity, minHeight: 35, maxHeight: 35)
     }
 
     private var footer: some View {
         HStack(spacing: UILayout.pad8) {
-            if hiddenLines > 0 {
-                Text(UIText.moreLines(hiddenLines))
-                    .textStyle(Typography.caption, secondaryInk)
-                    .lineLimit(1)
-            }
+            Text(UIText.moreLines(hiddenLines))
+                .textStyle(Typography.caption, model.surface.muted)
+                .lineLimit(1)
             Spacer(minLength: UILayout.pad4)
-            if hiddenLines > 0 {
-                cardAction(UIText.showAll) { model.expandCard(cardID) }
+            cardAction(UIText.showAll) {
+                TranscriptScroll.holdReadingPosition()
+                model.expandCard(cardID)
             }
         }
         .padding(.horizontal, UILayout.pad12)
         .frame(maxWidth: .infinity, minHeight: UILayout.codeHeaderHeight, maxHeight: UILayout.codeHeaderHeight)
     }
 
-    /// A quiet action on the card's own inverted ink (a ghost button's muted ink
-    /// is invisible on the accent fill).
     private func cardAction(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.token(Typography.buttonSmall))
-                .foregroundColor(cardInk)
+                .textStyle(Typography.caption, model.surface.text)
                 .lineLimit(1)
                 .padding(.horizontal, Int(Metrics.controlPaddingHorizontalSmall))
                 .frame(minHeight: Metrics.buttonHeightSmall, maxHeight: Metrics.buttonHeightSmall)
         }
         .buttonStyle(.plain)
-        .inkFocusRing()
+        .disclosureTrigger(model)
     }
 }
 

@@ -43,9 +43,20 @@ public enum Icon: String, Hashable, CaseIterable, Sendable {
     case grid
     case info
     case parts
+    case chat
+    case upload
     case inspector
     case sparkle
     case ruler
+    case arrowHorizontal
+    case arrowDiagonal
+    case arrowVertical
+    case triangle
+    case shield
+    case layers
+    case angle
+    case code
+    case clock
     case dot
     case spinner
 }
@@ -167,9 +178,20 @@ extension Icon {
         case .grid: return HugeiconsFree.grid
         case .info: return HugeiconsFree.info
         case .parts: return HugeiconsFree.parts
+        case .chat: return HugeiconsFree.chat
+        case .upload: return HugeiconsFree.upload
         case .inspector: return HugeiconsFree.inspector
         case .sparkle: return HugeiconsFree.sparkle
         case .ruler: return HugeiconsFree.ruler
+        case .arrowHorizontal: return HugeiconsFree.arrowHorizontal
+        case .arrowDiagonal: return HugeiconsFree.arrowDiagonal
+        case .arrowVertical: return HugeiconsFree.arrowVertical
+        case .triangle: return HugeiconsFree.triangle
+        case .shield: return HugeiconsFree.shield
+        case .layers: return HugeiconsFree.layers
+        case .angle: return HugeiconsFree.angle
+        case .code: return HugeiconsFree.code
+        case .clock: return HugeiconsFree.clock
         case .dot, .spinner: return nil
         }
     }

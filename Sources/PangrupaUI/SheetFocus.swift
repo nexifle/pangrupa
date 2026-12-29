@@ -327,17 +327,13 @@ public enum FocusRing {
                     return
                 }
                 gtk_window_set_focus(gtkWindow, target)
-                // GTK selects a field's whole text the moment the focus lands in
-                // it (observed on GTK 4.22: `get_selection_bounds` reads
-                // `(0, length)` straight after `set_focus`). This is the draft
-                // the user typed, not something to replace: the caret goes to
-                // the end, where it was when the sheet opened.
-                //
-                // `gtk_editable_set_position` and not the `cursor-position`
-                // property: the property is read-only in GTK4, so setting it is
-                // a silent no-op (`g_object_set_property` logs a critical and
-                // the selection stays).
-                gtk_editable_set_position(OpaquePointer(target), -1)
+                // GtkEntry selects its contents on focus. GtkTextView (the
+                // multiline composer) is not GtkEditable; its buffer already
+                // retains the insertion mark, including a mid-draft caret.
+                let instance = UnsafeMutableRawPointer(target).assumingMemoryBound(to: GTypeInstance.self)
+                if g_type_check_instance_is_a(instance, gtk_editable_get_type()) != 0 {
+                    gtk_editable_set_position(OpaquePointer(target), -1)
+                }
             }
         }
 

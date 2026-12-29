@@ -1,14 +1,12 @@
-// Pangrupa — the shell: the app field, the top bar, the three columns (or the
-// tabbed layout) and the overlays.
-//
-// The window width decides the layout: three columns plus an inspector on a
-// wide window, a tabbed canvas on a narrow one — see docs/ux.md §7.
+// Pangrupa — edge-to-edge workspace. Each pane paints its own material;
+// the root stays transparent so native compositing reaches both side panes.
 
 import PangrupaDesign
 import SwiftCrossUI
 #if canImport(Gtk)
     import Gtk
     import CGtk
+    import GtkBackend
 #endif
 
 public struct AppShell: View {
@@ -22,6 +20,7 @@ public struct AppShell: View {
         GeometryReader { proxy in
             shell(width: proxy.size.width, height: proxy.size.height)
         }
+        .workspaceGestures(model)
     }
 
     private func shell(width: Double, height: Double) -> some View {
@@ -29,12 +28,11 @@ public struct AppShell: View {
         // and delivered after the layout pass (see `WindowNote`).
         WindowNote.schedule(model, width: width, height: height)
         return ZStack {
-            model.surface.surface
             columns
             #if canImport(Gtk)
                 OverlayHost(source: model.interaction.overlay, shell: self)
             #else
-                overlays
+                overlays(width: width, height: height)
             #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -43,121 +41,105 @@ public struct AppShell: View {
     // MARK: Columns
 
     private var columns: some View {
-        VStack(spacing: 0) {
-            TopBar(model: model)
-                .frame(maxWidth: .infinity, minHeight: UILayout.topBarHeight, maxHeight: UILayout.topBarHeight)
-            PanelFill(fill: model.surface.hairline, radius: 0)
-                .frame(maxWidth: .infinity, minHeight: Metrics.borderWidth, maxHeight: Metrics.borderWidth)
-            if model.isNarrow {
-                narrowRow
-            } else {
-                wideRow
+        HStack(alignment: .top, spacing: 0) {
+            if model.leftColumnVisible {
+                GeometryReader { _ in leftColumn }
+                    .frame(width: UILayout.chatColumnWidth(windowWidth: model.windowWidth))
+                    .frame(maxHeight: .infinity)
+            }
+            ZStack(alignment: .trailing) {
+                LocalRegion(source: model.interaction.inspectorPinned) {
+                    GeometryReader { _ in
+                        VStack(spacing: 0) {
+                            LocalRegion(source: model.interaction.leftPanels) {
+                                GeometryReader { _ in TopBar(model: model).frame(maxHeight: .infinity) }
+                            }
+                            .frame(width: model.viewerWidth, height: UILayout.topBarHeight)
+                            ViewportPanel(model: model)
+                                .frame(width: model.viewerWidth)
+                                .frame(maxHeight: .infinity)
+                        }
+                        .background(model.workspaceCanvas)
+                    }
+                }
+                #if canImport(Gtk)
+                PanelHost(body: inspector, model: model, edge: .trailing)
+                #else
+                LocalRegion(source: model.interaction.inspectorPinned) {
+                    if model.inspectorVisible { inspector }
+                }
+                #endif
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// The rail: the full 240 pt parts rail on a wide window, the 64 pt icon
-    /// rail whenever the window is narrower than the full-rail breakpoint.
     @ViewBuilder
-    private var rail: some View {
-        if UILayout.showsFullRail(windowWidth: model.windowWidth) {
-            SidebarPanel(model: model)
-                .frame(width: UILayout.sidebarWidth)
-                .frame(maxHeight: .infinity)
-        } else {
-            CompactRail(model: model)
-                .frame(width: UILayout.iconRailWidth)
-                .frame(maxHeight: .infinity)
-        }
-    }
-
-    private var wideRow: some View {
-        HStack(alignment: .top, spacing: Int(UILayout.panelGap)) {
-            rail
-            ChatPanel(model: model)
-                .frame(width: UILayout.chatColumnWidth(windowWidth: model.windowWidth))
-                .frame(maxHeight: .infinity)
-            ViewportPanel(model: model)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if model.showsInspectorColumn {
-                InspectorPanel(model: model)
-                    .frame(width: UILayout.inspectorWidth)
-                    .frame(maxHeight: .infinity)
+    private var leftColumn: some View {
+        #if canImport(Gtk)
+        // Resize both slots together: updating just the chat leaves its parent
+        // anchored at the old bottom slot when the navigator disappears.
+        LocalRegion(source: model.interaction.navigatorLayout) {
+            ZStack(alignment: .bottom) {
+                LocalRegion(source: model.interaction.leftPanels) {
+                    GeometryReader { _ in
+                        if model.navigatorVisible {
+                            SidebarPanel(model: model)
+                                .frame(height: model.chatVisible
+                                    ? UILayout.navigatorHeight(windowHeight: model.windowHeight)
+                                    : model.windowHeight)
+                                .shellEntrance(model, edge: .leading)
+                        }
+                    }
+                }
+                PanelHost(
+                    body: ChatPanel(model: model)
+                        .frame(height: model.windowHeight - (model.navigatorVisible
+                            ? UILayout.navigatorHeight(windowHeight: model.windowHeight) : 0)),
+                    model: model, edge: .leading)
             }
         }
-        .padding(UILayout.pad12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    /// The narrow layout: the icon rail and one pane — the chat or the studio,
-    /// chosen by the top bar's Chat | Model switch. The inspector is a panel the
-    /// studio's own toggle opens over the pane.
-    private var narrowRow: some View {
-        let pane = UILayout.narrowPaneWidth(windowWidth: model.windowWidth)
-        return HStack(alignment: .top, spacing: Int(UILayout.panelGap)) {
-            rail
-            // One pane at a finite width, never a flexible column: a Button label
-            // inside a flexible column is proposed ∞ by the toolkit's measuring
-            // pass, and `Int(∞)` traps. The tab decides which pane is on screen.
-            if model.tab == .model {
-                ViewportPanel(model: model)
-                    .frame(width: pane)
-                    .frame(maxHeight: .infinity)
-            } else {
-                ChatPanel(model: model)
-                    .frame(width: pane)
-                    .frame(maxHeight: .infinity)
+        #else
+        LocalRegion(source: model.interaction.leftPanels) {
+            VStack(spacing: 0) {
+                if model.navigatorVisible {
+                    SidebarPanel(model: model)
+                        .frame(height: model.chatVisible
+                            ? UILayout.navigatorHeight(windowHeight: model.windowHeight)
+                            : model.windowHeight)
+                }
+                if model.chatVisible {
+                    ChatPanel(model: model)
+                        .frame(maxHeight: .infinity)
+                }
             }
         }
-        .padding(UILayout.pad12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        #endif
+    }
+
+    private var inspector: some View {
+        InspectorPanel(model: model)
+            .frame(width: UILayout.inspectorWidth)
+            .frame(maxHeight: .infinity)
     }
 
     // MARK: Overlays
 
     /// Only construct the contents when a layer is actually open.
     fileprivate var hasOverlay: Bool {
-        (model.drawerOpen && !UILayout.showsFullRail(windowWidth: model.windowWidth))
-            || (model.inspectorOpen && !model.showsInspectorColumn)
-            || model.overlay == .about
-            || model.overlay == .settings
+        model.overlay == .about || model.overlay == .settings
     }
 
     @ViewBuilder
-    fileprivate var overlays: some View {
+    fileprivate func overlays(width: Double, height: Double) -> some View {
         if hasOverlay {
             ZStack {
-                // The drawer carries the full parts rail (titles and search) for
-                // every window whose rail is the compact one.
-                if model.drawerOpen, !UILayout.showsFullRail(windowWidth: model.windowWidth) {
-                    model.surface.scrim
-                    HStack(spacing: 0) {
-                        SidebarPanel(model: model)
-                            .frame(width: UILayout.drawerWidth)
-                            .frame(maxHeight: .infinity)
-                            .padding(UILayout.pad12)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .padding(.top, Int(UILayout.topBarHeight))
-                }
-                if model.inspectorOpen, !model.showsInspectorColumn {
-                    HStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        InspectorPanel(model: model)
-                            .frame(width: UILayout.inspectorWidth)
-                            .frame(maxHeight: .infinity)
-                            .padding(UILayout.pad12)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                    .padding(.top, Int(UILayout.topBarHeight))
-                }
                 if model.overlay == .about {
                     VStack(spacing: 0) {
                         HStack(spacing: 0) {
                             Spacer(minLength: 0)
                             AboutPopover(model: model)
+                                .shellEntrance(model, edge: .about)
                         }
                         Spacer(minLength: 0)
                     }
@@ -168,7 +150,7 @@ public struct AppShell: View {
                 if model.overlay == .settings {
                     modalSurface {
                         LocalRegion(source: model.interaction.settingsDraft) {
-                            SettingsSheet(model: model)
+                            SettingsSheet(model: model, availableWidth: width, availableHeight: height)
                         }
                     }
                 }
@@ -177,9 +159,7 @@ public struct AppShell: View {
         }
     }
 
-    /// A scrim plus a centred card. The sheet rises `Metrics.riseOffset` points
-    /// over `Metrics.riseDuration` by easing its top padding to zero — the
-    /// toolkit has no translate, and padding moves the card the same way.
+    /// Fixed modal card over a scrim; never moves the workspace underneath.
     private func modalSurface<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         ZStack {
             model.surface.scrim
@@ -189,6 +169,112 @@ public struct AppShell: View {
     }
 }
 
+private enum ShellEdge: String { case leading, trailing, about }
+
+private extension View {
+    @ViewBuilder
+    func shellEntrance(_ model: AppModel, edge: ShellEdge) -> some View {
+        #if canImport(Gtk)
+        inspect(.onCreate) { (widget: Gtk.Widget) in
+            if PointerMotion.consume(model) {
+                ShellEntrance.start(widget.widgetPointer, edge: edge)
+            }
+        }
+        #else
+        self
+        #endif
+    }
+}
+
+#if canImport(Gtk)
+    private struct PanelHost<Content: View>: View {
+        let body: Content
+        let model: AppModel
+        let edge: ShellEdge
+
+        func asWidget<Backend: BaseAppBackend>(
+            _ children: any ViewGraphNodeChildren, backend: Backend
+        ) -> Backend.Widget {
+            let widget = defaultAsWidget(children, backend: backend)
+            if let root = widget as? Gtk.Widget {
+                ShellEntrance.bindPanel(root.widgetPointer, model: model, edge: edge)
+            }
+            return widget
+        }
+    }
+    /// Allocate the final width once. GTK composites the whole pane together;
+    /// removing it cancels the widget-owned tick and immediately frees its space.
+    @MainActor
+    private enum ShellEntrance {
+        static let style: CSSProvider = {
+            let sheet = CSSProvider(priority: FieldSkin.styleProviderPriority)
+            let c = Metrics.easeOut
+            let timing = "\(Metrics.panelFadeDuration)s cubic-bezier(\(c.x1), \(c.y1), \(c.x2), \(c.y2))"
+            sheet.loadCss(from: """
+                .pangrupa-pane { transition: opacity \(timing), transform \(timing); }
+                .pangrupa-pane.entering { opacity: 0.65; }
+                .pangrupa-retained.closed { opacity: 0; }
+                .pangrupa-retained.closed.leading { transform: translateX(-8px); }
+                .pangrupa-retained.closed.trailing { transform: translateX(8px); }
+                .pangrupa-retained.motion { transition: opacity \(timing), transform \(timing); }
+                .pangrupa-pane.entering.leading { transform: translateX(-8px); }
+                .pangrupa-pane.entering.trailing { transform: translateX(8px); }
+                .pangrupa-pane.entering.about { transform: translateY(-4px); }
+                """)
+            return sheet
+        }()
+
+        static func bindPanel(_ widget: UnsafeMutablePointer<GtkWidget>, model: AppModel, edge: ShellEdge) {
+            _ = style
+            gtk_widget_add_css_class(widget, "pangrupa-retained")
+            gtk_widget_add_css_class(widget, edge.rawValue)
+            let source = edge == .leading
+                ? model.interaction.leftPanels.didChange
+                : model.interaction.inspectorPinned.didChange
+            var shown: Bool?
+            func refresh() {
+                let visible = edge == .leading
+                    ? model.interaction.leftPanels.wrappedValue.chat
+                    : model.inspectorVisible
+                guard visible != shown else { return }
+                if shown != nil, PointerMotion.consume(model) { gtk_widget_add_css_class(widget, "motion") }
+                else { gtk_widget_remove_css_class(widget, "motion") }
+                shown = visible
+                if !visible, let root = gtk_widget_get_root(widget),
+                    let focus = gtk_root_get_focus(root), gtk_widget_is_ancestor(focus, widget) != 0 {
+                    gtk_root_set_focus(root, nil)
+                }
+                gtk_widget_set_can_target(widget, visible ? 1 : 0)
+                gtk_widget_set_can_focus(widget, visible ? 1 : 0)
+                if visible { gtk_widget_remove_css_class(widget, "closed") }
+                else { gtk_widget_add_css_class(widget, "closed") }
+            }
+            refresh()
+            let observation = source.observe { refresh() }
+            let object = UnsafeMutableRawPointer(widget).assumingMemoryBound(to: CGtk.GObject.self)
+            g_object_set_data_full(object, "pangrupa-retained", Unmanaged.passRetained(observation).toOpaque()) { data in
+                if let data { Unmanaged<SwiftCrossUI.Cancellable>.fromOpaque(data).release() }
+            }
+            // Narrow-mode swaps and window resizes do not mutate the pin.
+            if edge == .trailing {
+                let layout = model.didChange.observe { refresh() }
+                g_object_set_data_full(object, "pangrupa-layout", Unmanaged.passRetained(layout).toOpaque()) { data in
+                    if let data { Unmanaged<SwiftCrossUI.Cancellable>.fromOpaque(data).release() }
+                }
+            }
+        }
+        static func start(_ widget: UnsafeMutablePointer<GtkWidget>, edge: ShellEdge) {
+            _ = style
+            gtk_widget_add_css_class(widget, "pangrupa-pane")
+            gtk_widget_add_css_class(widget, edge.rawValue)
+            gtk_widget_add_css_class(widget, "entering")
+            gtk_widget_add_tick_callback(widget, { widget, _, _ in
+                gtk_widget_remove_css_class(widget, "entering")
+                return 0
+            }, nil, nil)
+        }
+    }
+#endif
 #if canImport(Gtk)
     /// The host keeps a fixed footprint so showing a sheet never measures the
     /// transcript and viewport underneath it. An empty GTK container otherwise
@@ -198,8 +284,10 @@ public struct AppShell: View {
         let shell: AppShell
 
         var body: some View {
-            GeometryReader { _ in shell.overlays }
-                .shellFocusHook(sheetOpen: SheetFocusState.isModal(shell.model.overlay))
+            GeometryReader { proxy in
+                shell.overlays(width: proxy.size.width, height: proxy.size.height)
+            }
+                .shellFocusHook(sheetOpen: SheetFocusState.isModal(shell.model.overlay), reduceMotion: shell.model.reduceMotion)
         }
 
         func commit<Backend: BaseAppBackend>(
@@ -234,7 +322,8 @@ private enum WindowNote {
     static func schedule(_ model: AppModel, width: Double, height: Double) {
         // A proposal below the smallest window the shell lays out is a probe,
         // not the window: the shell only ever lives at 820 × 700 and up.
-        guard width >= UILayout.minWindowWidth - 16, height >= UILayout.minWindowHeight - 16
+        guard width.isFinite, height.isFinite,
+            width >= UILayout.minWindowWidth - 16, height >= UILayout.minWindowHeight - 16
         else { return }
         pending = (model, width, height)
         guard !scheduled else { return }

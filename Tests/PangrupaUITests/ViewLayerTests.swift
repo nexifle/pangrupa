@@ -441,120 +441,85 @@ final class SettingsFormTests: XCTestCase {
 }
 
 final class LayoutTests: XCTestCase {
-    func testNarrowLayoutIsTheIconRailAndOnePane() {
-        // The narrow band is tabbed: the 64 pt icon rail, one gap and 12 pt of
-        // padding a side, and everything left is the one pane the Chat | Model
-        // switch swaps between. The full 240 pt rail is never used here, and no
-        // column is ever flexible — a flexible column hands a Button label an
-        // infinite proposal and the toolkit traps on `Int(infinity)`.
-        let pane =
-            820 - 2 * Double(UILayout.pad12) - UILayout.iconRailWidth - UILayout.panelGap
-        let wider =
-            1024 - 2 * Double(UILayout.pad12) - UILayout.iconRailWidth - UILayout.panelGap
-        XCTAssertEqual(UILayout.narrowPaneWidth(windowWidth: 820), pane)
-        XCTAssertEqual(UILayout.narrowPaneWidth(windowWidth: 1024), wider)
-        XCTAssertEqual(UILayout.chatColumnWidth(windowWidth: 820), pane)
-        XCTAssertEqual(UILayout.viewerColumnWidth(windowWidth: 820), pane)
-        let narrow = ViewportGeometry.canvasSize(
-            windowWidth: 820, windowHeight: 900, narrow: true, inspectorColumn: false)
-        XCTAssertEqual(narrow.width, pane)
-        XCTAssertFalse(UILayout.showsFullRail(windowWidth: 820))
-        XCTAssertTrue(UILayout.isNarrow(windowWidth: 820))
-        // A narrow pane is the whole content width, so it is allowed to pass the
-        // column cap that bounds the chat column in the wide layouts; the cap
-        // still holds in the compact band.
-        XCTAssertEqual(UILayout.chatColumnWidth(windowWidth: 1024), wider)
-        XCTAssertTrue((Metrics.chatPanelMinWidth...Metrics.chatPanelMaxWidth)
-            .contains(UILayout.chatColumnWidth(windowWidth: 1100)))
-        // The pane tracks the window exactly: every point above the minimum
-        // goes to the one visible pane, never to a second column.
-        XCTAssertEqual(wider - pane, 1024 - 820)
+    func testExternalBlurStillRequiresCompositedRGBA() {
+        for composited in [true, false] {
+            for rgba in [true, false] {
+                XCTAssertEqual(WorkspaceGlass.allowsTint(
+                    composited: composited, rgba: rgba, blurAdvertised: false, externalBlur: true),
+                    composited && rgba)
+            }
+        }
     }
-    func testCompactBandKeepsEveryColumnWhole() {
-        // 1100–1279: icon rail 64 + chat 340 + studio + inspector 260, and the
-        // studio is the remainder — never a sliver.
-        XCTAssertEqual(UILayout.chatColumnWidth(windowWidth: 1100), UILayout.chatWidthCompact)
-        let viewer = UILayout.viewerColumnWidth(windowWidth: 1100)
-        XCTAssertEqual(
-            viewer,
-            1100 - 2 * Double(UILayout.pad12) - UILayout.iconRailWidth
-                - UILayout.chatWidthCompact - 2 * UILayout.panelGap
-                - UILayout.inspectorWidth - UILayout.panelGap)
-        XCTAssertGreaterThan(viewer, 300)
-        let canvas = ViewportGeometry.canvasSize(
-            windowWidth: 1100, windowHeight: 760, narrow: false, inspectorColumn: true)
-        XCTAssertEqual(canvas.width, viewer)
-        // The full rail band: 240 + 396 + studio + 260.
-        let wide = ViewportGeometry.canvasSize(
-            windowWidth: 1440, windowHeight: 900, narrow: false, inspectorColumn: true)
-        XCTAssertEqual(
-            wide.width,
-            1440 - 2 * UILayout.panelGap - UILayout.sidebarWidth - UILayout.chatWidth
-                - 2 * UILayout.panelGap - UILayout.inspectorWidth - UILayout.panelGap)
+    func testCompositingAloneNeverExposesDesktopText() {
+        XCTAssertFalse(WorkspaceGlass.allowsTint(composited: true, rgba: true, blurAdvertised: false))
+        XCTAssertFalse(WorkspaceGlass.allowsTint(composited: false, rgba: true, blurAdvertised: true))
+        XCTAssertFalse(WorkspaceGlass.allowsTint(composited: true, rgba: false, blurAdvertised: true))
+        XCTAssertTrue(WorkspaceGlass.allowsTint(composited: true, rgba: true, blurAdvertised: true))
+        for theme in [Theme.light, Theme.dark] {
+            XCTAssertEqual(theme.workspacePane.a, 1)
+            XCTAssertEqual(theme.workspacePaneHighlight.a, 1)
+            XCTAssertLessThan(theme.workspacePaneTint.a, 1)
+        }
+    }
+    func testConcentricCornersCountThePhysicalInsetOnce() {
+        XCTAssertEqual(UILayout.innerRadius(outer: 12, padding: 4, standalone: 10), 8)
+        XCTAssertEqual(UILayout.innerRadius(outer: 12, border: 1, padding: 4, standalone: 10), 7)
+        XCTAssertEqual(UILayout.innerRadius(outer: 12, padding: 9, standalone: 10), 6)
+        XCTAssertEqual(UILayout.workspaceToolRadius, 15)
+        XCTAssertEqual(UILayout.workspaceShineRadius, 18)
+        XCTAssertEqual(UILayout.segmentRadius, 4)
+    }
+
+    func testSeparatedCornersEaseToStandaloneRadius() {
+        func radius(_ gap: Double) -> Double {
+            UILayout.innerRadius(outer: 12, padding: gap, standalone: 10)
+        }
+        XCTAssertEqual(radius(12), 6)
+        XCTAssertEqual(radius(15), 6.625)
+        XCTAssertEqual(radius(18), 8)
+        XCTAssertEqual(radius(21), 9.375)
+        XCTAssertEqual(radius(24), 10)
+        XCTAssertEqual(radius(30), 10)
+        XCTAssertEqual(UILayout.innerRadius(outer: 0, padding: 0, standalone: 4), 4)
+    }
+    func testSharedColumnLeavesFiniteCanvasAtEveryDesktopWidth() {
+        for width in [820.0, 1024, 1099, 1100, 1280, 1440, 1920] {
+            let left = UILayout.chatColumnWidth(windowWidth: width)
+            XCTAssertTrue((320...356).contains(left))
+            let canvas = ViewportGeometry.canvasSize(
+                windowWidth: width, windowHeight: 900, leftColumn: true, inspectorColumn: true)
+            XCTAssertGreaterThanOrEqual(canvas.width, 500)
+            XCTAssertEqual(canvas.height, 842)
+            XCTAssertEqual(left + canvas.width + (width >= 1100 ? 280 : 0), width)
+            let expanded = ViewportGeometry.canvasSize(
+                windowWidth: width, windowHeight: 900, leftColumn: false, inspectorColumn: false)
+            XCTAssertEqual(expanded.width, width)
+        }
+        XCTAssertEqual(UILayout.navigatorHeight(windowHeight: 900), 360)
+        XCTAssertEqual(UILayout.navigatorHeight(windowHeight: 700), 280)
     }
 
     func testBreakpoints() {
-        // Below 1100 the shell is the narrow 50/50 layout; from 1100 up the
-        // inspector owns a column. 1100–1279 runs the compact icon rail; the
-        // full rail comes back at 1280.
         XCTAssertLessThanOrEqual(UILayout.narrowBreakpoint, UILayout.inspectorBreakpoint)
         XCTAssertTrue(UILayout.isNarrow(windowWidth: 1099))
         XCTAssertFalse(UILayout.showsInspectorColumn(windowWidth: 1099))
         XCTAssertFalse(UILayout.isNarrow(windowWidth: 1100))
         XCTAssertTrue(UILayout.showsInspectorColumn(windowWidth: 1100))
-        XCTAssertFalse(UILayout.showsFullRail(windowWidth: 1100))
-        XCTAssertFalse(UILayout.showsFullRail(windowWidth: 1279))
-        XCTAssertTrue(UILayout.showsFullRail(windowWidth: 1280))
-        XCTAssertLessThan(Double(UILayout.sidebarWidth), Metrics.sidebarMaxWidth + 1)
-        XCTAssertGreaterThanOrEqual(Double(UILayout.sidebarWidth), Metrics.sidebarMinWidth)
-        XCTAssertTrue((Metrics.chatPanelMinWidth...Metrics.chatPanelMaxWidth).contains(UILayout.chatWidth))
     }
 
     func testDerivedWidthsFollowTheLayout() {
-        // Code wraps to the chat column the layout actually gives it. The three
-        // bands differ: the narrow tabbed pane is the widest (it is the whole
-        // content width), the compact band's 340 pt column is the tightest, the
-        // full-rail column sits in between. The mono block re-wraps with it and
-        // never drops below the 12-column floor.
-        XCTAssertEqual(UILayout.codeColumns(for: 1440), UILayout.codeColumns(chatWidth: UILayout.chatWidth))
-        XCTAssertEqual(
-            UILayout.codeColumns(for: 1279), UILayout.codeColumns(chatWidth: UILayout.chatWidthCompact))
-        XCTAssertEqual(UILayout.codeColumns(for: 1100), UILayout.codeColumns(chatWidth: UILayout.chatWidthCompact))
-        XCTAssertGreaterThan(UILayout.codeColumns(for: 1440), UILayout.codeColumns(for: 1100))
-        XCTAssertEqual(
-            UILayout.codeColumns(for: 820),
-            UILayout.codeColumns(chatWidth: UILayout.narrowPaneWidth(windowWidth: 820)))
-        XCTAssertGreaterThan(UILayout.codeColumns(for: 820), UILayout.codeColumns(for: 1440))
-        // The 1099 → 1100 switch: the tabbed pane at 1099 gives the chat more
-        // columns than the compact band at 1100. Wrapping therefore changes at
-        // the breakpoint, not at the midpoint between two densities.
-        XCTAssertGreaterThan(UILayout.codeColumns(for: 1099), UILayout.codeColumns(for: 1100))
-        XCTAssertGreaterThan(UILayout.codeColumns(for: 1024), UILayout.codeColumns(for: 820))
+        // Switching the inspector to overlay mode does not re-wrap chat.
+        XCTAssertEqual(UILayout.codeColumns(for: 1099), UILayout.codeColumns(for: 1100))
+        XCTAssertEqual(UILayout.codeColumns(for: 820), UILayout.codeColumns(chatWidth: 320))
+        XCTAssertEqual(UILayout.codeColumns(for: 1440), UILayout.codeColumns(chatWidth: 331))
+        XCTAssertGreaterThan(UILayout.codeColumns(for: 1920), UILayout.codeColumns(for: 820))
         XCTAssertGreaterThanOrEqual(UILayout.codeColumns(for: 820), 12)
         XCTAssertEqual(UILayout.codeColumns(chatWidth: 120), 12)
-        // The stats pill's budget never exceeds its cap, always keeps the
-        // minimum, and grows with the studio across the wide bands.
-        for width in [820.0, 1024.0, 1099.0, 1100.0, 1279.0, 1280.0, 1440.0] {
-            let budget = UILayout.statsPillBudget(windowWidth: width)
-            XCTAssertLessThanOrEqual(budget, UILayout.statsPillMaxWidth)
-            XCTAssertGreaterThanOrEqual(budget, 120)
-            // The pill never reaches the export cluster's side of the corner.
-            let cluster =
-                Double(UILayout.pad12 * 2) + Metrics.buttonHeightMedium + Double(UILayout.pad8) + 92
-            let canvas = UILayout.viewerColumnWidth(windowWidth: width)
-            XCTAssertLessThanOrEqual(budget, max(120, canvas - cluster))
-        }
-        XCTAssertLessThanOrEqual(
-            UILayout.statsPillBudget(windowWidth: 1100), UILayout.statsPillBudget(windowWidth: 1440))
-        XCTAssertLessThanOrEqual(
-            UILayout.statsPillBudget(windowWidth: 1279), UILayout.statsPillBudget(windowWidth: 1440))
-        // The provider grid: four options wrap into two columns, so a cell is
-        // as wide as a two-option cell; three in one row is narrower per cell.
-        XCTAssertEqual(UILayout.segmentWidth(count: 4), UILayout.segmentWidth(count: 2))
+        // Four provider choices remain on one line even at minimum width.
+        XCTAssertEqual(UILayout.segmentWidth(count: 4), 88)
+        XCTAssertEqual(UILayout.segmentWidth(count: 4, width: 362), 85)
         XCTAssertLessThan(UILayout.segmentWidth(count: 3), UILayout.segmentWidth(count: 2))
         XCTAssertGreaterThan(UILayout.segmentWidth(count: 1), UILayout.segmentWidth(count: 2))
-        // Five or more keep the two-column grid.
-        XCTAssertEqual(UILayout.segmentWidth(count: 5), UILayout.segmentWidth(count: 4))
     }
 
     func testRadiusAndSpacingComeFromTokens() {

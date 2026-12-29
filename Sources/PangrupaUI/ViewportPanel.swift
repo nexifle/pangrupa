@@ -1,5 +1,4 @@
-// Pangrupa — the studio: the canvas, the floating tool dock, the export CTA, the
-// stats pill and the running chip.
+// Pangrupa — the studio canvas and floating view controls.
 
 import PangrupaCore
 import PangrupaDesign
@@ -15,8 +14,31 @@ struct ViewportPanel: View {
             canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
             .overlay { if model.model == nil { emptyState } }
-            .overlay(alignment: .topLeading) { topLeadingArea }
-            .overlay(alignment: .topTrailing) { exportArea }
+            .overlay(alignment: .top) {
+                // Explicit return prevents @ViewBuilder wrapping the hit-gated
+                // root in another, always-targetable TupleView1 container.
+                return Group {
+                    if model.model != nil {
+                        LocalRegion(source: model.interaction.viewOptions) { viewMenu }
+                            .padding(.top, 6 + 38 + UILayout.pad8)
+                    }
+                }
+                .viewportPopover(.view, model: model)
+            }
+            .overlay(alignment: .topTrailing) {
+                return Group {
+                    if model.model != nil {
+                        LocalRegion(source: model.interaction.menuExports) { exportMenu }
+                            .padding(.trailing, UILayout.pad16)
+                    }
+                }
+                .viewportPopover(.export, model: model)
+            }
+            .overlay(alignment: .top) {
+                if model.model != nil {
+                    LocalRegion(source: model.interaction.dock) { viewArea }
+                }
+            }
             .overlay(alignment: .bottom) {
                 LocalRegion(source: model.interaction.dock) { dock }
             }
@@ -24,13 +46,7 @@ struct ViewportPanel: View {
                 LocalRegion(source: model.interaction.elapsedSeconds) { runningChip }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                PanelFill(
-                    fill: model.surface.viewer,
-                    ring: model.surface.edgeCard,
-                    radius: UILayout.panelRadius
-                )
-            )
+            .background(model.workspaceCanvas)
     }
 
     // MARK: Canvas
@@ -39,7 +55,7 @@ struct ViewportPanel: View {
     private var canvas: some View {
         #if canImport(Gtk)
         if model.usesGL {
-            GLCanvas(model: model).opacity(model.fade)
+            GLCanvas(model: model)
         } else {
             rasterCanvas
         }
@@ -56,7 +72,6 @@ struct ViewportPanel: View {
                 .viewportInput(model)
                 .aspectRatio(contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .opacity(model.fade)
         }
     }
 
@@ -91,141 +106,76 @@ struct ViewportPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: Stats & View menu
+    // MARK: View menu and navigation
 
-    private var topLeadingArea: some View {
-        VStack(alignment: .leading, spacing: UILayout.pad8) {
-            if let figures = model.model?.mesh, figures.isComplete {
-                StatPill(
-                    model: model,
-                    icon: .cube,
-                    text: Display.bbox(figures),
-                    wash: true,
-                    maxWidth: UILayout.statsPillBudget(windowWidth: model.windowWidth)
-                )
-            }
-            if model.model != nil {
-                LocalRegion(source: model.interaction.dock) { viewArea }
-            }
-        }
-        .padding(UILayout.pad12)
+    private var toolSeparator: some View {
+        PanelFill(fill: model.surface.hairline, radius: 0)
+            .frame(width: 1, height: 16)
+            .padding(.horizontal, 3)
     }
 
-    private var hasCustomViewMode: Bool {
-        model.faceStyle != .shaded || model.xRay || model.showBackEdges || model.projection != .perspective
-    }
-
+    private let toolInset = 10
     private var viewArea: some View {
-        VStack(alignment: .leading, spacing: UILayout.pad8) {
-            HStack(spacing: UILayout.pad8) {
-                Button(action: { model.toggleViewMenu() }) {
-                    HStack(spacing: UILayout.pad6) {
-                        if hasCustomViewMode {
-                            PanelFill(fill: model.surface.accent, radius: 3)
-                                .frame(width: 6, height: 6)
+        HStack(spacing: 1) {
+            LocalRegion(source: model.interaction.viewOptions) {
+                LocalRegion(source: model.interaction.menu) {
+                    Button(action: { toggleViewportPopover(.view, model: model) }) {
+                        HStack(spacing: UILayout.pad6) {
+                            Text(UIText.viewMenu)
+                                .textStyle(Typography.buttonSmall, model.surface.text)
+                                .lineLimit(1)
+                            Glyph(model: model, icon: model.viewMenuOpen ? .chevronUp : .chevronDown, points: 11)
                         }
-                        Text(
-                            Display.viewSummary(
-                                faceStyle: model.faceStyle,
-                                xRay: model.xRay,
-                                showBackEdges: model.showBackEdges,
-                                projection: model.projection
-                            )
-                        )
-                        .textStyle(Typography.buttonSmall, model.surface.text)
-                        .lineLimit(1)
-                        Glyph(
-                            model: model,
-                            icon: model.viewMenuOpen ? .chevronUp : .chevronDown,
-                            points: 13,
-                            role: .muted
-                        )
+                        .padding(.leading, toolInset)
+                        // The 11 pt chevron already has 2 pt of clear space on each side.
+                        .padding(.trailing, toolInset - 2)
+                        .frame(height: 30)
                     }
-                    .padding(.horizontal, UILayout.pad12)
-                    .frame(
-                        maxWidth: UILayout.statsPillBudget(windowWidth: model.windowWidth),
-                        minHeight: Metrics.buttonHeightSmall,
-                        maxHeight: Metrics.buttonHeightSmall
-                    )
-                    .background(
-                        PanelFill(
-                            fill: model.surface.tray,
-                            ring: model.surface.edgeTray,
-                            radius: UILayout.controlRadius
-                        )
-                    )
+                    .buttonStyle(.plain)
+                    .workspaceFeedback(model, active: model.viewMenuOpen)
+                    .pointerMotionTrigger(model)
+                    .help(model.viewMenuOpen ? "" : Display.viewSummary(
+                        faceStyle: model.faceStyle, xRay: model.xRay,
+                        showBackEdges: model.showBackEdges, projection: model.projection
+                    ))
                 }
-                .buttonStyle(.plain)
-                .help(UIText.viewMenu)
-
-                navigationToolPill
             }
-
-            if model.viewMenuOpen {
-                viewMenu
-            }
-        }
-    }
-
-    private var navigationToolPill: some View {
-        HStack(spacing: 2) {
+            toolSeparator
             navToolCell(
-                UIText.orbit,
-                width: 52,
-                active: model.navigationTool == .orbit,
-                help: UIText.orbitTooltip,
-                action: { model.setNavigationTool(.orbit) }
+                UIText.orbit, active: model.navigationTool == .orbit,
+                help: UIText.orbitTooltip, action: { model.setNavigationTool(.orbit) }
             )
             navToolCell(
-                UIText.pan,
-                width: 44,
-                active: model.navigationTool == .pan,
-                help: UIText.panTooltip,
-                action: { model.setNavigationTool(.pan) }
+                UIText.pan, active: model.navigationTool == .pan,
+                help: UIText.panTooltip, action: { model.setNavigationTool(.pan) }
             )
         }
-        .padding(2)
-        .background(
-            PanelFill(
-                fill: model.surface.tray,
-                ring: model.surface.edgeTray,
-                radius: UILayout.controlRadius
-            )
-        )
+        .padding(UILayout.pad4)
+        .workspaceCapsule(model)
+        .padding(.top, 6)
     }
-
     private func navToolCell(
         _ title: String,
-        width: Double,
         active: Bool,
         help: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Text(title)
-                .textStyle(
-                    Typography.buttonSmall,
-                    active ? model.surface.onAccent : model.surface.text
-                )
+                .textStyle(Typography.buttonSmall, model.surface.text)
                 .lineLimit(1)
-                .frame(width: width, height: Metrics.buttonHeightSmall - 4)
-                .background(
-                    PanelFill(
-                        fill: active ? model.surface.accentFill : Color.clear,
-                        ring: active ? model.surface.edgeSurface : nil,
-                        radius: UILayout.controlRadius - 2
-                    )
-                )
+                .padding(.horizontal, toolInset)
+                .frame(height: 30)
         }
         .buttonStyle(.plain)
-        .inkFillFocusRing(when: active)
+        .workspaceFeedback(model, active: active)
         .help(help)
     }
 
     private var viewMenu: some View {
         VStack(alignment: .leading, spacing: UILayout.pad12) {
             VStack(alignment: .leading, spacing: UILayout.pad6) {
-                Text(UIText.faceStyleCaps).sectionLabel(model.surface).lineLimit(1)
+                Text(UIText.faceStyleCaps).textStyle(Typography.sectionLabel, model.surface.text.opacity(0.84)).lineLimit(1)
                 HStack(spacing: UILayout.pad4) {
                     viewCell(UIText.faceWireframe, width: UILayout.viewMenuCell2, active: model.faceStyle == .wireframe) {
                         model.setFaceStyle(.wireframe)
@@ -245,7 +195,7 @@ struct ViewportPanel: View {
             }
 
             VStack(alignment: .leading, spacing: UILayout.pad6) {
-                Text(UIText.edgeStyleCaps).sectionLabel(model.surface).lineLimit(1)
+                Text(UIText.edgeStyleCaps).textStyle(Typography.sectionLabel, model.surface.text.opacity(0.84)).lineLimit(1)
                 HStack(spacing: UILayout.pad4) {
                     viewCell(UIText.xRay, width: UILayout.viewMenuCell2, active: model.xRay) {
                         model.toggleXRay()
@@ -257,7 +207,7 @@ struct ViewportPanel: View {
             }
 
             VStack(alignment: .leading, spacing: UILayout.pad6) {
-                Text(UIText.cameraCaps).sectionLabel(model.surface).lineLimit(1)
+                Text(UIText.cameraCaps).textStyle(Typography.sectionLabel, model.surface.text.opacity(0.84)).lineLimit(1)
                 HStack(spacing: UILayout.pad4) {
                     viewCell(UIText.projPerspective, width: UILayout.viewMenuCell3, active: model.projection == .perspective) {
                         model.setProjection(.perspective)
@@ -272,7 +222,7 @@ struct ViewportPanel: View {
             }
 
             VStack(alignment: .leading, spacing: UILayout.pad6) {
-                Text(UIText.standardViewsCaps).sectionLabel(model.surface).lineLimit(1)
+                Text(UIText.standardViewsCaps).textStyle(Typography.sectionLabel, model.surface.text.opacity(0.84)).lineLimit(1)
                 HStack(spacing: UILayout.pad4) {
                     viewCell(UIText.viewIso, width: UILayout.viewMenuCell3, active: model.activeStandardView == .iso) {
                         model.applyStandardView(.iso)
@@ -302,9 +252,8 @@ struct ViewportPanel: View {
         }
         .padding(UILayout.pad12)
         .frame(width: UILayout.viewMenuWidth, alignment: .leading)
-        .background(
-            PanelFill(fill: model.surface.raised, ring: model.surface.edgeSurface, radius: UILayout.panelRadius)
-        )
+        .background(menuGlass)
+        .workspaceBlur(radius: UILayout.panelRadius)
     }
 
     private func viewCell(
@@ -313,68 +262,31 @@ struct ViewportPanel: View {
         active: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Text(title)
-                .textStyle(
-                    Typography.buttonSmall,
-                    active ? model.surface.onAccent : model.surface.text
-                )
-                .lineLimit(1)
-                .frame(width: width, height: Metrics.buttonHeightSmall)
-                .background(
-                    PanelFill(
-                        fill: active ? model.surface.accentFill : model.surface.secondary,
-                        ring: active ? model.surface.edgeSurface : model.surface.edgeChip,
-                        radius: UILayout.controlRadius
-                    )
-                )
+        ViewOption(model: model, title: title, width: width, active: active, action: action)
+    }
+
+    // A single material under all the options; only the controls respond to hover.
+    private var menuGlass: some View {
+        PanelFill(
+            fill: model.workspaceCanvas.opacity(model.surface.isDark ? 0.67 : 0.44),
+            ring: model.surface.hairline, radius: UILayout.panelRadius
+        )
+        .overlay {
+            if !WorkspaceBackdrop.supported {
+                PanelFill(fill: Color.clear, ring: model.workspaceShine, radius: Int(UILayout.innerRadius(
+                    outer: Double(UILayout.panelRadius), padding: 1, standalone: Double(UILayout.panelRadius)
+                ))).padding(1)
+            }
         }
-        .buttonStyle(.plain)
-        .inkFillFocusRing(when: active)
-        .help(title)
     }
 
     // MARK: Export
-
-    /// The studio's corner: the inspector toggle (only while the inspector is a
-    /// panel rather than a column) beside the one primary action, Export.
-    private var exportArea: some View {
-        VStack(alignment: .trailing, spacing: UILayout.pad8) {
-            if model.model != nil {
-                HStack(spacing: UILayout.pad8) {
-                    if !model.showsInspectorColumn {
-                        IconButton(
-                            model: model,
-                            icon: .inspector,
-                            label: model.inspectorVisible ? UIText.hideInspector : UIText.showInspector,
-                            side: Metrics.buttonHeightMedium,
-                            active: model.inspectorOpen,
-                            action: { model.inspectorOpen.toggle() }
-                        )
-                    }
-                    ActionButton(
-                        surface: model.surface,
-                        title: model.exportOpen ? UIText.close : UIText.export,
-                        kind: .primary,
-                        size: .medium,
-                        action: {
-                            let opening = !model.exportOpen
-                            model.exportOpen = opening
-                            if opening, model.viewMenuOpen { model.viewMenuOpen = false }
-                        }
-                    )
-                }
-                if model.exportOpen { exportMenu }
-            }
-        }
-        .padding(UILayout.pad12)
-    }
 
     private var exportMenu: some View {
         // Rows are bare on the popover's one raised surface: a ringed row on a
         // filled tray of the same tone is a box in a box.
         VStack(spacing: 0) {
-            ForEach(model.exportOptions) { option in
+            ForEach(model.interaction.menuExports.wrappedValue) { option in
                 ExportMenuRow(
                     model: model,
                     option: option,
@@ -384,9 +296,8 @@ struct ViewportPanel: View {
         }
         .padding(UILayout.pad6)
         .frame(width: UILayout.exportMenuWidth, alignment: .leading)
-        .background(
-            PanelFill(fill: model.surface.raised, ring: model.surface.edgeSurface, radius: UILayout.panelRadius)
-        )
+        .background(menuGlass)
+        .workspaceBlur(radius: UILayout.panelRadius)
     }
 
     private func export(_ kind: ExportKind) {
@@ -402,101 +313,51 @@ struct ViewportPanel: View {
 
     // MARK: Dock
 
-    /// The dock shrinks one size step in the narrow layout, where the studio
-    /// shares the width with the chat column: ten 34 pt tiles would run past
-    /// the canvas edge.
-    private var dockSide: Double {
-        model.isNarrow ? UILayout.dockButtonNarrow : UILayout.dockButton
-    }
-
-    private var dockSpacing: Int {
-        model.isNarrow ? 0 : UILayout.pad4
-    }
-
-    /// The dock exists only while there is a model to act on. An empty studio
-    /// shows its one invitation and nothing that merely looks pressable: a tile
-    /// that is drawn full-contrast but dead is a control that lies.
     @ViewBuilder
     private var dock: some View {
         if model.model != nil {
-            dockBody
-        }
-    }
-
-    private var dockBody: some View {
-        HStack(spacing: dockSpacing) {            IconButton(
-                model: model, icon: .rotateLeft, label: UIText.orbitLeft,
-                side: dockSide, dimmedWhenDisabled: false, raised: false,
-                enabled: model.model != nil,
-                action: { model.orbit(azimuth: -15) }
-            )
-            IconButton(
-                model: model, icon: .rotateRight, label: UIText.orbitRight,
-                side: dockSide, dimmedWhenDisabled: false, raised: false,
-                enabled: model.model != nil,
-                action: { model.orbit(azimuth: 15) }
-            )
-            IconButton(
-                model: model, icon: .zoomOut, label: UIText.zoomOut,
-                side: dockSide, dimmedWhenDisabled: false, raised: false,
-                enabled: model.model != nil,
-                action: { model.zoom(by: 0.86) }
-            )
-            IconButton(
-                model: model, icon: .zoomIn, label: UIText.zoomIn,
-                side: dockSide, dimmedWhenDisabled: false, raised: false,
-                enabled: model.model != nil,
-                action: { model.zoom(by: 1.16) }
-            )
-            IconButton(
-                model: model, icon: .fit, label: UIText.resetView,
-                side: dockSide, dimmedWhenDisabled: false, raised: false,
-                enabled: model.model != nil,
-                action: { model.resetView() }
-            )
-            IconButton(
-                model: model, icon: .eye, label: UIText.edges,
-                side: dockSide, dimmedWhenDisabled: false,
-                active: model.showEdges, raised: false,
-                enabled: model.model != nil,
-                action: { model.toggleEdges() }
-            )
-            IconButton(
-                model: model, icon: .play, label: UIText.autoRotate,
-                side: dockSide, dimmedWhenDisabled: false,
-                active: model.autoRotate, raised: false,
-                enabled: model.model != nil,
-                action: { model.toggleAutoRotate() }
-            )
-            IconButton(
-                model: model, icon: .grid, label: UIText.grid,
-                side: dockSide, dimmedWhenDisabled: false,
-                active: model.showGrid, raised: false,
-                enabled: model.model != nil,
-                action: { model.toggleGrid() }
-            )
-            if model.hasGuides {
-                // Only a model that carries precision guides gets the toggle:
-                // an always-present button that does nothing is a dead control.
-                IconButton(
-                    model: model, icon: .ruler, label: UIText.guides,
-                    side: dockSide, dimmedWhenDisabled: false,
-                    active: model.showGuides, raised: false,
-                    enabled: model.model != nil,
-                    action: { model.toggleGuides() }
-                )
+            HStack(spacing: 3) {
+                WorkspaceTool(model: model, icon: .rotateLeft, label: UIText.orbitLeft) {
+                    model.orbit(azimuth: -15)
+                }
+                WorkspaceTool(model: model, icon: .rotateRight, label: UIText.orbitRight) {
+                    model.orbit(azimuth: 15)
+                }
+                toolSeparator
+                WorkspaceTool(model: model, icon: .minus, label: UIText.zoomOut) {
+                    model.zoom(by: 1 / 1.16)
+                }
+                Text("\(model.interaction.dock.wrappedValue.zoomPercent)%")
+                    .textStyle(Typography.caption, model.surface.text)
+                    .lineLimit(1)
+                    .frame(width: 44)
+                WorkspaceTool(model: model, icon: .plus, label: UIText.zoomIn) {
+                    model.zoom(by: 1.16)
+                }
+                WorkspaceTool(model: model, icon: .fit, label: UIText.resetView) {
+                    model.resetView()
+                }
+                toolSeparator
+                WorkspaceTool(model: model, icon: .eye, label: UIText.edges, active: model.showEdges) {
+                    model.toggleEdges()
+                }
+                WorkspaceTool(model: model, icon: .play, label: UIText.autoRotate, active: model.autoRotate) {
+                    model.toggleAutoRotate()
+                }
+                WorkspaceTool(model: model, icon: .grid, label: UIText.grid, active: model.showGrid) {
+                    model.toggleGrid()
+                }
+                if model.hasGuides {
+                    WorkspaceTool(model: model, icon: .ruler, label: UIText.guides, active: model.showGuides) {
+                        model.toggleGuides()
+                    }
+                }
             }
+            .padding(4)
+            .workspaceCapsule(model)
+            .padding(.bottom, 15)
         }
-        .padding(UILayout.pad6)
-        // One raised tray with bare glyphs on it and clay only for an active
-        // toggle. The radius is the dock's own token (`dockRadius`), not the
-        // panel's.
-        .background(
-            PanelFill(fill: model.surface.tray, ring: model.surface.edgeTray, radius: UILayout.dockRadius)
-        )
-        .padding(.bottom, UILayout.pad12)
     }
-
 
     // MARK: Running chip
 
@@ -518,30 +379,71 @@ struct ViewportPanel: View {
     }
 }
 
+private struct ViewOption: View {
+    let model: AppModel
+    let title: String
+    let width: Double
+    let active: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .textStyle(Typography.buttonSmall, active ? model.surface.onAccent : model.surface.text)
+                .lineLimit(1)
+                .frame(width: width, height: Metrics.buttonHeightSmall)
+                .background(
+                    PanelFill(
+                        fill: active ? model.surface.accentFill.opacity(hovering ? 1 : 0.91)
+                            : (hovering ? model.workspaceSelection : model.workspaceGroup.opacity(0.80)),
+                        ring: hovering || active ? model.workspaceShine : nil,
+                        radius: Int(UILayout.innerRadius(
+                            outer: Double(UILayout.panelRadius), padding: Double(UILayout.pad12),
+                            standalone: Double(UILayout.controlRadius)
+                        ).rounded())
+                    )
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .inkFillFocusRing(when: active)
+        .help(title)
+    }
+}
+
 /// One export entry: the format, its file name and the download glyph, on the
 /// popover's own surface.
 struct ExportMenuRow: View {
     let model: AppModel
     let option: ExportOption
     let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: UILayout.pad8) {
                 Glyph(model: model, icon: .download, points: 14, role: .muted)
                 Text(option.title)
-                    .textStyle(Typography.bodySmall, model.surface.text)
+                    .textStyle(Typography.bodySmall, option.available ? model.surface.text : model.surface.muted)
                     .lineLimit(1)
                 Spacer(minLength: UILayout.pad8)
-                Text(option.fileName)
+                Text(option.available ? option.fileName : UIText.missingFile)
                     .tabular()
-                    .foregroundColor(model.surface.muted)
+                    .foregroundColor(model.surface.text.opacity(0.84))
                     .lineLimit(1)
             }
             .padding(.horizontal, UILayout.pad8)
             .frame(maxWidth: .infinity, minHeight: UILayout.codeHeaderHeight, alignment: .leading)
+            .background(PanelFill(
+                fill: hovering && option.available ? model.workspaceSelection : Color.clear,
+                radius: Int(UILayout.innerRadius(outer: Double(UILayout.panelRadius),
+                    padding: Double(UILayout.pad6), standalone: Double(UILayout.controlRadius)))
+            ))
         }
         .buttonStyle(.plain)
-        .help(option.title)
+        .disabled(!option.available)
+        .onHover { hovering = $0 }
+        .help(option.available ? "\(UIText.save) \(option.fileName)" : UIText.missingFile)
     }
 }

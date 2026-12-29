@@ -11,6 +11,25 @@ import SwiftCrossUI
 
 // MARK: - Colours
 
+extension AppModel {
+    @ViewBuilder var workspacePane: some View {
+        if WorkspaceGlass.supported {
+            Color(token: theme.workspacePaneTint)
+        } else {
+            // The horizontal falloff is continuous across the two stacked panels.
+            LinearGradient(
+                colors: [Color(token: theme.workspacePaneHighlight), Color(token: theme.workspacePane)],
+                startPoint: .leading, endPoint: .trailing)
+        }
+    }
+    var workspaceCanvas: Color { Color(token: theme.workspaceCanvas) }
+    var workspaceGroup: Color { Color(token: theme.workspaceGroup) }
+    var workspaceGlass: Color { Color(token: theme.workspaceGlass) }
+    var workspaceShine: Color { Color(token: theme.workspaceShine) }
+    var workspaceSelection: Color { Color(token: theme.workspaceSelection) }
+    var workspaceFloatingGlass: Color { Color(token: theme.workspaceFloatingGlass) }
+}
+
 extension Color {
     /// The toolkit colour for a design token.
     init(token rgba: RGBA) {
