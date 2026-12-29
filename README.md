@@ -17,21 +17,15 @@ Everything executes locally with no external CAD suite and no worker subprocess.
 
 ## Screenshots
 
-| Chat with a finished turn | Built model and export panel |
+| Precision dimension guides | Dark theme |
 |---|---|
-| ![Chat with a finished turn](docs/screenshots/chat.png) | ![Built model and export panel](docs/screenshots/model.png) |
-| **Empty workspace** | **Turn in progress** |
-| ![Empty workspace](docs/screenshots/empty.png) | ![Turn in progress](docs/screenshots/running.png) |
-| **Precision guides in the viewport** | **Settings** |
-| ![Precision guides in the viewport](docs/screenshots/guides.png) | ![Settings sheet](docs/screenshots/settings.png) |
-| **ACP provider** | **Narrow window** |
-| ![Settings with the ACP provider selected](docs/screenshots/acp.png) | ![Narrow layout](docs/screenshots/narrow.png) |
-| **Light theme** | **Dark theme** |
-| ![Light theme](docs/screenshots/light.png) | ![Dark theme](docs/screenshots/dark.png) |
-| **Automatic repair after a failed script** | **Settings saved** |
-| ![Repaired turn](docs/screenshots/repaired.png) | ![Settings sheet after saving](docs/screenshots/saved.png) |
+| ![Canon EF to Fujifilm X lens adapter with precision guides](docs/screenshots/guides.png) | ![Scandinavian nightstand in dark theme](docs/screenshots/dark.png) |
+| **Light theme and export menu** | **Empty workspace** |
+| ![Light theme with export menu open](docs/screenshots/model.png) | ![Empty workspace with suggestions](docs/screenshots/empty.png) |
+| **Provider and renderer settings** | **Compact layout** |
+| ![Settings sheet](docs/screenshots/settings.png) | ![Compact single-pane layout](docs/screenshots/narrow.png) |
 
-All twelve screenshots are real captures of the built desktop app produced by `Packaging/visual-check.sh` on Linux. The same script outputs the full state and interaction capture set into `Packaging/out/visual/`.
+Captured from the built desktop app on Linux using `Packaging/visual-check.sh`.
 
 ## Features
 

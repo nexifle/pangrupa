@@ -17,21 +17,15 @@ Seluruh proses berjalan secara lokal tanpa aplikasi CAD tambahan dan tanpa subpr
 
 ## Tangkapan layar
 
-| Percakapan dengan hasil jadi | Model jadi dan panel ekspor |
+| Garis panduan presisi | Tema gelap |
 |---|---|
-| ![Percakapan dengan hasil jadi](docs/screenshots/chat.png) | ![Model jadi dan panel ekspor](docs/screenshots/model.png) |
-| **Ruang kerja kosong** | **Proses sedang berjalan** |
-| ![Ruang kerja kosong](docs/screenshots/empty.png) | ![Proses sedang berjalan](docs/screenshots/running.png) |
-| **Garis panduan presisi** | **Pengaturan** |
-| ![Garis panduan presisi](docs/screenshots/guides.png) | ![Pengaturan](docs/screenshots/settings.png) |
-| **Penyedia ACP** | **Jendela sempit** |
-| ![Pengaturan dengan penyedia ACP](docs/screenshots/acp.png) | ![Tata letak sempit](docs/screenshots/narrow.png) |
-| **Tema terang** | **Tema gelap** |
-| ![Tema terang](docs/screenshots/light.png) | ![Tema gelap](docs/screenshots/dark.png) |
-| **Perbaikan otomatis setelah skrip gagal** | **Pengaturan tersimpan** |
-| ![Hasil perbaikan otomatis](docs/screenshots/repaired.png) | ![Pengaturan setelah disimpan](docs/screenshots/saved.png) |
+| ![Adaptor lensa Canon EF ke Fujifilm X dengan garis panduan presisi](docs/screenshots/guides.png) | ![Nakas Scandinavian dalam tema gelap](docs/screenshots/dark.png) |
+| **Tema terang dan menu ekspor** | **Ruang kerja kosong** |
+| ![Tema terang dengan menu ekspor terbuka](docs/screenshots/model.png) | ![Ruang kerja kosong dengan tiga saran](docs/screenshots/empty.png) |
+| **Pengaturan penyedia dan perender** | **Tata letak ringkas** |
+| ![Pengaturan](docs/screenshots/settings.png) | ![Tata letak jendela sempit](docs/screenshots/narrow.png) |
 
-Kedua belas tangkapan layar tersebut diambil langsung dari aplikasi desktop hasil kompilasi memakai `Packaging/visual-check.sh` di Linux. Skrip yang sama menyimpan rangkaian lengkap tangkapan layar keadaan dan interaksi ke `Packaging/out/visual/`.
+Tangkapan layar di atas diambil langsung dari aplikasi desktop hasil kompilasi memakai `Packaging/visual-check.sh` di Linux.
 
 ## Fitur utama
 
