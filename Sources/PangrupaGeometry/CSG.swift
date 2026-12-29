@@ -12,6 +12,7 @@
 // The result is always cleaned (no zero-area triangles) and outward wound:
 // `Mesh.signedVolume` is positive for every closed result.
 
+import CManifold
 import Foundation
 
 /// Solid booleans over closed triangle meshes.
@@ -528,11 +529,95 @@ public enum CSG {
 
     // MARK: - Robustness ladder
 
-    /// Runs the boolean and retries it with coarser tolerances / a nudged
-    /// second operand when the first attempt produces an empty solid from two
-    /// non-empty closed solids. If every attempt fails, `fallback(_:_:_:)`
-    /// returns a conservative, documented answer instead of an empty mesh.
+    /// Attempts the boolean using the in-process Manifold C++17 kernel for
+    /// guaranteed watertight manifold output. Returns `nil` when either input
+    /// is non-manifold or the kernel reports an error so the caller can fall
+    /// back to the pure-Swift BSP ladder.
+    internal static func manifoldBoolean(_ op: Operation, _ a: Mesh, _ b: Mesh) -> Mesh? {
+        func pack(_ mesh: Mesh) -> (verts: [Double], tris: [UInt64]) {
+            var index: [PointKey: UInt64] = [:]
+            var verts: [Double] = []
+            var tris: [UInt64] = []
+            verts.reserveCapacity(mesh.triangles.count * 3)
+            tris.reserveCapacity(mesh.triangles.count * 3)
+
+            func intern(_ p: Vec3) -> UInt64 {
+                let key = PointKey(p)
+                if let existing = index[key] { return existing }
+                let idx = UInt64(verts.count / 3)
+                index[key] = idx
+                verts.append(p.x)
+                verts.append(p.y)
+                verts.append(p.z)
+                return idx
+            }
+
+            for t in mesh.triangles where MeshRaster.isFiniteTriangle(t) {
+                let i0 = intern(t.a)
+                let i1 = intern(t.b)
+                let i2 = intern(t.c)
+                if i0 == i1 || i1 == i2 || i2 == i0 { continue }
+                tris.append(i0)
+                tris.append(i1)
+                tris.append(i2)
+            }
+            return (verts, tris)
+        }
+
+        let pa = pack(a)
+        let pb = pack(b)
+        let mop: PangrupaManifoldOp = switch op {
+        case .union: PANGRUPA_MANIFOLD_OP_UNION
+        case .subtract: PANGRUPA_MANIFOLD_OP_SUBTRACT
+        case .intersect: PANGRUPA_MANIFOLD_OP_INTERSECT
+        }
+
+        let res: PangrupaManifoldResult = pa.verts.withUnsafeBufferPointer { av in
+            pa.tris.withUnsafeBufferPointer { at in
+                pb.verts.withUnsafeBufferPointer { bv in
+                    pb.tris.withUnsafeBufferPointer { bt in
+                        pangrupa_manifold_boolean(
+                            mop,
+                            av.baseAddress, pa.verts.count / 3,
+                            at.baseAddress, pa.tris.count / 3,
+                            bv.baseAddress, pb.verts.count / 3,
+                            bt.baseAddress, pb.tris.count / 3
+                        )
+                    }
+                }
+            }
+        }
+        defer { pangrupa_manifold_free(res) }
+        guard res.status == 0 else { return nil }
+        guard res.triangle_count > 0, let vPtr = res.vertices, let iPtr = res.indices else {
+            return .empty
+        }
+
+        let vCount = res.vertex_count
+        let tCount = res.triangle_count
+        var out: [Tri] = []
+        out.reserveCapacity(tCount)
+        for t in 0..<tCount {
+            let i0 = Int(iPtr[t * 3])
+            let i1 = Int(iPtr[t * 3 + 1])
+            let i2 = Int(iPtr[t * 3 + 2])
+            guard i0 >= 0, i1 >= 0, i2 >= 0, i0 < vCount, i1 < vCount, i2 < vCount else {
+                return nil
+            }
+            let p0 = Vec3(vPtr[i0 * 3], vPtr[i0 * 3 + 1], vPtr[i0 * 3 + 2])
+            let p1 = Vec3(vPtr[i1 * 3], vPtr[i1 * 3 + 1], vPtr[i1 * 3 + 2])
+            let p2 = Vec3(vPtr[i2 * 3], vPtr[i2 * 3 + 1], vPtr[i2 * 3 + 2])
+            out.append(Tri(p0, p1, p2))
+        }
+        return Mesh(triangles: out)
+    }
+
+    /// Runs the boolean via Manifold first for watertight manifold output, then
+    /// retries with the pure-Swift BSP ladder if either input is non-manifold.
     internal static func perform(_ op: Operation, _ a: Mesh, _ b: Mesh) -> Mesh {
+        if let result = manifoldBoolean(op, a, b) {
+            return result
+        }
         let attempts: [(epsilon: Double, offset: Vec3)] = [
             (1e-6, .zero),
             (1e-4, .zero),

@@ -470,11 +470,11 @@ public enum SketchOps {
             let c = position(2, step)
             let d = position(3, step)
             if step == 0 {
-                tris.append(Tri(a, c, b))
-                tris.append(Tri(a, d, c))
-            } else {
                 tris.append(Tri(a, b, c))
                 tris.append(Tri(a, c, d))
+            } else {
+                tris.append(Tri(a, c, b))
+                tris.append(Tri(a, d, c))
             }
         }
 

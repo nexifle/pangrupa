@@ -139,4 +139,72 @@ final class PrintToolkitTests: XCTestCase {
         XCTAssertTrue(text.contains("<vertices>"))
         XCTAssertTrue(text.contains("<triangles>"))
     }
+
+    // MARK: - Manifold CSG
+
+    func testManifoldCSGHandlesComplexMultiHoleEnclosureWatertight() {
+        let outer = Primitives.roundedBox(length: 80, width: 50, height: 25, radius: 3, segments: 5).baseAtZ()
+        let cavity = Primitives.chamferedBox(length: 74, width: 44, height: 24, chamfer: 1.5)
+            .baseAtZ(3)
+        guard var body = CSG.manifoldBoolean(.subtract, outer, cavity) else {
+            return XCTFail("Expected Manifold CSG kernel to handle enclosure hollowing")
+        }
+        // Add 4 internal standoffs.
+        for sx in [-30.0, 30.0] {
+            for sy in [-15.0, 15.0] {
+                let standoff = Primitives.cylinder(radius: 4, height: 6, segments: 24)
+                    .baseAtZ(2.5)
+                    .translated(x: sx, y: sy, z: 0)
+                guard let next = CSG.manifoldBoolean(.union, body, standoff) else {
+                    return XCTFail("Manifold union failed for standoff")
+                }
+                body = next
+            }
+        }
+        // Cut 12 through-holes (4 corner mounting + 8 vent slots).
+        for sx in [-30.0, 30.0] {
+            for sy in [-15.0, 15.0] {
+                let hole = Primitives.cylinder(radius: 1.6, height: 14, segments: 24)
+                    .translated(x: sx, y: sy, z: 5)
+                guard let next = CSG.manifoldBoolean(.subtract, body, hole) else {
+                    return XCTFail("Manifold subtract failed for mounting hole")
+                }
+                body = next
+            }
+        }
+        for i in 0..<8 {
+            let x = -21.0 + Double(i) * 6.0
+            let vent = Primitives.cylinder(radius: 1.5, height: 10, segments: 20)
+                .translated(x: x, y: 0, z: 1.5)
+            guard let next = CSG.manifoldBoolean(.subtract, body, vent) else {
+                return XCTFail("Manifold subtract failed for vent hole")
+            }
+            body = next
+        }
+
+        XCTAssertTrue(body.isWatertight)
+        XCTAssertEqual(body.componentCount, 1)
+        XCTAssertGreaterThan(body.signedVolume, 0)
+        XCTAssertLessThan(body.volume, outer.volume)
+    }
+
+    func testManifoldCSGHandlesCoplanarAndThreadOperations() {
+        let lower = Primitives.box(length: 20, width: 20, height: 10).baseAtZ(0)
+        let upper = Primitives.box(length: 10, width: 10, height: 10).baseAtZ(10)
+        guard let stacked = CSG.manifoldBoolean(.union, lower, upper) else {
+            return XCTFail("Expected Manifold CSG to handle coplanar resting boxes")
+        }
+        XCTAssertTrue(stacked.isWatertight)
+        XCTAssertEqual(stacked.componentCount, 1)
+        XCTAssertEqual(stacked.volume, 5000, accuracy: 1e-6)
+
+        let shank = Primitives.cylinder(radius: 4.8, height: 9, segments: 32).baseAtZ(0)
+        let ridge = SketchOps.thread(majorRadius: 6, minorRadius: 4.8, pitch: 1.5, length: 9, segments: 24)
+        guard let bolt = CSG.manifoldBoolean(.union, shank, ridge) else {
+            return XCTFail("Expected Manifold CSG to handle thread union")
+        }
+        XCTAssertTrue(bolt.isWatertight)
+        XCTAssertEqual(bolt.componentCount, 1)
+        XCTAssertGreaterThan(bolt.signedVolume, shank.volume)
+    }
 }

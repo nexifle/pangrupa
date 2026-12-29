@@ -28,7 +28,19 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "CManifold",
+            path: "Sources/CManifold",
+            exclude: ["manifold/LICENSE"],
+            publicHeadersPath: "include",
+            cxxSettings: [
+                .headerSearchPath("manifold/include"),
+                .headerSearchPath("manifold/src"),
+                .define("MANIFOLD_PAR", to: "-1"),
+            ]
+        ),
+        .target(
             name: "PangrupaGeometry",
+            dependencies: ["CManifold"],
             path: "Sources/PangrupaGeometry"
         ),
         .target(
@@ -135,5 +147,6 @@ let package = Package(
             ],
             path: "Tests/PangrupaCLITests"
         ),
-    ]
+    ],
+    cxxLanguageStandard: .cxx17
 )
