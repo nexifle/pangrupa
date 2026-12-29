@@ -6,6 +6,10 @@
 
 import PangrupaDesign
 import SwiftCrossUI
+#if canImport(Gtk)
+    import Gtk
+    import CGtk
+#endif
 
 public struct AppShell: View {
     @Bindable var model: AppModel
@@ -27,14 +31,13 @@ public struct AppShell: View {
         return ZStack {
             model.surface.surface
             columns
-            overlays
+            #if canImport(Gtk)
+                OverlayHost(source: model.interaction.overlay, shell: self)
+            #else
+                overlays
+            #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // The keyboard is parked while a modal sheet is over the shell and
-        // handed back to the field it belonged to when the sheet closes
-        // (`SheetFocus`). The shell reports it because the chat column — the
-        // other reporter — is off screen on the narrow Model tab.
-        .shellFocusHook(sheetOpen: SheetFocusState.isModal(model.overlay))
     }
 
     // MARK: Columns
@@ -113,11 +116,8 @@ public struct AppShell: View {
 
     // MARK: Overlays
 
-    /// `true` when any layer is actually open. When nothing is open there is no
-    /// overlay container at all: in the GTK backend a container covering the
-    /// window — even an empty one — is the topmost widget everywhere and eats
-    /// every pointer event, including the composer's focus.
-    private var hasOverlay: Bool {
+    /// Only construct the contents when a layer is actually open.
+    fileprivate var hasOverlay: Bool {
         (model.drawerOpen && !UILayout.showsFullRail(windowWidth: model.windowWidth))
             || (model.inspectorOpen && !model.showsInspectorColumn)
             || model.overlay == .about
@@ -125,7 +125,7 @@ public struct AppShell: View {
     }
 
     @ViewBuilder
-    private var overlays: some View {
+    fileprivate var overlays: some View {
         if hasOverlay {
             ZStack {
                 // The drawer carries the full parts rail (titles and search) for
@@ -167,7 +167,9 @@ public struct AppShell: View {
                 }
                 if model.overlay == .settings {
                     modalSurface {
-                        SettingsSheet(model: model)
+                        LocalRegion(source: model.interaction.settingsDraft) {
+                            SettingsSheet(model: model)
+                        }
                     }
                 }
             }
@@ -186,6 +188,31 @@ public struct AppShell: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
+
+#if canImport(Gtk)
+    /// The host keeps a fixed footprint so showing a sheet never measures the
+    /// transcript and viewport underneath it. An empty GTK container otherwise
+    /// intercepts clicks, so take it out of hit testing when it has no content.
+    private struct OverlayHost: View {
+        @State var source: Published<OverlayKind>
+        let shell: AppShell
+
+        var body: some View {
+            GeometryReader { _ in shell.overlays }
+                .shellFocusHook(sheetOpen: SheetFocusState.isModal(shell.model.overlay))
+        }
+
+        func commit<Backend: BaseAppBackend>(
+            _ widget: Backend.Widget, children: any ViewGraphNodeChildren,
+            layout: ViewLayoutResult, environment: EnvironmentValues, backend: Backend
+        ) {
+            defaultCommit(widget, children: children, layout: layout, environment: environment, backend: backend)
+            if let widget = widget as? Gtk.Widget {
+                gtk_widget_set_can_target(widget.widgetPointer, shell.hasOverlay ? 1 : 0)
+            }
+        }
+    }
+#endif
 
 // MARK: - The window-size note
 

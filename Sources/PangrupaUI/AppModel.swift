@@ -142,6 +142,39 @@ public struct PreviewImage: Equatable, Sendable {
 
 // MARK: - The model
 
+/// Keep frequently changing values outside the window-wide @Published graph.
+/// Each LocalRegion subscribes only to the value it draws. SwiftCrossUI tracks
+/// nested layout reads too, so implicit observation here would wake ancestors.
+@MainActor
+final class InteractionState {
+    let composerText = Published(wrappedValue: "")
+    let searchText = Published(wrappedValue: "")
+    let dotPhase = Published(wrappedValue: 0)
+    let elapsedSeconds = Published(wrappedValue: 0)
+    let preview = Published<PreviewImage?>(wrappedValue: nil)
+    let overlay = Published(wrappedValue: OverlayKind.none)
+    let dock = Published(wrappedValue: DockState())
+
+    struct DockState {
+        var showEdges = true
+        var showGrid = true
+        var showGuides = true
+        var autoRotate = false
+    }
+    let settingsDraft: Published<SettingsDraft>
+
+    init(settingsDraft: SettingsDraft) {
+        self.settingsDraft = Published(wrappedValue: settingsDraft)
+    }
+}
+
+struct LocalRegion<Value, Content: View>: View {
+    @State var source: Published<Value>
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
+}
+
 @MainActor
 public final class AppModel: ObservableObject {
     // MARK: Collaborators
@@ -161,7 +194,11 @@ public final class AppModel: ObservableObject {
 
     @Published public var sessions: [PartSession] = []
     @Published public var currentSessionID: String?
-    @Published public var searchText: String = ""
+    let interaction: InteractionState
+    public var searchText: String {
+        get { interaction.searchText.wrappedValue }
+        set { interaction.searchText.wrappedValue = newValue }
+    }
 
     // MARK: Transcript
 
@@ -169,26 +206,51 @@ public final class AppModel: ObservableObject {
     @Published public var pending: PendingBubble?
     @Published public var banner: ChatBanner?
     @Published public var turn: TurnState = .idle
-    @Published public var elapsedSeconds: Int = 0
-    @Published public var dotPhase: Int = 0
+    public var elapsedSeconds: Int {
+        get { interaction.elapsedSeconds.wrappedValue }
+        set { interaction.elapsedSeconds.wrappedValue = newValue }
+    }
+    public var dotPhase: Int {
+        get { interaction.dotPhase.wrappedValue }
+        set { interaction.dotPhase.wrappedValue = newValue }
+    }
     @Published public var hasAPIKey: Bool = false
 
     // MARK: Composer
 
-    @Published public var composerText: String = ""
+    public var composerText: String {
+        get { interaction.composerText.wrappedValue }
+        set { interaction.composerText.wrappedValue = newValue }
+    }
     @Published public var attachments: [Attachment] = []
 
     // MARK: Model and viewport
 
     @Published public var model: BuiltModel?
-    @Published public var preview: PreviewImage?
-    @Published public var camera = OrbitCamera()
-    @Published public var showEdges: Bool = true
-    @Published public var showGrid: Bool = true
+    public var preview: PreviewImage? {
+        get { interaction.preview.wrappedValue }
+        set { interaction.preview.wrappedValue = newValue }
+    }
+    // Camera changes become visible through the rendered frame.
+    public var camera = OrbitCamera()
+    public var showEdges: Bool {
+        get { interaction.dock.wrappedValue.showEdges }
+        set { interaction.dock.wrappedValue.showEdges = newValue }
+    }
+    public var showGrid: Bool {
+        get { interaction.dock.wrappedValue.showGrid }
+        set { interaction.dock.wrappedValue.showGrid = newValue }
+    }
     /// The precision-guide annotation layer (rulers, guide boxes). On by
     /// default; the model only shows the dock toggle when it has guides.
-    @Published public var showGuides: Bool = true
-    @Published public var autoRotate: Bool = false
+    public var showGuides: Bool {
+        get { interaction.dock.wrappedValue.showGuides }
+        set { interaction.dock.wrappedValue.showGuides = newValue }
+    }
+    public var autoRotate: Bool {
+        get { interaction.dock.wrappedValue.autoRotate }
+        set { interaction.dock.wrappedValue.autoRotate = newValue }
+    }
 
     /// True when the current model carries display-only precision guides.
     public var hasGuides: Bool {
@@ -198,7 +260,14 @@ public final class AppModel: ObservableObject {
     // MARK: Chrome
 
     @Published public var tab: Tab = .chat
+    #if canImport(Gtk)
+    public var overlay: OverlayKind {
+        get { interaction.overlay.wrappedValue }
+        set { interaction.overlay.wrappedValue = newValue }
+    }
+    #else
     @Published public var overlay: OverlayKind = .none
+    #endif
     @Published public var drawerOpen: Bool = false
     @Published public var inspectorOpen: Bool = false
     @Published public var exportOpen: Bool = false
@@ -214,7 +283,10 @@ public final class AppModel: ObservableObject {
 
     // MARK: Settings
 
-    @Published public var settingsDraft: SettingsDraft
+    public var settingsDraft: SettingsDraft {
+        get { interaction.settingsDraft.wrappedValue }
+        set { interaction.settingsDraft.wrappedValue = newValue }
+    }
     @Published public var settingsErrors: [SettingsRow: String] = [:]
     @Published public var settingsSaved: Bool = false
 
@@ -274,7 +346,9 @@ public final class AppModel: ObservableObject {
     private var runCounter = 0
     /// The prompt each session last sent.
     private var lastAttempts: [String: PromptAttempt] = [:]
-    private var pendingRenderIsCrisp = true
+    private var rendering = false
+    private var pendingFrame: ViewportRequest?
+    private var renderGeneration = 0
     private var canvasSize = (width: 560.0, height: 620.0)
 
     /// `true` when the platform (or an environment override) asked for less motion.
@@ -295,7 +369,7 @@ public final class AppModel: ObservableObject {
         self.reduceMotion = reduceMotion
         self.windowWidth = 1440
         self.windowHeight = 900
-        self.settingsDraft = SettingsDraft(workspace.settings, isDark: isDark)
+        self.interaction = InteractionState(settingsDraft: SettingsDraft(workspace.settings, isDark: isDark))
 
         self.sessions = workspace.sessions()
         if let first = sessions.first {
@@ -389,7 +463,7 @@ public final class AppModel: ObservableObject {
             mesh = nil
             meshModelID = nil
             camera = OrbitCamera()
-            renderPreviewNow(crisp: true)
+            refreshPreview(crisp: true)
             return
         }
         messages = workspace.messages(sessionID: id)
@@ -437,7 +511,6 @@ public final class AppModel: ObservableObject {
         closeOverlay()
         loadCurrentSession()
         loadDraft(for: session.id)
-        fadeContent(from: 0, to: 1, duration: UILayout.fadeSwitch)
     }
 
     // MARK: Drafts
@@ -740,9 +813,9 @@ public final class AppModel: ObservableObject {
         guard activeRuns[sessionID] == runID, !stoppedRuns.contains(runID) else { return }
         // A run may only paint the part it was started from.
         guard currentSessionID == sessionID else { return }
-        let label = Display.stageLabel(for: event)
-        if case .running(_, let startedMS) = turn {
-            let stage = label ?? turn.stage ?? UIText.stageWorking
+        if case .running(let current, let startedMS) = turn,
+            let stage = Display.stageLabel(for: event), stage != current
+        {
             turn = .running(stage: stage, startedMS: startedMS)
         }
         switch event {
@@ -915,14 +988,14 @@ public final class AppModel: ObservableObject {
         if next.azimuthDegrees < 0 { next.azimuthDegrees += 360 }
         next.elevationDegrees = min(max(camera.elevationDegrees + deltaElevation, 5), 85)
         camera = next
-        scheduleRender(crisp: false)
+        scheduleRender()
     }
 
     public func zoom(by factor: Double) {
         var next = camera
         next.zoom = min(max(camera.zoom * factor, 0.4), 4)
         camera = next
-        scheduleRender(crisp: false)
+        scheduleRender()
     }
 
     public func resetView() {
@@ -949,7 +1022,12 @@ public final class AppModel: ObservableObject {
 
     public func toggleAutoRotate() {
         autoRotate.toggle()
-        if autoRotate { startAutoRotate() } else { stopAutoRotate() }
+        if autoRotate {
+            startAutoRotate()
+        } else {
+            stopAutoRotate()
+            refreshPreview(crisp: true)
+        }
     }
 
     private func startAutoRotate() {
@@ -957,11 +1035,11 @@ public final class AppModel: ObservableObject {
         guard !reduceMotion else { return }
         let timer = Timer(timeInterval: UILayout.autoRotateStep, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.autoRotate else { return }
+                guard let self, self.autoRotate, !self.rendering else { return }
                 self.camera.azimuthDegrees =
                     (self.camera.azimuthDegrees + UILayout.autoRotateDegrees)
                     .truncatingRemainder(dividingBy: 360)
-                self.renderPreviewNow(crisp: false)
+                self.refreshPreview(crisp: false)
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -975,9 +1053,8 @@ public final class AppModel: ObservableObject {
 
     /// Debounced render after a camera change: preview quality first, then a
     /// crisp pass once the camera settles.
-    private func scheduleRender(crisp: Bool) {
+    private func scheduleRender() {
         renderTimer?.invalidate()
-        pendingRenderIsCrisp = crisp
         // One-shot timers are built with `fire:`, never with
         // `Timer(timeInterval:repeats:block:)`: that initialiser sets
         // `fireDate` to *now* for a non-repeating timer in this toolchain, so
@@ -988,11 +1065,11 @@ public final class AppModel: ObservableObject {
         let timer = Timer(
             fire: Date(timeIntervalSinceNow: UILayout.cameraDebounce), interval: 0, repeats: false
         ) { [weak self] _ in
-            Task { @MainActor in self?.renderPreviewNow(crisp: true) }
+            Task { @MainActor in self?.refreshPreview(crisp: true) }
         }
         RunLoop.main.add(timer, forMode: .common)
         renderTimer = timer
-        if !reduceMotion { renderPreviewNow(crisp: false) }
+        if !reduceMotion { refreshPreview(crisp: false) }
     }
 
     /// The shell tells the model how big the window is; the layout decision and
@@ -1017,14 +1094,35 @@ public final class AppModel: ObservableObject {
         renderTimer?.invalidate()
         let timer = Timer(fire: Date(timeIntervalSinceNow: 0.06), interval: 0, repeats: false) {
             [weak self] _ in
-            Task { @MainActor in self?.renderPreviewNow(crisp: true) }
+            Task { @MainActor in self?.refreshPreview(crisp: true) }
         }
         RunLoop.main.add(timer, forMode: .common)
         renderTimer = timer
     }
 
+    /// Only one raster job and one replaceable request. Never block input on
+    /// the CPU renderer, or build up a backlog during resize and camera motion.
     private func refreshPreview(crisp: Bool) {
-        renderPreviewNow(crisp: crisp)
+        pendingFrame = viewportRequest(crisp: crisp)
+        startNextFrame()
+    }
+
+    private func startNextFrame() {
+        guard !rendering, let request = pendingFrame else { return }
+        pendingFrame = nil
+        rendering = true
+        let generation = renderGeneration
+        Task { [weak self] in
+            let frame = await Task.detached(priority: .userInitiated) {
+                Self.renderFrame(request)
+            }.value
+            guard let self else { return }
+            self.rendering = false
+            if self.renderGeneration == generation, self.pendingFrame == nil {
+                self.preview = frame
+            }
+            self.startNextFrame()
+        }
     }
 
     private func loadMesh(for model: BuiltModel?) {
@@ -1035,6 +1133,7 @@ public final class AppModel: ObservableObject {
             return
         }
         guard model.id != meshModelID || mesh == nil else { return }
+        preview = nil
         meshModelID = model.id
         mesh = nil
         guard let url = workspace.modelFileURL(modelID: model.id, filename: "model.stl"),
@@ -1054,15 +1153,25 @@ public final class AppModel: ObservableObject {
     /// Without a solid it still draws the decorated studio floor, so the canvas
     /// is never a flat rectangle.
     public func renderPreviewNow(crisp: Bool) {
+        // Synchronous snapshots (e.g. demo capture) supersede queued work.
+        renderGeneration &+= 1
+        pendingFrame = nil
+        preview = Self.renderFrame(viewportRequest(crisp: crisp))
+    }
+
+    private func viewportRequest(crisp: Bool) -> ViewportRequest {
         let solid: Mesh? = {
             guard let mesh, !mesh.isEmpty else { return nil }
             return mesh
         }()
-        let request = ViewportRequest(
+        // Cap the pixel budget only during motion. Keep the canvas aspect
+        // ratio and restore the exact device dimensions on the settled pass.
+        let scale = crisp ? 1 : min(1, 420 / max(canvasSize.width, canvasSize.height))
+        return ViewportRequest(
             mesh: solid,
             camera: camera,
-            width: Int(canvasSize.width.rounded()),
-            height: Int(canvasSize.height.rounded()),
+            width: Int((canvasSize.width * scale).rounded()),
+            height: Int((canvasSize.height * scale).rounded()),
             isDark: isDark,
             showEdges: showEdges,
             showGrid: showGrid,
@@ -1070,8 +1179,11 @@ public final class AppModel: ObservableObject {
             showGuides: showGuides,
             quality: crisp ? .crisp : .preview
         )
+    }
+
+    nonisolated private static func renderFrame(_ request: ViewportRequest) -> PreviewImage {
         let image = ViewportRenderer.render(request)
-        preview = PreviewImage(
+        return PreviewImage(
             image: ImageFormats.Image<ImageFormats.RGBA>(width: image.width, height: image.height, bytes: image.pixels),
             pixelWidth: image.width,
             pixelHeight: image.height
@@ -1083,7 +1195,7 @@ public final class AppModel: ObservableObject {
     public func toggleTheme() {
         isDark.toggle()
         settingsDraft.isDark = isDark
-        renderPreviewNow(crisp: true)
+        refreshPreview(crisp: true)
         FieldSkin.apply(isDark: isDark)
     }
 
@@ -1092,10 +1204,11 @@ public final class AppModel: ObservableObject {
     public func openOverlay(_ kind: OverlayKind) {
         if kind == .settings {
             settingsDraft = SettingsDraft(workspace.settings, isDark: isDark)
-            settingsErrors = settingsDraft.errors(on: workspace.settings)
-            settingsSaved = false
+            let errors = settingsDraft.errors(on: workspace.settings)
+            if settingsErrors != errors { settingsErrors = errors }
+            if settingsSaved { settingsSaved = false }
             // First paint reads the cache only — no request on open.
-            visionProbeArmed = false
+            if visionProbeArmed { visionProbeArmed = false }
             syncVisionCapability()
         }
         if overlay == kind {
@@ -1107,7 +1220,7 @@ public final class AppModel: ObservableObject {
 
     public func closeOverlay() {
         overlay = .none
-        visionProbeArmed = false
+        if visionProbeArmed { visionProbeArmed = false }
     }
 
     public func showNotice(_ text: String) {
@@ -1128,8 +1241,9 @@ public final class AppModel: ObservableObject {
         var draft = settingsDraft
         transform(&draft)
         settingsDraft = draft.clamped()
-        settingsErrors = settingsDraft.errors(on: workspace.settings)
-        settingsSaved = false
+        let errors = settingsDraft.errors(on: workspace.settings)
+        if settingsErrors != errors { settingsErrors = errors }
+        if settingsSaved { settingsSaved = false }
     }
 
     /// Append a blank ACP agent profile and select it (the sheet's "Add agent").
@@ -1157,7 +1271,7 @@ public final class AppModel: ObservableObject {
         syncVisionCapability()
         if settingsDraft.isDark != isDark {
             isDark = settingsDraft.isDark
-            renderPreviewNow(crisp: true)
+            refreshPreview(crisp: true)
             FieldSkin.apply(isDark: isDark)
         }
         // The acknowledgement is set now, but the sheet only repaints after
@@ -1184,7 +1298,8 @@ public final class AppModel: ObservableObject {
     /// Paint-safe refresh: the cached answer for the saved settings. Synchronous
     /// and network-free — the sheet calls this while it renders.
     public func syncVisionCapability() {
-        visionRecord = visionCapability.cached()
+        let cached = visionCapability.cached()
+        if visionRecord != cached { visionRecord = cached }
     }
 
     /// `true` when the draft's vision-relevant fields differ from the saved
@@ -1240,10 +1355,11 @@ public final class AppModel: ObservableObject {
     }
 
     public func cancelSettings() {
-        settingsDraft = SettingsDraft(workspace.settings, isDark: isDark)
-        settingsErrors = [:]
-        settingsSaved = false
         closeOverlay()
+        let saved = SettingsDraft(workspace.settings, isDark: isDark)
+        if settingsDraft != saved { settingsDraft = saved }
+        if !settingsErrors.isEmpty { settingsErrors = [:] }
+        if settingsSaved { settingsSaved = false }
     }
 
     public func resetSettingsDraft() {
@@ -1310,7 +1426,7 @@ public final class AppModel: ObservableObject {
         if next == .model { tabDot = false }
         fadeContent(from: 0, to: 1, duration: UILayout.fadeSwitch)
         if next == .model, preview == nil, mesh != nil {
-            renderPreviewNow(crisp: true)
+            refreshPreview(crisp: true)
         }
     }
 
@@ -1345,11 +1461,12 @@ public final class AppModel: ObservableObject {
         let elapsed = Date().timeIntervalSince(start)
         let t = min(1, elapsed / max(0.001, fadeDuration))
         let eased = Metrics.easeOut.sample(at: t)
-        fade = fadeFrom + (fadeTo - fadeFrom) * eased
+        let next = fadeFrom + (fadeTo - fadeFrom) * eased
+        if next != fade { fade = next }
         if t >= 1 {
             fadeTimer?.invalidate()
             fadeTimer = nil
-            fade = fadeTo
+            if fade != fadeTo { fade = fadeTo }
             fadeStart = nil
         }
     }

@@ -10,13 +10,18 @@ struct ViewportPanel: View {
     @Environment(\.chooseFileSaveDestination) var saveDestination
 
     var body: some View {
-        canvas
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        LocalRegion(source: model.interaction.preview) {
+            canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
             .overlay { if model.model == nil { emptyState } }
             .overlay(alignment: .topLeading) { statsPill }
             .overlay(alignment: .topTrailing) { exportArea }
-            .overlay(alignment: .bottom) { dock }
-            .overlay(alignment: .bottomLeading) { runningChip }
+            .overlay(alignment: .bottom) {
+                LocalRegion(source: model.interaction.dock) { dock }
+            }
+            .overlay(alignment: .bottomLeading) {
+                LocalRegion(source: model.interaction.elapsedSeconds) { runningChip }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
                 PanelFill(

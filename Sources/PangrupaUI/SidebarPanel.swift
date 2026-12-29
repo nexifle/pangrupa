@@ -18,7 +18,7 @@ struct SidebarPanel: View {
         VStack(alignment: .leading, spacing: UILayout.pad12) {
             header
             search
-            list
+            LocalRegion(source: model.interaction.searchText) { list }
             footer
         }
         .padding(UILayout.pad12)
@@ -204,17 +204,19 @@ struct CompactRail: View {
                 action: { model.newPart() }
             )
             hairline
-            ScrollView {
-                VStack(spacing: UILayout.pad6) {
-                    ForEach(model.filteredSessions) { session in
-                        CompactPartTile(model: model, session: session)
+            LocalRegion(source: model.interaction.searchText) {
+                ScrollView {
+                    VStack(spacing: UILayout.pad6) {
+                        ForEach(model.filteredSessions) { session in
+                            CompactPartTile(model: model, session: session)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .top)
                 }
-                .frame(maxWidth: .infinity, alignment: .top)
+                // Same rule as the titled rail: the scroller only leaves the Tab
+                // order when it holds nothing focusable.
+                .scrollNotFocusable()
             }
-            // Same rule as the titled rail: the scroller only leaves the Tab
-            // order when it holds nothing focusable.
-            .scrollNotFocusable()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             hairline
             IconButton(

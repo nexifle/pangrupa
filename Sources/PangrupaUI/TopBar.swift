@@ -52,7 +52,7 @@ struct TopBar: View {
             if UILayout.isNarrow(windowWidth: model.windowWidth) {
                 TabSwitch(model: model)
             }
-            statusPill
+            LocalRegion(source: model.interaction.elapsedSeconds) { statusPill }
             themeToggle
         }
     }

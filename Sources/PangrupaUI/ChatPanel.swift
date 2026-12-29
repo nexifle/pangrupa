@@ -296,29 +296,33 @@ struct ChatPanel: View {
                     raised: false,
                     action: { chooseFiles() }
                 )
-                // The entry stays live while a turn runs: a disabled GTK entry
-                // drops keyboard focus the moment a send starts, and the next
-                // message is often typed while the model is still thinking. A
-                // Return during a turn lands on `send()`'s busy refusal, which
-                // keeps the draft.
-                TextField(UIText.composerPlaceholder, text: $model.composerText)
-                    // A file dropped on the text box attaches too: without this the
-                    // toolkit's own entry drop types the file's path into it.
-                    // (`fileDropTarget` is declared on `TextField`, so it has to sit
-                    // on the field itself, before any modifier erases the type.)
-                    .fileDropTarget()
-                    // The first keystroke of a launch is a prompt, not a theme
-                    // flip: the entry asks for focus once it is on screen.
-                    .focusedAtCreation()
-                    .font(.token(Typography.body))
-                    .foregroundColor(model.surface.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    // A single-line field cannot show a 44-character prompt whole:
-                    // the tail is on screen (the caret is at the end), the rest is
-                    // one hover away.
-                    .help(model.composerText)
-                    .onSubmit { model.send() }
-                SendButton(model: model)
+                LocalRegion(source: model.interaction.composerText) {
+                    HStack(spacing: UILayout.pad8) {
+                        // The entry stays live while a turn runs: a disabled GTK entry
+                        // drops keyboard focus the moment a send starts, and the next
+                        // message is often typed while the model is still thinking. A
+                        // Return during a turn lands on `send()`'s busy refusal, which
+                        // keeps the draft.
+                        TextField(UIText.composerPlaceholder, text: $model.composerText)
+                            // A file dropped on the text box attaches too: without this the
+                            // toolkit's own entry drop types the file's path into it.
+                            // (`fileDropTarget` is declared on `TextField`, so it has to sit
+                            // on the field itself, before any modifier erases the type.)
+                            .fileDropTarget()
+                            // The first keystroke of a launch is a prompt, not a theme
+                            // flip: the entry asks for focus once it is on screen.
+                            .focusedAtCreation()
+                            .font(.token(Typography.body))
+                            .foregroundColor(model.surface.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            // A single-line field cannot show a 44-character prompt whole:
+                            // the tail is on screen (the caret is at the end), the rest is
+                            // one hover away.
+                            .help(model.composerText)
+                            .onSubmit { model.send() }
+                        SendButton(model: model)
+                    }
+                }
             }
         }        .padding(UILayout.pad12)
         .frame(maxWidth: .infinity)
@@ -930,11 +934,13 @@ struct RunningCard: View {
     var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: UILayout.pad8) {
-                HStack(spacing: UILayout.pad4) {
-                    ForEach(Array(model.dotOpacities.enumerated()), id: \.offset) { _, value in
-                        PanelFill(fill: model.surface.borderStrong, radius: UILayout.pad4)
-                            .frame(width: UILayout.pad6, height: UILayout.pad6)
-                            .opacity(value)
+                LocalRegion(source: model.interaction.dotPhase) {
+                    HStack(spacing: UILayout.pad4) {
+                        ForEach(Array(model.dotOpacities.enumerated()), id: \.offset) { _, value in
+                            PanelFill(fill: model.surface.borderStrong, radius: UILayout.pad4)
+                                .frame(width: UILayout.pad6, height: UILayout.pad6)
+                                .opacity(value)
+                        }
                     }
                 }
                 Text(model.turn.stage ?? UIText.stageWorking)
@@ -942,10 +948,12 @@ struct RunningCard: View {
                     .lineLimit(1)
                 Text("·")
                     .textStyle(Typography.bodySmall, model.surface.muted)
-                Text(Display.elapsed(model.elapsedSeconds))
-                    .font(.token(Typography.monoStats).tabularDigits())
-                    .foregroundColor(model.surface.muted)
-                    .frame(minWidth: UILayout.elapsedWidth, alignment: .leading)
+                LocalRegion(source: model.interaction.elapsedSeconds) {
+                    Text(Display.elapsed(model.elapsedSeconds))
+                        .font(.token(Typography.monoStats).tabularDigits())
+                        .foregroundColor(model.surface.muted)
+                        .frame(minWidth: UILayout.elapsedWidth, alignment: .leading)
+                }
                 Spacer(minLength: UILayout.pad8)
                 ActionButton(
                     surface: model.surface,
