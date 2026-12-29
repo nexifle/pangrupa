@@ -427,7 +427,8 @@ with the `Dark theme` row flipped does the same through `saveSettings`.
 
 | keys | action | in this shell |
 |---|---|---|
-| `Return` in the composer | send | wired (GTK `Entry.activate`) |
+| `Return` in the composer | send | wired (GTK editor key controller) |
+| `Shift+Return` in the composer | insert a newline | wired (GTK text view) |
 | `Ctrl+V` in the composer | attach the clipboard image | wired (capture-phase key controller on the window; text paste untouched) |
 | `Return` in a sheet field | save / attach | wired (`.onSubmit`) |
 | `Esc` | close the open sheet, panel or drawer | wired (`AttachGestures.dismiss`: Settings/Attach cancel without saving, then the parts drawer, then the inspector panel, then any other overlay; `false` in a bare composer so the focused field keeps its own `Esc`) |
@@ -465,9 +466,9 @@ drops keyboard focus the moment the turn starts), so focus survives the send
 and the next message can be typed; a `Return` during a turn lands on `send()`'s
 busy refusal in the notice row, and the draft is kept.
 
-The composer is a single-line field that fills the tray: the GTK backend's
-multi-line editor has no submit hook, so a multi-line composer would lose
-Return-to-send. The script itself is multi-line; a message is one line.
+On GTK the composer grows from 36 to 160 pt as lines wrap or are inserted.
+Beyond that limit the draft scrolls independently of the transcript. `Return`
+sends, `Shift+Return` inserts a newline, and paste preserves paragraph breaks.
 
 ---
 
@@ -1111,16 +1112,6 @@ silently fall back to `chat` under `--preview`.
   else repainting used to stay cut by the composer tray for good; it now ends
   above the tray, and the follow costs no jump. The native shell scrolls
   natively.
-* **A single-line composer cannot show a 45- or 49-character prompt whole**
-  (§3.2): the field holds ~32–33 characters at 1440×900. The first suggestion
-  (`a 40 mm hexagonal pen holder with a 3 mm wall`, 45) reads
-  `a 40 mm hexagonal pen holder with`; the second (`a 30 mm cube with a 12 mm
-  hole through the middle`, 49) reads `a 30 mm cube with a 12 mm hole th`; the
-  third (`a cable clip for a 5 mm cable`, 29) fits whole. The fill puts the
-  caret at the start so the prompt reads from its beginning, `End` goes to the
-  tail (`agonal pen holder with a 3 mm wall`), and the whole text is one hover
-  away (`.help(composerText)`). The growing multi-line composer is the native
-  shell's job.
 
 ### 17.10 Not exercised on this binary
 

@@ -186,7 +186,7 @@ public enum FocusRing {
         /// and set `owesComposer`, and this is that promise being kept. It is
         /// queued, not granted here, because the field is created before it is
         /// attached to the window.
-        static func registerComposer(_ entry: Gtk.Entry) {
+        static func registerComposer(_ entry: Gtk.Widget) {
             composer = entry.widgetPointer
             guard owesComposer, !state.holdsKeyboard else { return }
             owesComposer = false

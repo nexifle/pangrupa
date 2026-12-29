@@ -471,7 +471,7 @@ extension SwiftCrossUI.TextField {
     /// The field is also the one the keyboard goes back to when a sheet closes
     /// (`SheetFocus`), so it registers itself here.
     @MainActor
-    private func installEntryFileDrop(_ entry: Gtk.Entry) {
+    func installEntryFileDrop(_ entry: Gtk.Widget) {
         SheetFocus.registerComposer(entry)
         var targets: [UnsafeMutablePointer<GtkWidget>] = [entry.widgetPointer]
         var child = gtk_widget_get_first_child(entry.widgetPointer)

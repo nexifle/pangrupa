@@ -178,7 +178,7 @@ check_states() {
 # numbers in this script: the positions of the controls in the shell. Every
 # interaction asserts that the frame changed, so a control that moved fails
 # the run instead of silently doing nothing.
-COMPOSER_X=400;   COMPOSER_Y=846    # the composer field at the bottom of the chat column
+COMPOSER_X=400;   COMPOSER_Y=806    # the composer field at the bottom of the chat column
 SETTINGS_X=75;    SETTINGS_Y=843     # the Settings row at the bottom of the sidebar
 # Save and Cancel in the settings sheet's footer. The sheet is 820 x 620 at
 # (310,140)-(1129,760) in a 1440x900 frame whether it is opened by a click or
@@ -518,13 +518,10 @@ if [ "${1:-}" = "--inside" ]; then
 
     # Dark pixels in the composer's text area: the placeholder is light grey,
     # typed text is near-black, so this counts characters that are really in
-    # the field. Measured in this 130x36+320+824 crop at the 43% threshold
-    # (i5-12400, `powersave` governor, Xvfb + GSK_RENDERER=cairo): empty but
-    # focused 17 (caret painted) or 0 (caret blinking off), placeholder <= 28,
-    # `hello` 91-108, `a 30 mm cube` 218-235.
+    # the field. Sample the first draft line above the attachment/send row.
     composer_ink() {
         import -window "$WIN" "$OUT/.ink.png" 2>/dev/null || { echo 0; return; }
-        ink="$(convert "$OUT/.ink.png" -crop 130x36+320+824 +repage \
+        ink="$(convert "$OUT/.ink.png" -crop 130x36+286+788 +repage \
             -colorspace Gray -threshold 43% -negate \
             -format '%[fx:round(mean*w*h)]' info: 2>/dev/null)"
         rm -f "$OUT/.ink.png"

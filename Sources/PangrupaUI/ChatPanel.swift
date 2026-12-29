@@ -280,13 +280,13 @@ struct ChatPanel: View {
     // MARK: Composer
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: UILayout.pad8) {
+        VStack(alignment: .leading, spacing: UILayout.pad4) {
             if !model.attachments.isEmpty { attachmentChips }
+            LocalRegion(source: model.interaction.composerText) {
+                ComposerEditor(model: model)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             HStack(spacing: UILayout.pad8) {
-                // A bare glyph on the tray: the card is the one surface, so the
-                // attach affordance is an icon, not a second box. It opens the
-                // operating system's own file chooser — a photo is picked, never
-                // typed.
                 IconButton(
                     model: model,
                     icon: .attach,
@@ -296,35 +296,13 @@ struct ChatPanel: View {
                     raised: false,
                     action: { chooseFiles() }
                 )
+                Spacer(minLength: 0)
                 LocalRegion(source: model.interaction.composerText) {
-                    HStack(spacing: UILayout.pad8) {
-                        // The entry stays live while a turn runs: a disabled GTK entry
-                        // drops keyboard focus the moment a send starts, and the next
-                        // message is often typed while the model is still thinking. A
-                        // Return during a turn lands on `send()`'s busy refusal, which
-                        // keeps the draft.
-                        TextField(UIText.composerPlaceholder, text: $model.composerText)
-                            // A file dropped on the text box attaches too: without this the
-                            // toolkit's own entry drop types the file's path into it.
-                            // (`fileDropTarget` is declared on `TextField`, so it has to sit
-                            // on the field itself, before any modifier erases the type.)
-                            .fileDropTarget()
-                            // The first keystroke of a launch is a prompt, not a theme
-                            // flip: the entry asks for focus once it is on screen.
-                            .focusedAtCreation()
-                            .font(.token(Typography.body))
-                            .foregroundColor(model.surface.text)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            // A single-line field cannot show a 44-character prompt whole:
-                            // the tail is on screen (the caret is at the end), the rest is
-                            // one hover away.
-                            .help(model.composerText)
-                            .onSubmit { model.send() }
-                        SendButton(model: model)
-                    }
+                    SendButton(model: model)
                 }
             }
-        }        .padding(UILayout.pad12)
+        }
+        .padding(UILayout.pad12)
         .frame(maxWidth: .infinity)
         // The input tray is a raised field container (docs/design.md §5: the
         // container is the field; the entry paints nothing). Opaque, so the
@@ -537,12 +515,9 @@ struct UserBubble: View {
     let message: ChatMessage
 
     var body: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: UILayout.pad24)
+        Group {
             VStack(alignment: .leading, spacing: UILayout.pad6) {
-                Text(message.content)
-                    .textStyle(Typography.body, model.surface.onAccent)
-                    .multilineTextAlignment(.leading)
+                PromptText(text: message.content, model: model)
                 let photos = Display.photoThumbs(message.meta)
                 if !photos.isEmpty {
                     // The reference photo itself, not a count: the same thumbnail
@@ -579,7 +554,8 @@ struct UserBubble: View {
                 PanelFill(fill: model.surface.accentFill, ring: nil, radius: UILayout.panelRadius)
             )
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, UILayout.pad24)
+        .frame(maxWidth: .infinity, alignment: .topTrailing)
     }
 }
 
@@ -588,11 +564,9 @@ struct PendingBubbleView: View {
     let bubble: PendingBubble
 
     var body: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: UILayout.pad24)
+        Group {
             VStack(alignment: .leading, spacing: UILayout.pad6) {
-                Text(bubble.text)
-                    .textStyle(Typography.body, model.surface.onAccent)
+                PromptText(text: bubble.text, model: model)
                 if !bubble.thumbs.isEmpty {
                     HStack(spacing: UILayout.pad6) {
                         ForEach(bubble.thumbs, id: \.self) { thumb in
@@ -616,7 +590,8 @@ struct PendingBubbleView: View {
             )
             .opacity(0.66)
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, UILayout.pad24)
+        .frame(maxWidth: .infinity, alignment: .topTrailing)
     }
 }
 

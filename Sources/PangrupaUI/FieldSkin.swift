@@ -122,7 +122,20 @@ public enum FieldSkin {
         let radius = UILayout.controlRadius
         let frameRadius = radius - 2
         return """
+            label.pangrupa-prompt {
+                font: \(Typography.body.size)px Inter, sans-serif;
+                color: \(inkRing);
+            }
             /* Pangrupa — a field is flat and shows the surface behind it. */
+            textview.pangrupa-composer,
+            textview.pangrupa-composer > text {
+                font: \(Typography.body.size)px Inter, sans-serif;
+                background: transparent;
+                color: \(ink);
+                caret-color: \(ink);
+                padding: 0;
+                outline: none;
+            }
             entry,
             entry.flat,
             entry.error,
@@ -159,6 +172,7 @@ public enum FieldSkin {
             }
 
             /* Selection: the accent wash under the normal ink. */
+            textview.pangrupa-composer > text > selection,
             entry > text > selection,
             entry > text > selection:focus-within {
                 background-color: \(wash);
@@ -769,16 +783,16 @@ extension View {
             }
         }
 
-        /// Every `Gtk.Entry` at or below `pointer`, depth-first.
+        /// Every entry or multiline editor beneath the field container.
         private static func entries(
             below pointer: UnsafeMutablePointer<GtkWidget>, depth: Int
-        ) -> [Gtk.Entry] {
-            var found: [Gtk.Entry] = []
-            if g_type_check_instance_is_a(
-                UnsafeMutableRawPointer(pointer).assumingMemoryBound(to: GTypeInstance.self),
-                gtk_entry_get_type()) != 0
-            {
+        ) -> [Gtk.Widget] {
+            var found: [Gtk.Widget] = []
+            let instance = UnsafeMutableRawPointer(pointer).assumingMemoryBound(to: GTypeInstance.self)
+            if g_type_check_instance_is_a(instance, gtk_entry_get_type()) != 0 {
                 found.append(Gtk.Entry(OpaquePointer(pointer)))
+            } else if g_type_check_instance_is_a(instance, gtk_text_view_get_type()) != 0 {
+                found.append(Gtk.Widget(pointer))
             }
             guard depth < searchDepth else { return found }
             var child = gtk_widget_get_first_child(pointer)

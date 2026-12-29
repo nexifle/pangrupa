@@ -139,6 +139,7 @@ public enum UILayout {
     public static let statsPillMaxWidth: Double = 260
     public static let sendButtonHeight: Double = Metrics.buttonHeightMedium
     public static let composerFieldHeight: Double = 36
+    public static let composerMaxHeight: Double = 160
     public static let searchFieldHeight: Double = 36
     public static let suggestionTile: Double = 24
     public static let suggestionCardHeight: Double = 48
