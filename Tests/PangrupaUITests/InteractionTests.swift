@@ -196,6 +196,74 @@ final class InteractionTests: XCTestCase {
         XCTAssertNotNil(model.viewportRequest(crisp: true).mesh, "Existing session STL must be loaded on init so GPU mode activates immediately")
     }
 
+    func testNavigationToolTogglesWithoutInvalidatingWindow() throws {
+        let model = try makeModel()
+        var windowUpdates = 0
+        let obs = model.didChange.observe { windowUpdates += 1 }
+        defer { obs.cancel() }
+
+        XCTAssertEqual(model.navigationTool, .orbit)
+        model.setNavigationTool(.pan)
+        XCTAssertEqual(model.navigationTool, .pan)
+        model.toggleNavigationTool()
+        XCTAssertEqual(model.navigationTool, .orbit)
+        model.toggleNavigationTool()
+        XCTAssertEqual(model.navigationTool, .pan)
+        XCTAssertEqual(windowUpdates, 0)
+    }
+
+    func testUnconstrainedMultiStepPanAcrossAllProjections() throws {
+        let model = try makeModel()
+        for projection in CameraProjection.allCases {
+            model.resetView()
+            model.setProjection(projection)
+            model.dragView(dx: 100, dy: -50, width: 400, height: 200, pan: true)
+            model.dragView(dx: 100, dy: -50, width: 400, height: 200, pan: true)
+            XCTAssertEqual(model.camera.panX, 0.5, accuracy: 1e-9, "\(projection)")
+            XCTAssertEqual(model.camera.panY, -0.5, accuracy: 1e-9, "\(projection)")
+        }
+    }
+
+    #if canImport(Gtk)
+    func testGLGuidesBuildGeometryAcrossCameraPoses() {
+        let box = BBox(min: Vec3(-10, -10, -10), max: Vec3(10, 10, 10))
+        let guides = Guides.dimensions(for: box) + [Guides.box(at: box.center, size: box.size, label: "bounds")]
+        let glyphMap: [String: GLGuides.AtlasGlyph] = Dictionary(
+            guides.compactMap(\.label).map { text in
+                (text, GLGuides.AtlasGlyph(
+                    u0: 0, v0: 0, u1: 1, v1: 1,
+                    inkWidthPt: 40, inkHeightPt: 12,
+                    quadWidthPt: 48, quadHeightPt: 20,
+                    inkOffsetXPt: 0, inkOffsetYPt: 0
+                ))
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let cameras: [OrbitCamera] = [
+            OrbitCamera(azimuthDegrees: 35, elevationDegrees: 25, projection: .perspective),
+            OrbitCamera(azimuthDegrees: -90, elevationDegrees: 0, projection: .parallel),
+            OrbitCamera(azimuthDegrees: 45, elevationDegrees: 15, projection: .twoPointPerspective),
+        ]
+        for camera in cameras {
+            let proj = ProjectionCamera(camera: camera, box: box, width: 640, height: 480)
+            let geom = GLGuides.buildGeometry(
+                guides: guides,
+                camera: proj,
+                box: box,
+                widthPt: 640,
+                heightPt: 480,
+                displayScale: 1.0,
+                isDark: false,
+                glyphs: glyphMap
+            )
+            XCTAssertGreaterThan(geom.lineVertices.count, 0, "Expected line quads for \(camera.projection)")
+            XCTAssertEqual(geom.lineVertices.count % 48, 0, "Each quad emits 6 vertices * 8 floats")
+            XCTAssertGreaterThan(geom.labelVertices.count, 0, "Expected label quads for \(camera.projection)")
+            XCTAssertFalse(geom.placedLabels.isEmpty, "Expected placed labels for \(camera.projection)")
+        }
+    }
+    #endif
+
     func testLatestViewportRequestWinsWithoutBlockingTheCaller() async throws {
         let model = try makeModel()
         model.setCanvasSize(width: 180, height: 160)

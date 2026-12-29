@@ -32,39 +32,24 @@ final class GLRenderer {
         var annotations: GLint = -1
     }
 
-    private struct OverlayKey: Equatable {
-        let modelID: String
-        let camera: OrbitCamera
-        let width: Int
-        let height: Int
-        let displayScale: Double
-        let isDark: Bool
-        let guides: [Guide]
-    }
-
     private var program: GLuint = 0
     private var uniforms = Uniforms()
     private var array: GLuint = 0
     private var buffer: GLuint = 0
-    private var texture: GLuint = 0
-    private var overlaySize = (GLsizei(0), GLsizei(0))
-    private var overlayKey: OverlayKey?
-    private var pixels = [UInt8]()
     private var modelID: String?
     private var bounds: BBox?
     private var faces: GLsizei = 0
     private var lines: GLsizei = 0
     private let target = MultisampleTarget()
+    private let guides = GLGuides()
 
     func release() {
+        guides.release()
         target.release()
-        glDeleteTextures(1, &texture)
         glDeleteBuffers(1, &buffer)
         glDeleteVertexArrays(1, &array)
         glDeleteProgram(program)
         program = 0
-        overlaySize = (0, 0)
-        overlayKey = nil
     }
 
     private func prepare(isES: Bool) -> Bool {
@@ -121,7 +106,6 @@ final class GLRenderer {
 
         glGenVertexArrays(1, &array)
         glGenBuffers(1, &buffer)
-        glGenTextures(1, &texture)
         return true
     }
 
@@ -177,7 +161,6 @@ final class GLRenderer {
             upload(mesh, box: box)
             bounds = box
             modelID = id
-            overlayKey = nil
         }
         guard let box = bounds else { return false }
         let w = GLsizei(request.width), h = GLsizei(request.height)
@@ -328,48 +311,10 @@ final class GLRenderer {
             glDepthFunc(GLenum(GL_LESS))
             glDisable(GLenum(GL_DEPTH_TEST))
         }
+        // Draw GPU guides inside the MSAA framebuffer so lines and ticks stay
+        // always visible and hardware-antialiased during every camera motion.
+        guides.draw(request, camera: camera, box: box, isES: isES)
         target.resolve(w, h)
-        // Skip CPU Cairo/Pango dimension painting during active orbit/zoom/auto-rotate
-        // so every interactive frame stays 100% GPU-bound. On settle (crisp), upload
-        // the annotation texture only when its inputs actually changed.
-        if request.quality == .crisp && request.showGuides && !request.guides.isEmpty {
-            let key = OverlayKey(
-                modelID: id,
-                camera: request.camera,
-                width: request.width,
-                height: request.height,
-                displayScale: request.displayScale,
-                isDark: request.isDark,
-                guides: request.guides
-            )
-            let resize = overlaySize != (w, h)
-            glActiveTexture(GLenum(GL_TEXTURE0))
-            glBindTexture(GLenum(GL_TEXTURE_2D), texture)
-            if resize || overlayKey != key {
-                if resize {
-                    overlaySize = (w, h)
-                    pixels = [UInt8](repeating: 0, count: request.width * request.height * 4)
-                    glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_MIN_FILTER), GLint(GL_NEAREST))
-                    glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_MAG_FILTER), GLint(GL_NEAREST))
-                    glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_WRAP_S), GLint(GL_CLAMP_TO_EDGE))
-                    glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_WRAP_T), GLint(GL_CLAMP_TO_EDGE))
-                    glTexImage2D(GLenum(GL_TEXTURE_2D), 0, GLint(GL_RGBA8), w, h, 0, GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), nil)
-                } else {
-                    pixels.withUnsafeMutableBytes { _ = $0.initializeMemory(as: UInt8.self, repeating: 0) }
-                }
-                ViewportRenderer.paintGuides(request, camera: camera, box: box, pixels: &pixels)
-                pixels.withUnsafeBytes {
-                    glTexSubImage2D(GLenum(GL_TEXTURE_2D), 0, 0, 0, w, h, GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), $0.baseAddress)
-                }
-                overlayKey = key
-            }
-            glEnable(GLenum(GL_BLEND))
-            glBlendFunc(GLenum(GL_ONE), GLenum(GL_ONE_MINUS_SRC_ALPHA))
-            glUniform1i(pass, 3)
-            glDrawArrays(GLenum(GL_TRIANGLES), 0, 3)
-            glDisable(GLenum(GL_BLEND))
-            glBindTexture(GLenum(GL_TEXTURE_2D), 0)
-        }
         glBindVertexArray(0)
         glUseProgram(0)
         return glGetError() == GLenum(GL_NO_ERROR)

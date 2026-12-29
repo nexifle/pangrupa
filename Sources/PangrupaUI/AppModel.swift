@@ -75,6 +75,11 @@ public enum Tab: String, Equatable, Sendable {
     case model
 }
 
+public enum NavigationTool: String, CaseIterable, Equatable, Sendable {
+    case orbit
+    case pan
+}
+
 public enum OverlayKind: String, Equatable, Sendable {
     case none
     case settings
@@ -160,6 +165,7 @@ final class InteractionState {
         var showGrid = true
         var showGuides = true
         var autoRotate = false
+        var navigationTool: NavigationTool = .orbit
         var faceStyle: FaceStyle = .shaded
         var xRay = false
         var showBackEdges = false
@@ -266,6 +272,10 @@ public final class AppModel: ObservableObject {
     public var autoRotate: Bool {
         get { interaction.dock.wrappedValue.autoRotate }
         set { interaction.dock.wrappedValue.autoRotate = newValue }
+    }
+    public var navigationTool: NavigationTool {
+        get { interaction.dock.wrappedValue.navigationTool }
+        set { interaction.dock.wrappedValue.navigationTool = newValue }
     }
     public private(set) var isCameraInteracting = false
     public var faceStyle: FaceStyle {
@@ -1184,6 +1194,15 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    public func setNavigationTool(_ tool: NavigationTool) {
+        guard navigationTool != tool else { return }
+        navigationTool = tool
+    }
+
+    public func toggleNavigationTool() {
+        navigationTool = (navigationTool == .orbit) ? .pan : .orbit
+    }
+
     public func toggleEdges() {
         showEdges.toggle()
         refreshPreview(crisp: true)
@@ -1244,15 +1263,6 @@ public final class AppModel: ObservableObject {
         #if canImport(Gtk)
         if usesGL {
             refreshPreview(crisp: false)
-            if !isCameraInteracting && showGuides && hasGuides {
-                let timer = Timer(
-                    fire: Date(timeIntervalSinceNow: 0.09), interval: 0, repeats: false
-                ) { [weak self] _ in
-                    Task { @MainActor in self?.refreshPreview(crisp: true) }
-                }
-                RunLoop.main.add(timer, forMode: .common)
-                renderTimer = timer
-            }
             return
         }
         #endif

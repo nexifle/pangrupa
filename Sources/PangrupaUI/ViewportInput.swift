@@ -27,12 +27,28 @@ final class ViewportInput {
     private var previous = (x: 0.0, y: 0.0)
     private var cursor = (x: 0.0, y: 0.0)
     private var hasCursor = false
-    private var pan = false
+    private var activeButton: UInt32 = 0
+    private var isDragging = false
 
     private var pendingZoomFactor = 1.0
     private var zoomTargetNorm = (x: 0.0, y: 0.0)
     private var zoomTickID: UInt32 = 0
     private var lastZoomFrameTime: Int = 0
+
+    private static func isPanGesture(button: UInt32, shiftHeld: Bool, tool: NavigationTool) -> Bool {
+        if button == 3 { return true }
+        if button == 2 { return shiftHeld }
+        return (tool == .pan) != shiftHeld
+    }
+
+    private func updateHoverCursor() {
+        guard !isDragging, let widget else { return }
+        if model?.navigationTool == .pan {
+            gtk_widget_set_cursor_from_name(widget, "grab")
+        } else {
+            gtk_widget_set_cursor_from_name(widget, nil)
+        }
+    }
 
     private func stopZoomTick() {
         if zoomTickID != 0, let widget {
@@ -71,6 +87,7 @@ final class ViewportInput {
                 let input = Unmanaged<ViewportInput>.fromOpaque(data).takeUnretainedValue()
                 input.cursor = (x, y)
                 input.hasCursor = true
+                input.updateHoverCursor()
             }
         }
         let onLeave: @convention(c) (OpaquePointer, UnsafeMutableRawPointer) -> Void = { _, data in
@@ -93,12 +110,14 @@ final class ViewportInput {
         let begin: Drag = { gesture, _, _, data in
             MainActor.assumeIsolated {
                 let input = Unmanaged<ViewportInput>.fromOpaque(data).takeUnretainedValue()
+                gtk_gesture_set_state(gesture, GTK_EVENT_SEQUENCE_CLAIMED)
                 input.stopZoomTick()
                 input.previous = (0, 0)
-                let flags = gtk_event_controller_get_current_event_state(gesture)
-                let button = gtk_gesture_single_get_current_button(gesture)
-                input.pan = button == 3
-                    || flags.rawValue & GDK_SHIFT_MASK.rawValue != 0
+                input.activeButton = gtk_gesture_single_get_current_button(gesture)
+                input.isDragging = true
+                if let widget = gtk_event_controller_get_widget(gesture) {
+                    gtk_widget_set_cursor_from_name(widget, "grabbing")
+                }
                 input.model?.beginCameraInteraction()
             }
         }
@@ -110,8 +129,12 @@ final class ViewportInput {
                 let dx = x - input.previous.x, dy = y - input.previous.y
                 guard dx != 0 || dy != 0 else { return }
                 input.previous = (x, y)
+                let flags = gtk_event_controller_get_current_event_state(gesture)
+                let shiftHeld = flags.rawValue & GDK_SHIFT_MASK.rawValue != 0
+                let isPan = ViewportInput.isPanGesture(
+                    button: input.activeButton, shiftHeld: shiftHeld, tool: model.navigationTool)
                 model.dragView(dx: dx, dy: dy, width: Double(gtk_widget_get_width(widget)),
-                               height: Double(gtk_widget_get_height(widget)), pan: input.pan)
+                               height: Double(gtk_widget_get_height(widget)), pan: isPan)
             }
         }
         let end: Drag = { gesture, x, y, data in
@@ -123,10 +146,17 @@ final class ViewportInput {
                     let dx = x - input.previous.x, dy = y - input.previous.y
                     if dx != 0 || dy != 0 {
                         input.previous = (x, y)
+                        let flags = gtk_event_controller_get_current_event_state(gesture)
+                        let shiftHeld = flags.rawValue & GDK_SHIFT_MASK.rawValue != 0
+                        let isPan = ViewportInput.isPanGesture(
+                            button: input.activeButton, shiftHeld: shiftHeld, tool: model.navigationTool)
                         model.dragView(dx: dx, dy: dy, width: Double(gtk_widget_get_width(widget)),
-                                       height: Double(gtk_widget_get_height(widget)), pan: input.pan)
+                                       height: Double(gtk_widget_get_height(widget)), pan: isPan)
                     }
                 }
+                input.isDragging = false
+                input.activeButton = 0
+                input.updateHoverCursor()
                 input.model?.endCameraInteraction()
             }
         }
@@ -135,15 +165,28 @@ final class ViewportInput {
         }
         gtk_widget_add_controller(widget, drag)
 
-        let scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL)!
-        let zoom: @convention(c) (OpaquePointer, Double, Double, UnsafeMutableRawPointer) -> Int32 = { controller, _, dy, data in
+        let scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES)!
+        let zoom: @convention(c) (OpaquePointer, Double, Double, UnsafeMutableRawPointer) -> Int32 = { controller, dx, dy, data in
             MainActor.assumeIsolated {
                 let input = Unmanaged<ViewportInput>.fromOpaque(data).takeUnretainedValue()
                 guard let model = input.model, model.model != nil,
-                      dy.isFinite, dy != 0,
+                      dx.isFinite, dy.isFinite,
                       let widget = gtk_event_controller_get_widget(controller) else { return 0 }
                 let width = Double(gtk_widget_get_width(widget))
                 let height = Double(gtk_widget_get_height(widget))
+                let flags = gtk_event_controller_get_current_event_state(controller)
+                let shiftHeld = flags.rawValue & GDK_SHIFT_MASK.rawValue != 0
+                if shiftHeld {
+                    guard dx != 0 || dy != 0 else { return 0 }
+                    model.dragView(
+                        dx: -dx * 28.0,
+                        dy: -dy * 28.0,
+                        width: width,
+                        height: height,
+                        pan: true)
+                    return 1
+                }
+                guard dy != 0 else { return 0 }
                 let nx = (input.hasCursor && width > 0) ? (input.cursor.x / width - 0.5) : 0
                 let ny = (input.hasCursor && height > 0) ? (input.cursor.y / height - 0.5) : 0
 

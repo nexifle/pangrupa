@@ -59,8 +59,7 @@ struct GLCanvas: GtkWidgetRepresentable {
                 guard let model = view.model, let id = model.model?.id else { return 1 }
                 let widget = UnsafeMutableRawPointer(area).assumingMemoryBound(to: GtkWidget.self)
                 let isES = gtk_gl_area_get_api(area).rawValue & GDK_GL_API_GLES.rawValue != 0
-                let crisp = !model.isCameraInteracting && !model.autoRotate
-                var request = model.viewportRequest(crisp: crisp)
+                var request = model.viewportRequest(crisp: true)
                 let scale = gtk_widget_get_scale_factor(widget)
                 request.displayScale = Double(scale)
                 request.width = Int(gtk_widget_get_width(widget) * scale)

@@ -117,50 +117,109 @@ struct ViewportPanel: View {
 
     private var viewArea: some View {
         VStack(alignment: .leading, spacing: UILayout.pad8) {
-            Button(action: { model.toggleViewMenu() }) {
-                HStack(spacing: UILayout.pad6) {
-                    if hasCustomViewMode {
-                        PanelFill(fill: model.surface.accent, radius: 3)
-                            .frame(width: 6, height: 6)
+            HStack(spacing: UILayout.pad8) {
+                Button(action: { model.toggleViewMenu() }) {
+                    HStack(spacing: UILayout.pad6) {
+                        if hasCustomViewMode {
+                            PanelFill(fill: model.surface.accent, radius: 3)
+                                .frame(width: 6, height: 6)
+                        }
+                        Text(
+                            Display.viewSummary(
+                                faceStyle: model.faceStyle,
+                                xRay: model.xRay,
+                                showBackEdges: model.showBackEdges,
+                                projection: model.projection
+                            )
+                        )
+                        .textStyle(Typography.buttonSmall, model.surface.text)
+                        .lineLimit(1)
+                        Glyph(
+                            model: model,
+                            icon: model.viewMenuOpen ? .chevronUp : .chevronDown,
+                            points: 13,
+                            role: .muted
+                        )
                     }
-                    Text(
-                        Display.viewSummary(
-                            faceStyle: model.faceStyle,
-                            xRay: model.xRay,
-                            showBackEdges: model.showBackEdges,
-                            projection: model.projection
+                    .padding(.horizontal, UILayout.pad12)
+                    .frame(
+                        maxWidth: UILayout.statsPillBudget(windowWidth: model.windowWidth),
+                        minHeight: Metrics.buttonHeightSmall,
+                        maxHeight: Metrics.buttonHeightSmall
+                    )
+                    .background(
+                        PanelFill(
+                            fill: model.surface.tray,
+                            ring: model.surface.edgeTray,
+                            radius: UILayout.controlRadius
                         )
                     )
-                    .textStyle(Typography.buttonSmall, model.surface.text)
-                    .lineLimit(1)
-                    Glyph(
-                        model: model,
-                        icon: model.viewMenuOpen ? .chevronUp : .chevronDown,
-                        points: 13,
-                        role: .muted
-                    )
                 }
-                .padding(.horizontal, UILayout.pad12)
-                .frame(
-                    maxWidth: UILayout.statsPillBudget(windowWidth: model.windowWidth),
-                    minHeight: Metrics.buttonHeightSmall,
-                    maxHeight: Metrics.buttonHeightSmall
-                )
-                .background(
-                    PanelFill(
-                        fill: model.surface.tray,
-                        ring: model.surface.edgeTray,
-                        radius: UILayout.controlRadius
-                    )
-                )
+                .buttonStyle(.plain)
+                .help(UIText.viewMenu)
+
+                navigationToolPill
             }
-            .buttonStyle(.plain)
-            .help(UIText.viewMenu)
 
             if model.viewMenuOpen {
                 viewMenu
             }
         }
+    }
+
+    private var navigationToolPill: some View {
+        HStack(spacing: 2) {
+            navToolCell(
+                UIText.orbit,
+                width: 52,
+                active: model.navigationTool == .orbit,
+                help: UIText.orbitTooltip,
+                action: { model.setNavigationTool(.orbit) }
+            )
+            navToolCell(
+                UIText.pan,
+                width: 44,
+                active: model.navigationTool == .pan,
+                help: UIText.panTooltip,
+                action: { model.setNavigationTool(.pan) }
+            )
+        }
+        .padding(2)
+        .background(
+            PanelFill(
+                fill: model.surface.tray,
+                ring: model.surface.edgeTray,
+                radius: UILayout.controlRadius
+            )
+        )
+    }
+
+    private func navToolCell(
+        _ title: String,
+        width: Double,
+        active: Bool,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .textStyle(
+                    Typography.buttonSmall,
+                    active ? model.surface.onAccent : model.surface.text
+                )
+                .lineLimit(1)
+                .frame(width: width, height: Metrics.buttonHeightSmall - 4)
+                .background(
+                    PanelFill(
+                        fill: active ? model.surface.accentFill : Color.clear,
+                        ring: active ? model.surface.edgeSurface : nil,
+                        radius: UILayout.controlRadius - 2
+                    )
+                )
+        }
+        .buttonStyle(.plain)
+        .inkFillFocusRing(when: active)
+        .help(help)
     }
 
     private var viewMenu: some View {

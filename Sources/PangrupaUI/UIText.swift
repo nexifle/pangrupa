@@ -75,6 +75,9 @@ public enum UIText {
     public static func decrease(_ label: String) -> String { "Decrease \(label)" }
     public static let rendering = "Rendering…"
     public static let orbit = "Orbit"
+    public static let pan = "Pan"
+    public static let orbitTooltip = "Orbit (Right-drag or Shift+drag to pan)"
+    public static let panTooltip = "Pan view (drag to move)"
     public static let orbitLeft = "Orbit left"
     public static let orbitRight = "Orbit right"
     public static let zoomOut = "Zoom out"
