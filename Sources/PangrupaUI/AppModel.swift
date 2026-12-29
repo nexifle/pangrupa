@@ -267,6 +267,7 @@ public final class AppModel: ObservableObject {
         get { interaction.dock.wrappedValue.autoRotate }
         set { interaction.dock.wrappedValue.autoRotate = newValue }
     }
+    public private(set) var isCameraInteracting = false
     public var faceStyle: FaceStyle {
         get { interaction.dock.wrappedValue.faceStyle }
         set { interaction.dock.wrappedValue.faceStyle = newValue }
@@ -416,6 +417,7 @@ public final class AppModel: ObservableObject {
             self.currentSessionID = first.id
             self.messages = workspace.messages(sessionID: first.id)
             self.model = workspace.latestModel(sessionID: first.id)
+            loadMesh(for: self.model)
         }
         self.hasAPIKey = AppModel.keyAvailable(workspace.settings)
         // The toolkit's fields take the palette of the theme we launch in.
@@ -1046,6 +1048,24 @@ public final class AppModel: ObservableObject {
         scheduleRender()
     }
 
+    public func beginCameraInteraction() {
+        if autoRotate {
+            autoRotate = false
+            stopAutoRotate()
+        }
+        renderTimer?.invalidate()
+        renderTimer = nil
+        isCameraInteracting = true
+    }
+
+    public func endCameraInteraction() {
+        guard isCameraInteracting else { return }
+        isCameraInteracting = false
+        renderTimer?.invalidate()
+        renderTimer = nil
+        refreshPreview(crisp: true)
+    }
+
     /// Deltas are in logical pixels, relative to the actual widget, not the render budget.
     func dragView(dx: Double, dy: Double, width: Double, height: Double, pan: Bool) {
         guard width > 0, height > 0 else { return }
@@ -1059,11 +1079,36 @@ public final class AppModel: ObservableObject {
             orbit(azimuth: -dx * degrees, elevation: dy * degrees)
         }
     }
+
     public func zoom(by factor: Double) {
         var next = camera
-        next.zoom = min(max(camera.zoom * factor, 0.4), 4)
+        next.zoom = min(max(camera.zoom * factor, 0.2), 12)
         camera = next
         scheduleRender()
+    }
+
+    /// Zooms while keeping the normalised screen point `(normalizedX, normalizedY)`
+    /// (relative to viewport centre, range `-0.5...0.5`) anchored under the cursor.
+    public func zoomToward(factor: Double, normalizedX: Double, normalizedY: Double) {
+        let oldZoom = max(camera.zoom, 0.01)
+        let nextZoom = min(max(oldZoom * factor, 0.2), 12)
+        let applied = nextZoom / oldZoom
+        var next = camera
+        next.zoom = nextZoom
+        next.panX = camera.panX * applied + normalizedX * (1 - applied)
+        next.panY = camera.panY * applied + normalizedY * (1 - applied)
+        camera = next
+        scheduleRender()
+    }
+
+    public func stepAutoRotate(deltaSeconds: Double) {
+        guard autoRotate, deltaSeconds > 0 else { return }
+        let degreesPerSecond = UILayout.autoRotateDegrees / UILayout.autoRotateStep
+        camera.azimuthDegrees =
+            (camera.azimuthDegrees + degreesPerSecond * deltaSeconds)
+            .truncatingRemainder(dividingBy: 360)
+        if camera.azimuthDegrees < 0 { camera.azimuthDegrees += 360 }
+        refreshPreview(crisp: false)
     }
 
     public func resetView() {
@@ -1167,14 +1212,17 @@ public final class AppModel: ObservableObject {
     private func startAutoRotate() {
         stopAutoRotate()
         guard !reduceMotion else { return }
+        #if canImport(Gtk)
+        if usesGL, let glViewport {
+            glViewport.setAutoRotateActive(true)
+            return
+        }
+        #endif
         // Keep the same angular speed at display cadence instead of stepping 12 times/s.
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.autoRotate, !self.rendering else { return }
-                self.camera.azimuthDegrees =
-                    (self.camera.azimuthDegrees + UILayout.autoRotateDegrees / (60 * UILayout.autoRotateStep))
-                    .truncatingRemainder(dividingBy: 360)
-                self.refreshPreview(crisp: false)
+                self.stepAutoRotate(deltaSeconds: 1.0 / 60.0)
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -1182,6 +1230,9 @@ public final class AppModel: ObservableObject {
     }
 
     private func stopAutoRotate() {
+        #if canImport(Gtk)
+        glViewport?.setAutoRotateActive(false)
+        #endif
         autoRotateTimer?.invalidate()
         autoRotateTimer = nil
     }
@@ -1191,7 +1242,19 @@ public final class AppModel: ObservableObject {
     private func scheduleRender() {
         renderTimer?.invalidate()
         #if canImport(Gtk)
-        if usesGL { refreshPreview(crisp: false); return }
+        if usesGL {
+            refreshPreview(crisp: false)
+            if !isCameraInteracting && showGuides && hasGuides {
+                let timer = Timer(
+                    fire: Date(timeIntervalSinceNow: 0.09), interval: 0, repeats: false
+                ) { [weak self] _ in
+                    Task { @MainActor in self?.refreshPreview(crisp: true) }
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                renderTimer = timer
+            }
+            return
+        }
         #endif
         // One-shot timers are built with `fire:`, never with
         // `Timer(timeInterval:repeats:block:)`: that initialiser sets

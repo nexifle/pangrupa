@@ -1,5 +1,6 @@
 import Foundation
 import PangrupaCore
+import PangrupaGeometry
 import SwiftCrossUI
 import XCTest
 
@@ -121,6 +122,78 @@ final class InteractionTests: XCTestCase {
         model.resetView()
         XCTAssertEqual(model.projection, .perspective)
         XCTAssertNil(model.activeStandardView)
+    }
+
+    func testZoomTowardAnchorsCursorAndExpandsRange() throws {
+        let model = try makeModel()
+        // Center zoom leaves pan at zero.
+        model.zoomToward(factor: 2.0, normalizedX: 0, normalizedY: 0)
+        XCTAssertEqual(model.camera.zoom, 2.0, accuracy: 1e-9)
+        XCTAssertEqual(model.camera.panX, 0, accuracy: 1e-9)
+        XCTAssertEqual(model.camera.panY, 0, accuracy: 1e-9)
+
+        // Off-center zoom shifts pan so the cursor point remains stationary.
+        model.resetView()
+        model.zoomToward(factor: 2.0, normalizedX: 0.25, normalizedY: -0.25)
+        XCTAssertEqual(model.camera.zoom, 2.0, accuracy: 1e-9)
+        XCTAssertEqual(model.camera.panX, -0.25, accuracy: 1e-9)
+        XCTAssertEqual(model.camera.panY, 0.25, accuracy: 1e-9)
+
+        // Extended zoom bounds: 0.2...12.0.
+        model.zoomToward(factor: 100.0, normalizedX: 0, normalizedY: 0)
+        XCTAssertEqual(model.camera.zoom, 12.0, accuracy: 1e-9)
+        model.zoomToward(factor: 0.001, normalizedX: 0, normalizedY: 0)
+        XCTAssertEqual(model.camera.zoom, 0.2, accuracy: 1e-9)
+    }
+
+    func testCameraInteractionDoesNotInvalidateWindow() throws {
+        let model = try makeModel()
+        var windowUpdates = 0
+        let obs = model.didChange.observe { windowUpdates += 1 }
+        defer { obs.cancel() }
+
+        XCTAssertFalse(model.isCameraInteracting)
+        model.beginCameraInteraction()
+        XCTAssertTrue(model.isCameraInteracting)
+        model.stepAutoRotate(deltaSeconds: 0.1)
+        model.endCameraInteraction()
+        XCTAssertFalse(model.isCameraInteracting)
+        XCTAssertEqual(windowUpdates, 0)
+    }
+
+    func testInitLoadsExistingSessionMeshOnColdLaunch() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: root) }
+
+        let paths = AppPaths(configDir: root, dataDir: root)
+        let firstWorkspace = Workspace(paths: paths)
+        let session = firstWorkspace.newSession(title: "Cube")
+        let modelID = "m1234567890"
+        let modelDir = paths.modelsDir
+            .appendingPathComponent(session.ownerID, isDirectory: true)
+            .appendingPathComponent(modelID, isDirectory: true)
+        try FileManager.default.createDirectory(at: modelDir, withIntermediateDirectories: true)
+        let mesh = Primitives.box(length: 20, width: 20, height: 20)
+        try STLExport.binaryData(mesh).write(to: modelDir.appendingPathComponent("model.stl"))
+
+        let store = try JournalStore(dataDir: paths.dataDir)
+        _ = store.recordTurn(
+            session: session,
+            user: UserDraft(content: "cube"),
+            assistant: AssistantDraft(content: "done"),
+            model: ModelDraft(
+                id: modelID,
+                mesh: MeshFigures(triangles: mesh.triangles.count, bboxMM: [20, 20, 20], volumeMM3: 8000),
+                hasGLB: false,
+                scriptFile: nil
+            )
+        )
+
+        let secondWorkspace = Workspace(paths: paths)
+        let model = AppModel(workspace: secondWorkspace)
+        XCTAssertNotNil(model.model)
+        XCTAssertNotNil(model.viewportRequest(crisp: true).mesh, "Existing session STL must be loaded on init so GPU mode activates immediately")
     }
 
     func testLatestViewportRequestWinsWithoutBlockingTheCaller() async throws {
