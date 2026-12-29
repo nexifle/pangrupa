@@ -1,0 +1,20 @@
+// Wall hook: a 5 mm bar swept along a J-shaped path out of a 6 x 20 x 20 mm
+// wall plate. The profile is a 2.5 mm radius circle on a plane whose normal is
+// +X, matching the first path segment, so the sweep starts square to the plate.
+let plate = Box(6, 20, 20).translated(x: 3, z: 40)          // x = 0..6, z = 30..50
+
+let profile = Circle(2.5, segments: 24).on(Plane(origin: [0, 0, 40], normal: [1, 0, 0]))
+let path = [
+    [0, 0, 40],
+    [16, 0, 40],
+    [20, 0, 38.9],
+    [22.9, 0, 36],
+    [24, 0, 32],
+    [22.9, 0, 28],
+    [20, 0, 25.1],
+    [16.5, 0, 23.2],
+    [12.5, 0, 22.5]
+]
+let hook = sweep(profile, path)
+
+let part = (plate + hook).baseAtZ()

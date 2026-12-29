@@ -1,0 +1,9 @@
+// Hex nut for an M10 thread: 17 mm across the flats, 8 mm tall, 8.5 mm bore.
+// `majorRadius: false` makes the radius the inradius, i.e. half the across-flats
+// distance.
+let hex = extrude(RegularPolygon(8.5, 6, majorRadius: false), 8)
+// Cylinders are centred on the origin, so the 12 mm cutter is moved up to
+// span z = -2 .. 10: it clears the 0 .. 8 prism by 2 mm at each end.
+let bore = Cylinder(4.25, 12).translated(z: 4)  // 8.5 mm bore
+
+let part = (hex - bore).baseAtZ()

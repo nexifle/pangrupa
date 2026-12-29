@@ -1,0 +1,12 @@
+// Stepped drive pulley: three steps (50, 36 and 20 mm across), 30 mm overall
+// height, an 8 mm axle bore and a 4 mm keyway cut into the bore.
+let lower = Cylinder(25, 10)                    // z = -5..5
+let middle = Cylinder(18, 10).translated(z: 10) // z = 5..15
+let upper = Cylinder(10, 10).translated(z: 19)  // z = 14..24, overlaps the middle step
+
+// Both cutters run from z = -7 to z = 27, so they clear the part's real extent
+// (-5 .. 24) by at least 2 mm at each end.
+let bore = Cylinder(4, 34).translated(z: 10)        // 8 mm axle bore, through
+let keyway = Box(4, 8, 34).translated(y: 3, z: 10)  // 4 mm wide notch in the bore wall
+
+let part = (lower + middle + upper - bore - keyway).baseAtZ()

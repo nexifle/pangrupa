@@ -1,0 +1,13 @@
+// L-bracket: a 40 x 40 foot, an upright 40 x 35 and a 6 mm triangular gusset
+// that fills the inside corner.
+let foot = Box(40, 40, 5)                                  // z = -2.5..2.5
+let upright = Box(40, 5, 35).translated(y: -17.5, z: 20)   // y = -20..-15, z = 2.5..37.5
+
+// The gusset is a right triangle drawn in the YZ plane (normal +X), so the
+// plane's local x is world +Y and its local y is world +Z. Starting 0.5 mm
+// below the foot's top face keeps the boolean faces overlapping, not touching.
+let gussetPlane = Plane(origin: [0, -20, 2], normal: [1, 0, 0])
+let gussetProfile = Polygon([[0, 0], [28, 0], [0, 28]]).on(gussetPlane)
+let gusset = extrude(gussetProfile, 6).translated(x: -3)
+
+let part = (foot + upright + gusset).baseAtZ()

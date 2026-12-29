@@ -1,0 +1,6 @@
+// Rounded tray 120 x 80 x 18 mm: 12 mm outside corner radii, 5 mm walls and a
+// 4 mm floor.
+let outer = extrude(RoundedRectangle(120, 80, 12), 18)
+let inner = extrude(RoundedRectangle(110, 70, 8), 20).translated(z: 4)   // z = 4..24
+
+let part = (outer - inner).baseAtZ()

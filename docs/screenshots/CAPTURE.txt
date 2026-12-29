@@ -1,0 +1,137 @@
+Pangrupa — published screenshots (docs/screenshots/)
+====================================================
+
+These 17 frames are byte-identical copies of the same-named frames in
+Packaging/out/visual, taken from the single `all` pass on binary
+2e26449921b6aaca0e3746f06817adaf (2026-12-28 22:32:18). Nothing was re-encoded,
+cropped or renamed: md5 of each file here equals the `frame` row in
+Packaging/out/visual/.manifest.
+
+published names (17):
+  1024 acp busy chat dark empty error guides light model narrow photo repaired
+  running saved settings wide1100
+
+md5 of the published copies:
+  1084bcce224dc1c29ff216db71470f1e  1024.png
+  d624f294724f46bb81107686e72af2b0  acp.png
+  a25570d5c37fc1cfccbd2689c4f2dd14  busy.png
+  2138a85a524f0acb6b2afd45412231f5  chat.png
+  75016598f4d1af7b00d34e28ae7dda39  dark.png
+  6c587ff4255826a4a8f8e4a1f9f47607  empty.png
+  c0ab64309f269e028f801ad888382c43  error.png
+  3f64f20a032bdca426b4d03390af95f5  guides.png
+  2138a85a524f0acb6b2afd45412231f5  light.png
+  6a1dd889afb1608d5b16bad8b19f002f  model.png
+  ccaf98dc19655460fc47621d82a54621  narrow.png
+  61191d9fbf7effc245c13588f4fc36c7  photo.png
+  27c6f6e58878008ce5a838a2d98d916c  repaired.png
+  9e5b11f37280e73150ab0252d6534ccc  running.png
+  577e81852e23b73f25cac049553b7c8d  saved.png
+  a084a85d6e7a97321c09312c17a307ca  settings.png
+  4226549a62e9777f0d7bcadf97bf7a93  wide1100.png
+
+The record below is the full capture record of the pass (all 36 frames).
+================================
+
+binary     .build/debug/pangrupa   md5 2e26449921b6aaca0e3746f06817adaf   built 2026-12-28 22:32:18
+snapshot   Packaging/out/visual/.bin/pangrupa   md5 2e26449921b6aaca0e3746f06817adaf
+harness    Packaging/visual-check.sh   md5 8fdf5a089225fe343ebf4d6329f5c39d
+command    GSK_RENDERER=cairo xvfb-run -a -s "-screen 0 1440x900x24" sh Packaging/visual-check.sh all
+pass       one `all` pass   when 2026-12-28T23:50:20Z   done 2026-12-28T23:59:18Z   newer none
+workspace  2e26449921b6aaca0e3746f06817adaf
+frames     36 = 31 state frames + 5 smoke steps, 1440x900, 8-bit RGBA PNG
+retry      i-cancel: the Cancel click did not repaint the window within 6 s on the
+           first attempt; the harness re-ran that one state from a fresh window once
+           and it succeeded (frame 397518255f4a8acc5674fe92d5528b07, the same picture
+           attempt 1 captured). Every other state was captured on the first try.
+
+state -> --preview (from preview_for() in visual-check.sh)
+----------------------------------------------------------
+  --preview empty    empty, i-suggestion
+  --preview chat     chat, narrow, 1024, wide1100, shrink, smoke, probe, i-theme,
+                     i-typed, i-send, i-copy, i-dock, i-export, i-new, i-saved, i-cancel
+  --preview guides   guides, guides-off, guides-dark
+  its own --preview  light, running, model, dark, settings, acp, error, repaired,
+                     attach, photo, busy, saved
+(`probe` is not a frame: three gestures measured in changed bytes before any capture.)
+
+frames in capture order (md5  name)
+-----------------------------------
+6c587ff4255826a4a8f8e4a1f9f47607  empty
+2138a85a524f0acb6b2afd45412231f5  chat
+2138a85a524f0acb6b2afd45412231f5  light
+9e5b11f37280e73150ab0252d6534ccc  running
+6a1dd889afb1608d5b16bad8b19f002f  model
+3f64f20a032bdca426b4d03390af95f5  guides
+0a6949fdc6315a17f7af8c39c03198fb  guides-off
+336d0efe2b8db1bf2b3ee0d67aa503f6  guides-dark
+75016598f4d1af7b00d34e28ae7dda39  dark
+a084a85d6e7a97321c09312c17a307ca  settings
+d624f294724f46bb81107686e72af2b0  acp
+c0ab64309f269e028f801ad888382c43  error
+27c6f6e58878008ce5a838a2d98d916c  repaired
+4b07819c7cb97fbd4264f23fb88c83b5  attach
+61191d9fbf7effc245c13588f4fc36c7  photo
+a25570d5c37fc1cfccbd2689c4f2dd14  busy
+577e81852e23b73f25cac049553b7c8d  saved
+1084bcce224dc1c29ff216db71470f1e  1024
+4226549a62e9777f0d7bcadf97bf7a93  wide1100
+a51fcdaed5c4fb8f73fb86dd46b33f4b  shrink
+eaed2114639a0f4622b8cd645cdafa0e  i-theme
+beca13d2263d9b917950e09e7704600e  i-typed
+23c831672ae84dc1e175c5145f406677  i-send
+909fc5e077b39569a8800d9c82a17cb7  i-suggestion
+2325c57f77fb92f2135abfacb70c7dd4  i-copy
+549874e69e0a7511f434a255484e54ad  i-dock
+a4cc3b85876e6318525bb9e7aa7a8e65  i-export
+9a58b8697e10486c3b1c7bbb8c01b695  i-new
+577e81852e23b73f25cac049553b7c8d  i-saved
+397518255f4a8acc5674fe92d5528b07  i-cancel
+ccaf98dc19655460fc47621d82a54621  narrow
+e6329c45c6e70f3fa9577da2e6002a15  smoke-1-typed
+5bbdbdc89a5f2f2c1827acb9630389f0  smoke-2-sent
+464f8cbd785820908b838760f8467946  smoke-3-reply
+b052acd9d83cf8f04dea8f9d63c028cf  smoke-4-settings
+6774e5a031d86793285ccdf7ac7510e2  smoke-5-saved
+
+notes
+-----
+* 36 frames came from one `all` pass on 2e264499…, with the single i-cancel retry
+  described above (it was not an uninterrupted run).
+* i-copy (2325c57f…) is the first real `Copied` frame this project has captured:
+  the Copy button is clicked at (511,293) and the acknowledgement is polled
+  (logged: "Copied on screen, 5 polls after the click (48 light px in 13x14+482+285)").
+  On earlier binaries the click landed at y 492 inside the code body, so the frame
+  was chat.png plus the 5 px scrollbar strip and no `Copied` ever appeared.
+* saved and i-saved are deliberately the same picture (the settings sheet just after
+  Save): both 577e8185…. The ack is a confirmation pill filled with accentSoft; the
+  probe reads its fill at (1056,746), luma 207 (logged: "Saved on screen, 6 polls
+  after the click (pill luma 207)").
+* chat = light (2138a85a… both): the default theme is light (docs/ux.md §17.1).
+* running, busy, i-send, i-copy and the smoke frames are animation-phase dependent
+  (spinner, 3-dot indicator, caret blink, scrollbar fade): i-send 23c83167… and
+  smoke-2-sent 5bbdbdc8… differed this pass, whereas they collided in the earlier
+  attempt on the same binary (d3299c17…). i-typed beca13d2… vs smoke-1-typed
+  e6329c45… differ only by caret blink phase.
+* shrink a51fcdae… vs wide1100 4226549a… (both frames of this pass): the same
+  layout reached two ways (a live resize down to 1100x760 vs a launch at that
+  size). They are the allow-listed `wide1100 shrink` class in `verify`, never
+  asserted byte-equal. On this pass the two frames differ by 17 px: the composer
+  caret's blink phase, one column x 156, y 698-714 (wide1100 (73,54,40) caret
+  painted, shrink (239,237,237) field flat). Earlier passes measured 25 px on the
+  breadcrumb hairline (row y 22, x 238-373) and 0 px, so the pair moves between
+  the caret phase and sub-pixel AA and must never be asserted equal.
+* Harness comment fix after the pass: two comment blocks in
+  Packaging/visual-check.sh (the `shrink` header note and the `wide1100 shrink`
+  class note in `verify`) were reworded to the attribution above. Comment-only,
+  no logic touched: the pass ran with harness md5
+  8fdf5a089225fe343ebf4d6329f5c39d (the `harness` line above) and the working
+  copy is now 8f3caa91baa5eb26ffcaa5c219c71788. `verify` was re-run on this set
+  after the edit: 36 frames, all distinct, rc 0.
+* The offline demo answers its own invitations (Sources/pangrupa/DemoSupport.swift):
+  a message containing `cube` draws a 30 mm cube (30.0 x 30.0 x 30.0 mm, 27 000 mm³,
+  12 triangles), `110` draws a 110 mm holder, anything else the seeded reply. So
+  i-send, smoke-2-sent, smoke-3-reply and smoke-5-saved differ from the 7c4aa548
+  baseline by design; repaired now lands at the bottom and shows the repaired note.
+* Provenance: every PNG in this folder is declared as a `frame` row in `.manifest`
+  with the md5 of the file on disk; `.hashes` holds the same table.

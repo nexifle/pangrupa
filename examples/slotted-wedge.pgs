@@ -1,0 +1,6 @@
+// Slotted wedge block: a 60 x 30 x 20 ramp with a 30 x 12 stadium slot cut
+// straight through it along Z.
+let block = Wedge(60, 30, 20)                                  // full height at -X, zero at +X
+let slot = extrude(Slot(30, 12), 40).translated(z: -20)        // z = -20..20, through the ramp
+
+let part = (block - slot).baseAtZ()

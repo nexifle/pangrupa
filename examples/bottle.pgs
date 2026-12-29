@@ -1,0 +1,12 @@
+// Bottle: a 48 mm body with a 28 mm neck, revolved from a profile drawn at
+// x >= 0. `revolve` turns the sketch about its local Y axis, so the profile is
+// placed on Plane.XZ (local x = world X, local y = world +Z) to make the bottle
+// stand upright. The second revolve is 2 mm smaller and overshoots the top so
+// the neck comes out open.
+let outerProfile = Polygon([[0, 0], [24, 0], [24, 42], [14, 56], [14, 70], [0, 70]]).on(Plane.XZ)
+let bottle = revolve(outerProfile, degrees: 360, segments: 64)
+
+let innerProfile = Polygon([[0, 4], [22, 4], [22, 42], [12, 56], [12, 72], [0, 72]]).on(Plane.XZ)
+let cavity = revolve(innerProfile, degrees: 360, segments: 64)
+
+let part = (bottle - cavity).baseAtZ()

@@ -1,0 +1,23 @@
+// Mounting plate 80 x 50 x 6 mm: four M6 clearance holes with counterbores
+// in the corners and a 24 mm central boss that stands 6 mm proud of the plate.
+let plate = Box(80, 50, 6)                      // z = -3..3
+
+let hole = Cylinder(3.2, 12, segments: 24)      // M6 clearance, 6 mm overshoot
+let seat = Cylinder(6, 4, segments: 24).translated(z: 2)   // counterbore, 3 mm deep from the top
+
+let holes = [
+    hole.translated(x: -32, y: -17),
+    hole.translated(x: 32, y: -17),
+    hole.translated(x: -32, y: 17),
+    hole.translated(x: 32, y: 17)
+]
+let seats = [
+    seat.translated(x: -32, y: -17),
+    seat.translated(x: 32, y: -17),
+    seat.translated(x: -32, y: 17),
+    seat.translated(x: 32, y: 17)
+]
+
+let boss = Cylinder(12, 9, segments: 32).translated(z: 4.5)  // z = 0..9, 6 mm proud of the plate
+
+let part = (plate - holes - seats + boss).baseAtZ()

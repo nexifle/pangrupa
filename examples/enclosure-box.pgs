@@ -1,0 +1,13 @@
+// Enclosure: a 60 x 40 x 25 mm box with 2.5 mm walls, a 3 mm floor and a 3 mm
+// lip standing around the opening (the lip is flush with the walls).
+let outer = Box(60, 40, 25)                     // z = -12.5..12.5
+let cavity = Box(55, 35, 30).translated(z: 5.5)  // floor 3 mm from the bottom, 5 mm overshoot at the top
+let shell = outer - cavity
+
+// The lip is a 2.5 mm wall ring that sits on the rim; its underside is exactly
+// coplanar with the shell's top face, which is the common CAD case.
+let lipOuter = Box(60, 40, 3).translated(z: 14)
+let lipInner = Box(55, 35, 6).translated(z: 14)
+let lip = lipOuter - lipInner
+
+let part = (shell + lip).baseAtZ()

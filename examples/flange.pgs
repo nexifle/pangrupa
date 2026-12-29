@@ -1,0 +1,14 @@
+// Pipe flange: an 80 mm disc, 10 mm thick, with a 28 mm bore and six 8 mm bolt
+// holes equally spaced on a 60 mm bolt circle.
+let disc = Cylinder(40, 10)                     // z = -5..5
+let bore = Cylinder(14, 14)                     // 28 mm bore, 2 mm overshoot each side
+
+// One bolt hole per 60 degrees of the bolt circle.
+func bolt(index) {
+    let angle = radians(index * 60)
+    return Cylinder(4, 14, segments: 24).translated(x: 30 * cos(angle), y: 30 * sin(angle))
+}
+
+let bolts = [bolt(0), bolt(1), bolt(2), bolt(3), bolt(4), bolt(5)]
+
+let part = (disc - bore - bolts).baseAtZ()
