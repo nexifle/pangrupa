@@ -15,7 +15,7 @@ private final class WindowsTray {
 
     func run() throws {
         let module = GetModuleHandleW(nil)
-        try "Pangrupa.Local.Tray".withCString(encodedAs: UTF16.self) { name in
+        try "\(PangrupaProduct.bundleID).Tray".withCString(encodedAs: UTF16.self) { name in
             var type = WNDCLASSW()
             type.hInstance = module
             type.lpszClassName = name
@@ -52,7 +52,7 @@ private final class WindowsTray {
             icon.hIcon = image
             withUnsafeMutableBytes(of: &icon.szTip) { bytes in
                 let units = bytes.bindMemory(to: WCHAR.self)
-                for (i, unit) in "Pangrupa Local".utf16.enumerated() { units[i] = unit }
+                for (i, unit) in PangrupaProduct.name.utf16.enumerated() { units[i] = unit }
             }
             guard Shell_NotifyIconW(DWORD(NIM_ADD), &icon) else { throw Failure.missing }
             defer { Shell_NotifyIconW(DWORD(NIM_DELETE), &icon) }

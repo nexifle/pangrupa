@@ -18,7 +18,7 @@ automatic repair pipeline, append-only journal storage pattern, STL
 reverse-engineering flow, and prompt skill layout were based on and adapted
 from mnft. Pangrupa is a separate Swift implementation with its own scripting
 language (.pgs), geometry layer, in-process Manifold CSG integration, and
-a browser-based interface for Pangrupa Web and Pangrupa Local.
+a browser-based interface for both web and installed versions of Pangrupa.
 
 ================================================================================
 Bundled Third-Party Components

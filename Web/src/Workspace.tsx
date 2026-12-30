@@ -872,7 +872,7 @@ function Chat({
     try {
       if (!native && Array.from(incoming).some((file) => /\.stl$/i.test(file.name)))
         throw new Error(
-          'Use Pangrupa Local to attach an STL file. Web accepts PNG, JPEG and WebP images.',
+          'Use the Pangrupa app to attach an STL file. Web accepts PNG, JPEG and WebP images.',
         )
       conversation.appendFiles(incoming, maxSTL)
       setFileError('')

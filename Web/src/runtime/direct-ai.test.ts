@@ -277,7 +277,7 @@ it('extracts the completed Responses payload when the server omits text deltas',
 it('never repeats requests or exposes untrusted errors, response fragments or credentials', async () => {
   const cases: [Response, RegExp][] = [
     [new Response(key, { status: 401 }), /HTTP 401.*API key/],
-    [new Response(key, { status: 403 }), /HTTP 403.*Local/],
+    [new Response(key, { status: 403 }), /HTTP 403.*Pangrupa app/],
     [new Response(key), /invalid/],
     [Response.json({ error: { message: key } }), /rejected/],
     [new Response(events({ type: 'error', message: key }), sse), /rejected/],
@@ -297,7 +297,7 @@ it('never repeats requests or exposes untrusted errors, response fragments or cr
   }
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError(key)))
   const blocked = generate(options())
-  await expect(blocked).rejects.toThrow(/CORS.*local network.*Pangrupa Local/)
+  await expect(blocked).rejects.toThrow(/CORS.*local network.*the Pangrupa app/)
   await expect(blocked).rejects.not.toThrow(key)
   expect(fetch).toHaveBeenCalledOnce()
 })

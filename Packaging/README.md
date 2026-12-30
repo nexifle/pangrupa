@@ -59,7 +59,7 @@ check that the icon disappears and the port closes. Repeat on Xfce/X11, checking
 both primary click and the right-click menu.
 
 On macOS the shell build creates `Pangrupa-Local-trial-macos-<arch>.zip`.
-Extract `Pangrupa Local.app` and run `Contents/MacOS/pangrupa` for the CLI.
+Extract `Pangrupa.app` and run `Contents/MacOS/pangrupa` for the CLI.
 The bundle is ad hoc signed, **not** Developer ID signed or notarized.
 
 On Windows, use PowerShell 7 and `./Packaging/windows/build-local.ps1`.

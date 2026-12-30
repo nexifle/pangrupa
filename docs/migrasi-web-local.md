@@ -290,7 +290,7 @@ Anda bisa berpindah tab penyedia tanpa kehilangan isian. Setiap penyedia memilik
 
 Deretan titik di kolom **API key** menandakan bahwa kunci sudah tersedia. Jumlah titik tidak menunjukkan panjang kunci. Untuk mengganti kunci, langsung ketik atau tempel kunci baru. Jika Anda mengosongkan kolom sebelum menyimpan, Web tetap memakai kunci lama. Pilih **Remove key** lalu **Save** untuk menghapusnya.
 
-Saat Anda mengirim pesan, peramban menghubungi penyedia pilihan Anda secara langsung. Penyedia dapat menerima riwayat percakapan, skrip, teks referensi, dan gambar. Jika peramban memblokir koneksi, periksa alamat API, kebijakan CORS penyedia, dan izin jaringan lokal. Web tidak meneruskan pesan ke layanan lain. Gunakan Pangrupa Local (B) jika penyedia menolak akses dari peramban atau jika Anda memerlukan agen ACP atau lampiran STL. Web tetap bisa mengekspor model ke STL.
+Saat Anda mengirim pesan, peramban menghubungi penyedia pilihan Anda secara langsung. Penyedia dapat menerima riwayat percakapan, skrip, teks referensi, dan gambar. Jika peramban memblokir koneksi, periksa alamat API, kebijakan CORS penyedia, dan izin jaringan lokal. Web tidak meneruskan pesan ke layanan lain. Gunakan aplikasi Pangrupa (B) jika penyedia menolak akses dari peramban atau jika Anda memerlukan agen ACP atau lampiran STL. Web tetap bisa mengekspor model ke STL.
 
 ### 5.2. Menyimpan kunci dan memindahkan proyek
 

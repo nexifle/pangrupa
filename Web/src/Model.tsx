@@ -220,7 +220,7 @@ export function ModelPanel({
                 <Emblem />
                 <h2 className="text-heading font-bold">Modeling script</h2>
                 <p className="max-w-xs text-ui text-muted-foreground">
-                  Edit and save scripts in this browser. Open Pangrupa Local to build, preview and
+                  Edit and save scripts in this browser. Open the Pangrupa app to build, preview and
                   export models.
                 </p>
                 <button className="primary" onClick={editScript}>

@@ -512,7 +512,7 @@ web(
         await address.fill(endpoint.replace('/v1', '/blocked'))
         await input.fill(key)
         await button(page, 'Fetch models').click()
-        await expect(sheet.getByRole('alert')).toContainText(/CORS.*Pangrupa Local/)
+        await expect(sheet.getByRole('alert')).toContainText(/CORS.*the Pangrupa app/)
         await capture(page, 'cors')
         // WebKit can deliver the GET before rejecting its response. No prompt may follow.
         expect(requests).toEqual(requests.length ? ['GET /blocked/models'] : [])
@@ -683,7 +683,7 @@ web(
         await page
           .getByLabel('Attachments')
           .setInputFiles({ name: 'sample.stl', mimeType: 'model/stl', buffer: Buffer.from('test') })
-        await expect(page.getByRole('alert')).toContainText('Pangrupa Local')
+        await expect(page.getByRole('alert')).toContainText('the Pangrupa app')
         await page.getByLabel('Attachments').setInputFiles({
           name: 'sample.png',
           mimeType: 'image/png',

@@ -21,7 +21,7 @@ public enum PangrupaProduct {
     /// Release version.
     public static let version = "0.1.0"
     /// Reverse-DNS identifier (macOS bundle id, Linux app id, Windows AppUserModelID).
-    public static let bundleID = "dev.pangrupa.Pangrupa"
+    public static let bundleID = "com.nexifle.pangrupa"
     /// Executable name inside every bundle.
     public static let executableName = "pangrupa"
     /// Headless CLI executable name.

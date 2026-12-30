@@ -128,14 +128,14 @@ jobs:
           mkdir -p "$dir"
           tar -xzf "${{ steps.trial.outputs.file }}" -C "$dir"
           XDG_DATA_HOME="$dir/share" "$dir/local/install-local.sh"
-          desktop-file-validate "$dir/share/applications/dev.pangrupa.Local.desktop"
+          desktop-file-validate "$dir/share/applications/com.nexifle.pangrupa.desktop"
           node Packaging/check-local.mjs "$dir/local/bin/pangrupa"
       - name: Exercise the extracted app, CLI and browser
         if: runner.os == 'macOS'
         run: |
           dir="$RUNNER_TEMP/Local check"
           ditto -x -k "${{ steps.trial.outputs.file }}" "$dir"
-          app="$dir/Pangrupa Local.app"
+          app="$dir/Pangrupa.app"
           codesign --verify --strict "$app"
           node Packaging/check-local.mjs "$app/Contents/MacOS/pangrupa"
       - name: Exercise the Windows ZIP, shortcut, CLI and browser
@@ -144,7 +144,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'Local check'
           Expand-Archive -LiteralPath '${{ steps.trial.outputs.file }}' -DestinationPath $dir
           & "$dir/local/install-local.ps1" -Programs "$dir/Programs"
-          $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$dir/Programs/Pangrupa Local.lnk")
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$dir/Programs/Pangrupa.lnk")
           if ($link.TargetPath -ne (Resolve-Path "$dir/local/pangrupa.exe").Path) { throw 'Bad shortcut target' }
           node Packaging/check-local.mjs "$dir/local/pangrupa.exe"
       - name: All Local test targets

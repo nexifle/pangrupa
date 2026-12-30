@@ -87,9 +87,9 @@ private struct AppIndicator {
         let title: @convention(c) (Pointer, UnsafePointer<CChar>) -> Void = try symbol(library, "app_indicator_set_title")
         let setMenu: @convention(c) (Pointer, Pointer) -> Void = try symbol(library, "app_indicator_set_menu")
         status = try symbol(library, "app_indicator_set_status")
-        guard let icon = create("pangrupa-local", png, 0) else { throw Failure.missing } // ApplicationStatus
+        guard let icon = create(PangrupaProduct.bundleID, png, 0) else { throw Failure.missing } // ApplicationStatus
         self.icon = icon
-        title(icon, "Pangrupa Local")
+        title(icon, PangrupaProduct.name)
         setMenu(icon, menu)
         status(icon, 1) // Active
     }
@@ -151,7 +151,7 @@ private extension Tray {
         if x11 {
             let statusIcon = makeIcon(png.path)
             icon = statusIcon
-            tooltip(statusIcon, "Pangrupa Local")
+            tooltip(statusIcon, "Pangrupa")
             _ = connect(statusIcon, "activate", unsafeBitCast(open, to: Pointer.self), data, nil, 0)
             _ = connect(statusIcon, "popup-menu", unsafeBitCast(popup, to: Pointer.self), Unmanaged.passUnretained(context).toOpaque(), nil, 0)
         } else {
@@ -216,7 +216,7 @@ import AppKit
         let image = NSImage(data: BundleAssets.iconPNG(pixels: 36))
         image?.size = NSSize(width: 18, height: 18)
         button.image = image
-        button.toolTip = "Pangrupa Local"
+        button.toolTip = "Pangrupa"
         button.target = self
         button.action = #selector(click)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])

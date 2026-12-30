@@ -6,7 +6,7 @@ import { defaultLimits, endpointValid, providers, type Configuration } from './i
 export class ProviderError extends Error {}
 const invalid = 'Incomplete or invalid provider response.'
 const unreachable =
-  'Could not reach the provider. Check the API URL, CORS and local network permissions, or use Pangrupa Local.'
+  'Could not reach the provider. Check the API URL, CORS and local network permissions, or use the Pangrupa app.'
 const maxBytes = 8 << 20
 
 export function parsePayload(text: string) {
@@ -130,7 +130,7 @@ export async function providerRequest(
       const status = `Provider returned HTTP ${response.status}.`
       if (response.status === 401 || response.status === 403)
         throw new ProviderError(
-          `${status} Check your API key and access permissions. If browser access is blocked, use Pangrupa Local.`,
+          `${status} Check your API key and access permissions. If browser access is blocked, use the Pangrupa app.`,
         )
       throw new ProviderError(status)
     }

@@ -38,7 +38,7 @@ for (const [label, test] of [
     await expect(selected).toContainText('NOTICE')
     const notice = await readFile('../NOTICE', 'utf8')
     await expect(text).toHaveText(notice)
-    await expect(text).toContainText('Pangrupa Web and Pangrupa Local')
+    await expect(text).toContainText('both web and installed versions of Pangrupa')
     await expect(text).not.toContainText(/desktop|SwiftCrossUI|GTK/i)
     await capture('notice')
     await page.keyboard.press('ArrowDown')

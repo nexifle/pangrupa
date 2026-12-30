@@ -4,14 +4,14 @@
 set -eu
 package=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 test -x "$package/bin/pangrupa"
-app=$HOME/Applications/Pangrupa\ Local.app
+app=$HOME/Applications/Pangrupa.app
 mkdir -p "$app/Contents/MacOS"
 ln -sfn "$package/bin/pangrupa" "$app/Contents/MacOS/pangrupa"
 cat > "$app/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>dev.pangrupa.Local</string>
-  <key>CFBundleName</key><string>Pangrupa Local</string>
+  <key>CFBundleIdentifier</key><string>com.nexifle.pangrupa</string>
+  <key>CFBundleName</key><string>Pangrupa</string>
   <key>CFBundleExecutable</key><string>pangrupa</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSUIElement</key><true/>

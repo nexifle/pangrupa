@@ -317,7 +317,7 @@ for (const [name, run] of [
       await message.press('Enter')
       await expect(page.getByLabel('API key')).toBeVisible()
       await expect(page.getByRole('button', { name: 'ACP' })).toHaveCount(0)
-      await expect(page.getByRole('dialog')).toContainText('Pangrupa Local for agents')
+      await expect(page.getByRole('dialog')).toContainText('the Pangrupa app for agents')
       await page.keyboard.press('Escape')
       await expect(message).toHaveValue('Add a handle')
       expect(unexpected).toEqual([])

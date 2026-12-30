@@ -202,7 +202,7 @@ export function webTurns(projects: TurnStore, active: () => Session): { jobs: Jo
       let total = 0
       for (const { mime, data } of attachments) {
         if (!['image/png', 'image/jpeg', 'image/webp'].includes(mime))
-          throw new Error('Use Pangrupa Local for STL attachments.')
+          throw new Error('Use the Pangrupa app for STL attachments.')
         const size = atob(data).length
         total += size
         if (!size || size > 4 << 20 || total > 8 << 20)

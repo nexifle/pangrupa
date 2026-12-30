@@ -152,7 +152,7 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
           <Dialog.Backdrop className="sheet-backdrop fixed inset-0 z-40 bg-overlay" />
           <Dialog.Popup className="sheet h-fit p-5">
             <Dialog.Title className="text-heading font-bold">
-              Pangrupa Local is shutting down
+              Pangrupa is shutting down
             </Dialog.Title>
             <Dialog.Description className="mt-2">
               You can close this tab. Launch Pangrupa to open a new session.
@@ -759,8 +759,8 @@ export function ProviderForm({
             <h2 className="label">Provider</h2>
             {vault && (
               <p className="text-ui text-muted-foreground">
-                Web sends chat, scripts, text references and images directly to your API. Use
-                Pangrupa Local for agents or providers that block browsers.
+                Web sends chat, scripts, text references and images directly to your API. Use the
+                Pangrupa app for agents or providers that block browsers.
               </p>
             )}
             <div className="flex rounded-lg bg-track p-1">
@@ -1129,7 +1129,7 @@ export function ProviderForm({
               <p className="col-span-full text-muted-foreground">
                 {localKeys
                   ? `Effective STL limit: ${Math.min(value.limits.maxSTLMB || 20, 20)} MiB (Local cap: 20 MiB).`
-                  : 'Use Pangrupa Local for STL attachments.'}
+                  : 'Use the Pangrupa app for STL attachments.'}
               </p>
             </div>
             {initial.dataPath && initial.configPath && (
@@ -1151,7 +1151,7 @@ export function ProviderForm({
             onClick={() => {
               if (
                 confirm(
-                  'Quit Pangrupa Local? This stops the server for all tabs, cancels active jobs and discards unsaved settings.',
+                  'Quit Pangrupa? This stops the server for all tabs, cancels active jobs and discards unsaved settings.',
                 )
               )
                 void run(async () => {

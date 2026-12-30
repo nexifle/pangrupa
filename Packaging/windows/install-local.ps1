@@ -10,9 +10,9 @@ if (-not (Test-Path -LiteralPath $aliasPath)) {
     throw 'A different pangrupa-cli.exe already exists. Extract into an empty directory.'
 }
 New-Item -ItemType Directory -Path $Programs -Force | Out-Null
-$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $Programs 'Pangrupa Local.lnk'))
+$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $Programs 'Pangrupa.lnk'))
 $shortcut.TargetPath = $app
 $shortcut.WorkingDirectory = $PSScriptRoot
 $shortcut.WindowStyle = 7
 $shortcut.Save()
-Write-Host "Created Pangrupa Local shortcut in $Programs"
+Write-Host "Created Pangrupa shortcut in $Programs"

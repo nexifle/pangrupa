@@ -43,7 +43,7 @@ for (const [label, test, native] of [
     } else {
       await expect(sheet).not.toContainText('settings.json')
       await expect(sheet.getByLabel('STL limit (MiB)')).toHaveCount(0)
-      await expect(sheet).toContainText('Pangrupa Local for STL attachments')
+      await expect(sheet).toContainText('the Pangrupa app for STL attachments')
       await expect(sheet.getByRole('button', { name: 'Quit' })).toHaveCount(0)
       await expect(sheet.getByRole('button', { name: 'ACP' })).toHaveCount(0)
     }
@@ -150,7 +150,7 @@ local(
     await expect(button).toBeVisible()
     page.once('dialog', (dialog) => dialog.accept())
     await button.click()
-    await expect(page.getByText('Pangrupa Local is shutting down')).toBeVisible()
+    await expect(page.getByText('Pangrupa is shutting down')).toBeVisible()
     await expect
       .poll(async () =>
         page.request.get(new URL(page.url()).origin, { timeout: 500 }).then(
