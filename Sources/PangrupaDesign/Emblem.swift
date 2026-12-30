@@ -44,6 +44,55 @@ public enum Emblem {
         )
     }
 
+    /// A bare, transparent-background monochrome glyph for OS system trays and
+    /// menu bars, using the simplified 3-face small-size cut scaled up slightly
+    /// so it matches native tray icon weight.
+    ///
+    /// - Parameters:
+    ///   - pixels: Output edge length in pixels.
+    ///   - lightGlyph: `true` for dark panels (`#F0F0F0`), `false` for light
+    ///     panels and macOS template images (`#1E1E1E`).
+    public static func trayImage(pixels: Int, lightGlyph: Bool) -> RGBAImage {
+        let out = max(8, pixels)
+        let factor = max(1, min(supersample, maxWorkingEdge / out))
+        let inner = out * factor
+        var canvas = EmblemCanvas(width: inner, height: inner)
+        let s = Double(inner)
+        let trayScale = 0.88
+        let glyphColor = lightGlyph
+            ? RGBA(r: 240.0 / 255.0, g: 240.0 / 255.0, b: 240.0 / 255.0, a: 1.0)
+            : RGBA(r: 30.0 / 255.0, g: 30.0 / 255.0, b: 30.0 / 255.0, a: 1.0)
+
+        func map(_ points: [(Double, Double)]) -> [(Double, Double)] {
+            points.map { (x, y) in
+                let px = (0.50 + (x - 128.0) / 256.0 * trayScale) * s
+                let py = (opticalCenterY + (y - 128.0) / 256.0 * trayScale) * s
+                return (px, py)
+            }
+        }
+
+        // Simplified 3-face small-size cut (`pangrupa-symbol-small*.svg`).
+        let pOuter: [(Double, Double)] = [
+            (96.4, 184.7), (130.8, 204.6), (130.8, 126.5),
+            (202.8, 168.1), (202.8, 84.9), (96.4, 23.5),
+        ]
+        let pHole: [(Double, Double)] = [
+            (129.1, 103.1), (172.3, 128.1), (172.3, 91.0), (129.1, 66.0),
+        ]
+        let leftWall: [(Double, Double)] = [
+            (81.4, 176.1), (53.2, 192.4), (53.2, 48.4), (81.4, 32.1),
+        ]
+        let stemBase: [(Double, Double)] = [
+            (81.4, 193.4), (115.8, 213.2), (87.5, 229.5), (53.2, 209.7),
+        ]
+
+        canvas.fillPolygons([map(pOuter), map(pHole)], color: glyphColor)
+        canvas.fillPolygon(map(leftWall), color: glyphColor)
+        canvas.fillPolygon(map(stemBase), color: glyphColor)
+
+        return canvas.downsample(factor: factor, output: out)
+    }
+
     /// The corner radius of the tile as a fraction of the emblem's edge.
     public static let cornerFraction = 0.26
     /// The supersampling factor used while drawing.

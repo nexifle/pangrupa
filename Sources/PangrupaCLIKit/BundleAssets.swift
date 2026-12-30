@@ -71,6 +71,11 @@ public enum BundleAssets {
         iconImage(pixels: pixels).pngData()
     }
 
+    /// The PNG bytes of the bare, transparent-background monochrome tray glyph.
+    public static func trayIconPNG(pixels: Int, lightGlyph: Bool) -> Data {
+        Emblem.trayImage(pixels: max(8, pixels), lightGlyph: lightGlyph).pngData()
+    }
+
     /// The plain set: `16.png` … `512.png` (AppImage, AppDir, `.deb`, `.ico`).
     public static func iconSet() -> [IconFile] {
         iconSizes.map { size in

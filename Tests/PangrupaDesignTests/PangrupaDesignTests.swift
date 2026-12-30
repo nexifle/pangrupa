@@ -1142,6 +1142,36 @@ final class EmblemTests: XCTestCase {
             XCTAssertTrue(image.pixels.contains { $0 != 0 })
         }
     }
+
+    func testTrayImageIsBareMonochromeAndThemeAware() {
+        let light = Emblem.trayImage(pixels: 48, lightGlyph: true)
+        let dark = Emblem.trayImage(pixels: 48, lightGlyph: false)
+        for image in [light, dark] {
+            XCTAssertEqual(image.width, 48)
+            XCTAssertEqual(image.height, 48)
+            func alpha(_ x: Int, _ y: Int) -> UInt8 {
+                image.pixels[(y * image.width + x) * 4 + 3]
+            }
+            // No rounded tile: corners and outer edge midpoints stay transparent.
+            for (x, y) in [(0, 0), (47, 0), (0, 47), (47, 47), (24, 0), (24, 47), (0, 24), (47, 24)] {
+                XCTAssertEqual(alpha(x, y), 0, "(\(x),\(y)) must be transparent for bare tray glyph")
+            }
+        }
+        func sampleRGB(_ image: RGBAImage) -> (UInt8, UInt8, UInt8)? {
+            for i in stride(from: 0, to: image.pixels.count, by: 4) {
+                if image.pixels[i + 3] == 255 {
+                    return (image.pixels[i], image.pixels[i + 1], image.pixels[i + 2])
+                }
+            }
+            return nil
+        }
+        let lightRGB = sampleRGB(light)
+        let darkRGB = sampleRGB(dark)
+        XCTAssertNotNil(lightRGB)
+        XCTAssertNotNil(darkRGB)
+        XCTAssertGreaterThan(Int(lightRGB!.0), 200)
+        XCTAssertLessThan(Int(darkRGB!.0), 60)
+    }
 }
 
 final class FontBundleTests: XCTestCase {

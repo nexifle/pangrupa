@@ -9,9 +9,31 @@ private final class WindowsTray {
     let tray: Tray
     let taskbarCreated = "TaskbarCreated".withCString(encodedAs: UTF16.self) { RegisterWindowMessageW($0) }
     var icon = NOTIFYICONDATAW()
+    var currentIcon: HICON?
+    var lightTaskbar = false
     static let callback = UINT(WM_APP) + 1
 
     init(_ tray: Tray) { self.tray = tray }
+
+    private static func systemUsesLightTaskbar() -> Bool {
+        var value: DWORD = 0
+        var size = DWORD(MemoryLayout<DWORD>.size)
+        let status = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize".withCString(encodedAs: UTF16.self) { subKey in
+            "SystemUsesLightTheme".withCString(encodedAs: UTF16.self) { valueName in
+                RegGetValueW(HKEY_CURRENT_USER, subKey, valueName, DWORD(RRF_RT_REG_DWORD), nil, &value, &size)
+            }
+        }
+        return status == ERROR_SUCCESS && value != 0
+    }
+
+    private static func createIcon(lightTaskbar: Bool) throws -> HICON {
+        // Vista and later accept PNG as an RT_ICON image, without an ICO directory.
+        var png = Array(BundleAssets.trayIconPNG(pixels: 32, lightGlyph: !lightTaskbar))
+        guard let image = png.withUnsafeMutableBufferPointer({
+            CreateIconFromResourceEx($0.baseAddress, DWORD($0.count), true, 0x00030000, 0, 0, 0)
+        }) else { throw Failure.missing }
+        return image
+    }
 
     func run() throws {
         let module = GetModuleHandleW(nil)
@@ -37,13 +59,13 @@ private final class WindowsTray {
             guard GetWindowLongPtrW(window, GWLP_USERDATA) == address else { throw Failure.missing }
             defer { SetWindowLongPtrW(window, GWLP_USERDATA, 0) }
 
-            // Vista and later accept PNG as an RT_ICON image, without an ICO directory.
-            var png = Array(BundleAssets.iconPNG(pixels: 32))
-            let image = png.withUnsafeMutableBufferPointer {
-                CreateIconFromResourceEx($0.baseAddress, DWORD($0.count), true, 0x00030000, 0, 0, 0)
+            lightTaskbar = Self.systemUsesLightTaskbar()
+            let image = try Self.createIcon(lightTaskbar: lightTaskbar)
+            currentIcon = image
+            defer {
+                if let currentIcon { DestroyIcon(currentIcon) }
+                currentIcon = nil
             }
-            guard let image else { throw Failure.missing }
-            defer { DestroyIcon(image) }
             icon.cbSize = DWORD(MemoryLayout<NOTIFYICONDATAW>.size)
             icon.hWnd = window
             icon.uID = 1
@@ -80,6 +102,16 @@ private final class WindowsTray {
         } else if message == WM_COMMAND {
             if id == 1 { tray.open() }
             if id == 2 { tray.quit() }
+        } else if message == WM_SETTINGCHANGE {
+            let nowLight = Self.systemUsesLightTaskbar()
+            if nowLight != lightTaskbar, let next = try? Self.createIcon(lightTaskbar: nowLight) {
+                let old = currentIcon
+                currentIcon = next
+                lightTaskbar = nowLight
+                icon.hIcon = next
+                _ = Shell_NotifyIconW(DWORD(NIM_MODIFY), &icon)
+                if let old { DestroyIcon(old) }
+            }
         } else if message == WM_CLOSE {
             tray.quit()
         } else if message == WM_TIMER && !tray.running {

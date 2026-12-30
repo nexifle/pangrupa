@@ -429,6 +429,18 @@ final class BundleAssetTests: XCTestCase {
         }
     }
 
+    func testTrayIconPNGDecodesWithTransparentBackground() {
+        for lightGlyph in [true, false] {
+            guard let image = PNGDecode.decode(BundleAssets.trayIconPNG(pixels: 48, lightGlyph: lightGlyph)) else {
+                return XCTFail("tray icon PNG (lightGlyph=\(lightGlyph)) did not decode")
+            }
+            XCTAssertEqual(image.width, 48)
+            XCTAssertEqual(image.height, 48)
+            XCTAssertEqual(image.pixel(x: 0, y: 0)?.a, 0)
+            XCTAssertEqual(image.pixel(x: 24, y: 0)?.a, 0)
+        }
+    }
+
     func testAppIconSetUsesIconutilNames() {
         let files = BundleAssets.appIconSet()
         XCTAssertEqual(

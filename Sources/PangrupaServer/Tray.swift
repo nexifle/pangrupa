@@ -79,6 +79,8 @@ private func symbol<T>(_ library: Pointer, _ name: String) throws -> T {
 private struct AppIndicator {
     let icon: Pointer
     let status: @convention(c) (Pointer, Int32) -> Void
+    private let setIconFull: (@convention(c) (Pointer, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void)?
+    private let setIconLegacy: (@convention(c) (Pointer, UnsafePointer<CChar>) -> Void)?
 
     init(menu: Pointer, png: String) throws {
         guard let library = dlopen("libayatana-appindicator3.so.1", RTLD_NOW | RTLD_LOCAL)
@@ -87,12 +89,33 @@ private struct AppIndicator {
         let title: @convention(c) (Pointer, UnsafePointer<CChar>) -> Void = try symbol(library, "app_indicator_set_title")
         let setMenu: @convention(c) (Pointer, Pointer) -> Void = try symbol(library, "app_indicator_set_menu")
         status = try symbol(library, "app_indicator_set_status")
+        setIconFull = dlsym(library, "app_indicator_set_icon_full").map {
+            unsafeBitCast($0, to: (@convention(c) (Pointer, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void).self)
+        }
+        setIconLegacy = dlsym(library, "app_indicator_set_icon").map {
+            unsafeBitCast($0, to: (@convention(c) (Pointer, UnsafePointer<CChar>) -> Void).self)
+        }
         guard let icon = create(PangrupaProduct.bundleID, png, 0) else { throw Failure.missing } // ApplicationStatus
         self.icon = icon
         title(icon, PangrupaProduct.name)
         setMenu(icon, menu)
         status(icon, 1) // Active
     }
+
+    func setIcon(_ png: String) {
+        if let setIconFull {
+            setIconFull(icon, png, PangrupaProduct.name)
+        } else {
+            setIconLegacy?(icon, png)
+        }
+    }
+}
+
+private struct GdkRGBA {
+    var r: Double = 0
+    var g: Double = 0
+    var b: Double = 0
+    var a: Double = 0
 }
 private final class GTKMenu {
     let menu: Pointer
@@ -116,6 +139,15 @@ private extension Tray {
         let initialize: @convention(c) (Pointer?, Pointer?) -> Int32 = try symbol(library, "gtk_init_check")
         guard initialize(nil, nil) != 0 else { throw Failure.missing }
         let makeIcon: @convention(c) (UnsafePointer<CChar>) -> Pointer = try symbol(library, "gtk_status_icon_new_from_file")
+        let setStatusIconFile: (@convention(c) (Pointer, UnsafePointer<CChar>) -> Void)? = dlsym(library, "gtk_status_icon_set_from_file").map {
+            unsafeBitCast($0, to: (@convention(c) (Pointer, UnsafePointer<CChar>) -> Void).self)
+        }
+        let getStyleContext: (@convention(c) (Pointer) -> Pointer?)? = dlsym(library, "gtk_widget_get_style_context").map {
+            unsafeBitCast($0, to: (@convention(c) (Pointer) -> Pointer?).self)
+        }
+        let lookupColor: (@convention(c) (Pointer, UnsafePointer<CChar>, Pointer) -> Int32)? = dlsym(library, "gtk_style_context_lookup_color").map {
+            unsafeBitCast($0, to: (@convention(c) (Pointer, UnsafePointer<CChar>, Pointer) -> Int32).self)
+        }
         let tooltip: @convention(c) (Pointer, UnsafePointer<CChar>) -> Void = try symbol(library, "gtk_status_icon_set_tooltip_text")
         let embedded: @convention(c) (Pointer) -> Int32 = try symbol(library, "gtk_status_icon_is_embedded")
         let makeMenu: @convention(c) () -> Pointer = try symbol(library, "gtk_menu_new")
@@ -127,11 +159,35 @@ private extension Tray {
         let main: @convention(c) () -> Void = try symbol(library, "gtk_main")
         let exitLoop: @convention(c) () -> Void = try symbol(library, "gtk_main_quit")
         let hide: @convention(c) (Pointer, Int32) -> Void = try symbol(library, "gtk_status_icon_set_visible")
-        let png = directory.appendingPathComponent("tray.png")
-        try BundleAssets.iconPNG(pixels: 32).write(to: png, options: .atomic)
+        let lightPNG = directory.appendingPathComponent("tray-light.png")
+        let darkPNG = directory.appendingPathComponent("tray-dark.png")
+        try BundleAssets.trayIconPNG(pixels: 48, lightGlyph: true).write(to: lightPNG, options: .atomic)
+        try BundleAssets.trayIconPNG(pixels: 48, lightGlyph: false).write(to: darkPNG, options: .atomic)
         let context = GTKMenu(menu: makeMenu(), popup: try symbol(library, "gtk_menu_popup"), position: try symbol(library, "gtk_status_icon_position_menu"))
         _ = sink(context.menu)
         defer { destroy(context.menu); unref(context.menu) }
+        let detectDarkTheme: () -> Bool = {
+            if let style = getStyleContext?(context.menu), let lookupColor {
+                var color = GdkRGBA()
+                let hasBG = withUnsafeMutablePointer(to: &color) {
+                    lookupColor(style, "theme_bg_color", UnsafeMutableRawPointer($0))
+                }
+                if hasBG != 0 {
+                    let luminance = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+                    return luminance < 0.5
+                }
+                let hasFG = withUnsafeMutablePointer(to: &color) {
+                    lookupColor(style, "theme_fg_color", UnsafeMutableRawPointer($0))
+                }
+                if hasFG != 0 {
+                    let luminance = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+                    return luminance >= 0.5
+                }
+            }
+            return true
+        }
+        var useLightGlyph = detectDarkTheme()
+        let initialPNG = (useLightGlyph ? lightPNG : darkPNG).path
         let data = Unmanaged.passUnretained(self).toOpaque()
         let open: Action = { _, pointer in Unmanaged<Tray>.fromOpaque(pointer).takeUnretainedValue().open() }
         let quit: Action = { _, pointer in Unmanaged<Tray>.fromOpaque(pointer).takeUnretainedValue().quit() }
@@ -149,20 +205,35 @@ private extension Tray {
         var icon: Pointer?
         let x11 = String(cString: typeName(display())) == "GdkX11Display"
         if x11 {
-            let statusIcon = makeIcon(png.path)
+            let statusIcon = makeIcon(initialPNG)
             icon = statusIcon
             tooltip(statusIcon, "Pangrupa")
             _ = connect(statusIcon, "activate", unsafeBitCast(open, to: Pointer.self), data, nil, 0)
             _ = connect(statusIcon, "popup-menu", unsafeBitCast(popup, to: Pointer.self), Unmanaged.passUnretained(context).toOpaque(), nil, 0)
         } else {
-            indicator = try AppIndicator(menu: context.menu, png: png.path)
+            indicator = try AppIndicator(menu: context.menu, png: initialPNG)
         }
-        let watch = GTKWatch(tray: self, exit: exitLoop) {
-            // Prefer primary activation on X11. Only switch if no panel took the icon.
-            guard let icon, embedded(icon) == 0 else { return }
-            indicator = try? AppIndicator(menu: context.menu, png: png.path)
-            if indicator != nil { hide(icon, 0) } else { self.unavailable() }
-        }
+        let watch = GTKWatch(
+            tray: self,
+            exit: exitLoop,
+            checkEmbedding: {
+                // Prefer primary activation on X11. Only switch if no panel took the icon.
+                guard let icon, embedded(icon) == 0 else { return }
+                indicator = try? AppIndicator(menu: context.menu, png: (useLightGlyph ? lightPNG : darkPNG).path)
+                if indicator != nil { hide(icon, 0) } else { self.unavailable() }
+            },
+            checkTheme: {
+                let nextLightGlyph = detectDarkTheme()
+                guard nextLightGlyph != useLightGlyph else { return }
+                useLightGlyph = nextLightGlyph
+                let path = (useLightGlyph ? lightPNG : darkPNG).path
+                if let indicator {
+                    indicator.setIcon(path)
+                } else if let icon {
+                    setStatusIconFile?(icon, path)
+                }
+            }
+        )
         _ = timeout(150, { pointer in Unmanaged<GTKWatch>.fromOpaque(pointer).takeUnretainedValue().tick() }, Unmanaged.passUnretained(watch).toOpaque())
         withExtendedLifetime(watch) {
             main()
@@ -175,17 +246,19 @@ private extension Tray {
 private final class GTKWatch {
     let tray: Tray
     let checkEmbedding: () -> Void
+    let checkTheme: () -> Void
     let exit: @convention(c) () -> Void
     var ticks = 0
 
-    init(tray: Tray, exit: @escaping @convention(c) () -> Void, checkEmbedding: @escaping () -> Void) {
-        self.tray = tray; self.exit = exit; self.checkEmbedding = checkEmbedding
+    init(tray: Tray, exit: @escaping @convention(c) () -> Void, checkEmbedding: @escaping () -> Void, checkTheme: @escaping () -> Void) {
+        self.tray = tray; self.exit = exit; self.checkEmbedding = checkEmbedding; self.checkTheme = checkTheme
     }
 
     func tick() -> Int32 {
         guard tray.running else { exit(); return 0 }
         ticks += 1
         if ticks == 10 { checkEmbedding() }
+        if ticks % 10 == 0 { checkTheme() }
         return 1
     }
 }
@@ -213,8 +286,9 @@ import AppKit
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         defer { NSStatusBar.system.removeStatusItem(item) }
         guard let button = item.button else { return tray.unavailable() }
-        let image = NSImage(data: BundleAssets.iconPNG(pixels: 36))
+        let image = NSImage(data: BundleAssets.trayIconPNG(pixels: 36, lightGlyph: false))
         image?.size = NSSize(width: 18, height: 18)
+        image?.isTemplate = true
         button.image = image
         button.toolTip = "Pangrupa"
         button.target = self
