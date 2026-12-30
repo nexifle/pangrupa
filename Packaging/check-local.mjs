@@ -80,12 +80,21 @@ assert.equal(json('sessions').length, 1)
 assert(!existsSync(join(env.PANGRUPA_DATA_DIR, '.open')))
 console.log('Headless commands passed')
 
-const launch = join(cwd, 'launch')
+// Elevated Windows runners can assign Administrators ownership to Node-created
+// directories. The CLI has already created and verified its private data root.
+const launch = join(windows ? env.PANGRUPA_DATA_DIR : cwd, 'launch')
 const server = spawn(bin, ['serve', '--no-open', '--launch-file', launch], { cwd, env, stdio: 'inherit' })
 const exited = once(server, 'exit')
 let browser, idle, stalled
 try {
-  for (let i = 0; i < 200 && (!existsSync(launch) || !statSync(launch).size); i++) await delay(50)
+  for (let i = 0; ; i++) {
+    if (server.exitCode !== null || server.signalCode !== null) {
+      throw new Error(`Local exited before launch (status ${server.exitCode ?? server.signalCode})`)
+    }
+    if (existsSync(launch) && statSync(launch).size) break
+    if (i === 200) throw new Error('Timed out waiting for Local to write its launch file')
+    await delay(50)
+  }
   const url = new URL(readFileSync(launch, 'utf8').trim())
   browser = await chromium.launch({ channel: process.env.PANGRUPA_BROWSER || undefined })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })

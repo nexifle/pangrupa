@@ -126,8 +126,14 @@ jobs:
           $env:PANGRUPA_TEST_DIR = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName())
           New-Item -ItemType Directory -Path $env:PANGRUPA_TEST_DIR | Out-Null
           $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          icacls $env:PANGRUPA_TEST_DIR /setowner "*$sid"
+          if ($LASTEXITCODE) { throw 'Cannot set test directory owner' }
           icacls $env:PANGRUPA_TEST_DIR /inheritance:r /grant:r "*${sid}:(OI)(CI)F"
           if ($LASTEXITCODE) { throw 'Cannot secure test directory' }
+          $acl = Get-Acl -LiteralPath $env:PANGRUPA_TEST_DIR
+          if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid -or !$acl.AreAccessRulesProtected) {
+            throw 'Expected current user ownership and a protected test directory ACL'
+          }
           $env:TEMP = $env:PANGRUPA_TEST_DIR
           $env:TMP = $env:PANGRUPA_TEST_DIR
           "TEMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
