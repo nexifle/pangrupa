@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { test, expect, build } from './fixtures'
+import { test, expect, build, disableAccelerators } from './fixtures'
 import fixture from '../../Contracts/v1.json' with { type: 'json' }
 import type { Project } from '../src/runtime'
 
@@ -78,7 +78,7 @@ test('inspector, theme, settings focus and interruption', async ({ page }, info)
       animations: 'disabled',
     })
   }
-  await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
+  await page.addInitScript(disableAccelerators)
   await page.reload()
   await expect(page.getByLabel('Part name')).toBeVisible()
   await capture('empty')

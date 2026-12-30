@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import { join } from 'node:path'
-import { build, expect, test } from './fixtures'
+import { build, expect, test, disableAccelerators } from './fixtures'
 import { web } from './web'
 
 const draft = 'Add a bevel to the top edge'
@@ -66,7 +66,7 @@ async function capture(page: Page, name: string) {
 
 test.describe('Local', () => {
   test.beforeEach(async ({ page }) => {
-    await page.evaluate(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
+    await page.evaluate(disableAccelerators)
     await build(page)
     await ready(page)
     await layout(page).message.fill(draft)

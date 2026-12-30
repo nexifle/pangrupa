@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
 import {
   FitToScreenIcon,
@@ -14,9 +14,9 @@ import {
   ChevronDownIcon,
 } from '@hugeicons/core-free-icons'
 import type { CADService, Model } from '../runtime'
-import { drag, fit, home, zoom, elevation, type FaceStyle } from './camera'
+import { drag, fit, home, zoom, elevation, type Camera, type FaceStyle } from './camera'
 import { useRendererPreference } from './preference'
-import { renderer } from './renderer'
+import { renderer, type Status } from './renderer'
 import { Popover } from '@base-ui/react/popover'
 import { Emblem } from '../Emblem'
 import { grid } from './grid'
@@ -121,13 +121,18 @@ export function Viewport(props: Props) {
 function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) {
   const raster = useRef<HTMLCanvasElement>(null)
   const gpu = useRef<HTMLCanvasElement>(null)
+  const gl = useRef<HTMLCanvasElement>(null)
+  const zoomLabel = useRef<HTMLSpanElement>(null)
   const overlay = useRef<HTMLCanvasElement>(null)
   const preference = useRendererPreference()
   const scene = useRef<ReturnType<typeof renderer> | null>(null)
   const pointer = useRef<{ id: number; x: number; y: number; pan: boolean } | null>(null)
-  const [camera, setCamera] = useState(home)
+  // Gesture input and rendering share one pose. Only the open View menu
+  // needs a React snapshot; the zoom readout changes independently.
+  const pose = useRef(home)
+  const [camera, snapshot] = useState(home)
   const [pan, setPan] = useState(false)
-  const [status, setStatus] = useState<'loading' | 'webgpu' | 'raster' | 'error'>('loading')
+  const [status, setStatus] = useState<Status>('loading')
   const [showGrid, setGrid] = useState(true)
   const [showEdges, setEdges] = useState(true)
   const [faceStyle, setFaceStyle] = useState<FaceStyle>('shaded')
@@ -135,44 +140,44 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
   const [showBackEdges, setBackEdges] = useState(false)
   const [showGuides, setGuides] = useState(true)
   const [spin, setSpin] = useState(false)
-  useLayoutEffect(() => {
-    if (!spin) return
-    let previous = performance.now(),
-      id = 0
-    const tick = (time: number) => {
-      const delta = Math.max(0, Math.min(100, time - previous))
-      previous = time
-      setCamera((c) => ({ ...c, azimuthDegrees: (c.azimuthDegrees + (delta * 2) / 83) % 360 }))
-      id = requestAnimationFrame(tick)
-    }
-    id = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(id)
-  }, [spin])
+  function setCamera(next: Camera | ((c: Camera) => Camera)) {
+    const before = pose.current
+    const after = typeof next === 'function' ? next(before) : next
+    pose.current = after
+    if (zoomLabel.current && Math.round(before.zoom * 100) !== Math.round(after.zoom * 100))
+      zoomLabel.current.textContent = `${Math.round(after.zoom * 100)}%`
+    scene.current?.move()
+  }
+
+  const wheel = useEffectEvent((event: WheelEvent) => {
+    event.preventDefault()
+    const rect = raster.current!.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    const dy = event.deltaY * [1, 16, rect.height][event.deltaMode]
+    if (spin) setSpin(false)
+    const anchor: [number, number] = [
+      (event.clientX - rect.left) / rect.width - 0.5,
+      (event.clientY - rect.top) / rect.height - 0.5,
+    ]
+    setCamera((c) => zoom(c, Math.exp(-dy * 0.0015), anchor))
+  })
 
   useLayoutEffect(() => {
+    setStatus('loading')
     if (preference === 'loading') return
     const canvas = raster.current!
     const current = renderer(
       gpu.current!,
+      gl.current!,
       canvas,
       overlay.current!,
       preference === 'cpu',
       cad,
       model,
+      pose,
       setStatus,
     )
     scene.current = current
-    function wheel(event: WheelEvent) {
-      event.preventDefault()
-      const dy = event.deltaY * [1, 16, canvas.clientHeight][event.deltaMode]
-      setSpin(false)
-      const rect = canvas.getBoundingClientRect()
-      const anchor: [number, number] = [
-        (event.clientX - rect.left) / rect.width - 0.5,
-        (event.clientY - rect.top) / rect.height - 0.5,
-      ]
-      setCamera((c) => zoom(c, Math.exp(-dy * 0.0015), anchor))
-    }
     canvas.addEventListener('wheel', wheel, { passive: false })
     return () => {
       canvas.removeEventListener('wheel', wheel)
@@ -181,8 +186,10 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
     }
   }, [model, cad, preference])
   useLayoutEffect(() => {
+    scene.current?.spin(spin)
+  }, [spin, model, cad, preference])
+  useLayoutEffect(() => {
     scene.current?.update({
-      ...camera,
       dark: theme === 'dark',
       selectedPartId,
       showGrid,
@@ -193,7 +200,6 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
       showGuides,
     })
   }, [
-    camera,
     theme,
     selectedPartId,
     model,
@@ -305,9 +311,18 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
           }}
         />
         <canvas
+          key={`gpu-${preference}`}
+          data-backend="webgpu"
           ref={gpu}
           aria-hidden="true"
           className={`pointer-events-none absolute inset-0 h-full w-full ${status === 'webgpu' ? '' : 'invisible'}`}
+        />
+        <canvas
+          key={`gl-${preference}`}
+          data-backend="webgl2"
+          ref={gl}
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 h-full w-full ${status === 'webgl2' ? '' : 'invisible'}`}
         />
       </Backdrop>
       <canvas
@@ -320,7 +335,11 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
         aria-label="Drag mode"
         className="capsule absolute top-1.5 left-1/2 -translate-x-1/2 gap-px text-ui font-bold"
       >
-        <Popover.Root>
+        <Popover.Root
+          onOpenChange={(open) => {
+            if (open) snapshot(pose.current)
+          }}
+        >
           <Popover.Trigger className={`${nav} flex items-center gap-1.5 pr-2!`}>
             View <Icon icon={ChevronDownIcon} size={11} aria-hidden="true" />
           </Popover.Trigger>
@@ -373,7 +392,8 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
                   Object.entries(views).map(([name, [azimuthDegrees, elevationDegrees]], i) =>
                     option(
                       name,
-                      (camera.azimuthDegrees - azimuthDegrees) % 360 === 0 &&
+                      !spin &&
+                        (camera.azimuthDegrees - azimuthDegrees) % 360 === 0 &&
                         camera.elevationDegrees === elevationDegrees,
                       () => {
                         setSpin(false)
@@ -421,7 +441,9 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
         {tool('Rotate right', RedoIcon, () => turn(15))}
         {separator}
         {tool('Zoom out', MinusSignIcon, () => zoomBy(1 / 1.16))}
-        <span className="w-11 text-center text-xs">{Math.round(camera.zoom * 100)}%</span>
+        <span ref={zoomLabel} className="w-11 text-center text-xs">
+          100%
+        </span>
         {tool('Zoom in', PlusSignIcon, () => zoomBy(1.16))}
         {tool('Fit model', FitToScreenIcon, reset)}
         {separator}
@@ -434,22 +456,7 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
       {status === 'error' && (
         <p role="alert" className="absolute inset-x-2 bottom-16 text-center text-sm">
           Could not render the model.{' '}
-          <button
-            className="underline"
-            onClick={() =>
-              scene.current?.update({
-                ...camera,
-                dark: theme === 'dark',
-                selectedPartId,
-                showGrid,
-                showEdges,
-                faceStyle,
-                xRay,
-                showBackEdges,
-                showGuides,
-              })
-            }
-          >
+          <button className="underline" onClick={() => scene.current?.retry()}>
             Retry
           </button>
         </p>

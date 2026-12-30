@@ -1,4 +1,4 @@
-import { test, expect, build } from './fixtures'
+import { test, expect, build, disableAccelerators, allowSoftwareGL } from './fixtures'
 
 const hardware = process.env.PANGRUPA_TEST_GPU === '1'
 if (hardware) {
@@ -26,9 +26,9 @@ test('View switches face, edge and lens modes and preserves projected annotation
   async function capture(name: string) {
     if (directory) await page.screenshot({ path: `${directory}/${backend}-${name}.png` })
   }
+  if (!hardware) await page.evaluate(disableAccelerators)
   await page.evaluate((hardware) => {
-    if (!hardware) Object.defineProperty(navigator, 'gpu', { value: undefined })
-    else {
+    if (hardware) {
       const device = GPUAdapter.prototype.requestDevice
       GPUAdapter.prototype.requestDevice = async function (...args) {
         const result = await device.apply(this, args)
@@ -128,10 +128,15 @@ test('View switches face, edge and lens modes and preserves projected annotation
   }
 })
 
-test('manual CPU bypasses WebGPU across reload and Auto restores the hardware renderer', async ({
+test('manual CPU bypasses both APIs across reload and Auto restores local rendering', async ({
   page,
 }) => {
-  test.skip(!hardware, 'Requires windowed Chrome and a Vulkan adapter')
+  const backend = hardware ? 'webgpu' : 'webgl2'
+  if (!hardware) {
+    await page.evaluate(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
+    await page.evaluate(allowSoftwareGL)
+    await page.addInitScript(allowSoftwareGL)
+  }
   const scene = page.locator('[data-renderer]')
   const dialog = page.getByRole('dialog')
   const open = () => page.getByRole('link', { name: 'Settings' }).click()
@@ -142,7 +147,7 @@ test('manual CPU bypasses WebGPU across reload and Auto restores the hardware re
     await expect(dialog).toHaveCount(0)
   }
   await build(page, script)
-  await expect(scene).toHaveAttribute('data-renderer', 'webgpu')
+  await expect(scene).toHaveAttribute('data-renderer', backend)
   await open()
   await save('cpu')
   await expect(scene).toHaveAttribute('data-renderer', 'raster')
@@ -153,20 +158,30 @@ test('manual CPU bypasses WebGPU across reload and Auto restores the hardware re
   if (directory) await page.screenshot({ path: `${directory}/manual-cpu.png` })
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
-  await page.addInitScript(() => {
-    const original = GPU.prototype.requestAdapter
-    GPU.prototype.requestAdapter = function (...args) {
+  await page.addInitScript((hardware) => {
+    if (!navigator.gpu) Object.defineProperty(navigator, 'gpu', { value: {} })
+    const adapter = navigator.gpu.requestAdapter?.bind(navigator.gpu)
+    navigator.gpu.requestAdapter = (options) => {
       document.documentElement.dataset.adapter = 'requested'
-      return original.apply(this, args)
+      return hardware ? adapter(options) : Promise.resolve(null)
     }
-  })
+    const proto = HTMLCanvasElement.prototype
+    proto.getContext = new Proxy(proto.getContext, {
+      apply(target, canvas, args) {
+        if (args[0] === 'webgl2') document.documentElement.dataset.gl = 'requested'
+        return Reflect.apply(target, canvas, args)
+      },
+    })
+  }, hardware)
   await page.reload()
   await build(page, script)
   await expect(scene).toHaveAttribute('data-renderer', 'raster')
   await expect(page.locator('html')).not.toHaveAttribute('data-adapter', 'requested')
+  await expect(page.locator('html')).not.toHaveAttribute('data-gl', 'requested')
   await open()
   await expect(field).toHaveValue('cpu')
   await save('auto')
-  await expect(scene).toHaveAttribute('data-renderer', 'webgpu')
+  await expect(scene).toHaveAttribute('data-renderer', backend)
+  if (!hardware) await expect(page.locator('html')).toHaveAttribute('data-gl', 'requested')
   await expect(page.locator('html')).toHaveAttribute('data-adapter', 'requested')
 })

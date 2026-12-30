@@ -1,5 +1,6 @@
 import type { CADService, Model } from '../runtime'
-import { projection, type Frame } from './camera'
+import type { Frame } from './camera'
+import { sceneBytes, uniforms } from './uniforms'
 import { decodeMesh } from './mesh'
 import shader from './model.wgsl?raw'
 import { featureEdges } from './edges'
@@ -29,8 +30,11 @@ export async function startGPU(
     { once: true },
   )
   if (!context) throw Error('WebGPU canvas unavailable')
-  void device.lost.then(fallback)
-  device.addEventListener('uncapturederror', fallback)
+  const fail = () => {
+    if (!signal.aborted) fallback()
+  }
+  void device.lost.then(fail)
+  device.addEventListener('uncapturederror', fail, { signal })
   const format = navigator.gpu.getPreferredCanvasFormat()
   context.configure({ device, format, alphaMode: 'premultiplied' })
   const module = device.createShaderModule({ code: shader })
@@ -119,7 +123,7 @@ export async function startGPU(
   })
   if (edges.length) device.queue.writeBuffer(instances, 0, edges)
   const scene = device.createBuffer({
-    size: 11 * 16,
+    size: sceneBytes,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   })
   const bind = device.createBindGroup({
@@ -129,7 +133,7 @@ export async function startGPU(
   let color: GPUTexture, depth: GPUTexture
 
   return (frame: Frame) => {
-    const { width, height, panX, panY, selectedPartId } = frame
+    const { width, height } = frame
     if (!color || canvas.width !== width || canvas.height !== height) {
       canvas.width = width
       canvas.height = height
@@ -145,56 +149,8 @@ export async function startGPU(
       color = texture(format)
       depth = texture('depth24plus')
     }
-    const { right, up, eye, center, radius, scale, invDistance, shift, near } = projection(
-      model,
-      frame,
-    )
-    const { faceStyle, xRay, showBackEdges } = frame
-    const wire = faceStyle === 'wireframe',
-      hidden = faceStyle === 'hiddenLine',
-      mono = faceStyle === 'monochrome'
-    const part = model.parts.find((p) => p.id === selectedPartId)
-    const start = 3 * (part?.firstTriangle ?? 0)
-    // Theme tokens are sRGB hex, shared with the local raster palette.
-    const style = getComputedStyle(canvas)
-    const rgb = (name: string) => {
-      const hex = style.getPropertyValue(name).trim()
-      return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-    }
-    device.queue.writeBuffer(
-      scene,
-      0,
-      new Float32Array([
-        ...right,
-        (2 * scale) / width,
-        ...up,
-        (2 * scale) / height,
-        ...eye,
-        0.49 / radius,
-        ...center,
-        0,
-        2 * panX,
-        -2 * panY,
-        start,
-        start + 3 * (part?.triangleCount ?? 0),
-        ...rgb(hidden ? '--viewport-hidden' : mono ? '--viewport-mono' : '--viewport-material'),
-        1,
-        ...rgb(hidden ? '--viewport-hidden' : mono ? '--viewport-mono' : '--viewport-selection'),
-        1,
-        ...rgb('--viewport-edge'),
-        1,
-        invDistance,
-        shift,
-        near,
-        Number(!!showBackEdges),
-        hidden ? 1 : mono ? 2 : 0,
-        Number(!!xRay),
-        width,
-        height,
-        ...rgb('--viewport-reverse'),
-        1,
-      ]),
-    )
+    const { data, wire, front, behind, xRay } = uniforms(canvas, model, frame)
+    device.queue.writeBuffer(scene, 0, data)
     const encoder = device.createCommandEncoder()
     const pass = encoder.beginRenderPass({
       colorAttachments: [
@@ -223,9 +179,8 @@ export async function startGPU(
         pass.draw(model.triangleCount * 3)
       }
     }
-    const front = wire || hidden || frame.showEdges
     pass.setVertexBuffer(0, instances)
-    if (!wire && (showBackEdges || (xRay && front))) {
+    if (behind) {
       pass.setPipeline(occluded)
       pass.draw(2, edges.length / 12)
     }

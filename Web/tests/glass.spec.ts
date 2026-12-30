@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { test, expect, build } from './fixtures'
+import { test, expect, build, disableAccelerators } from './fixtures'
 
 test('live scene diffuses behind panes, interactive chrome and accessibility fallbacks', async ({
   page,
@@ -9,7 +9,7 @@ test('live scene diffuses behind panes, interactive chrome and accessibility fal
       path: join(process.env.PANGRUPA_SHOTS ?? info.outputDir, `glass-${name}.png`),
       animations: 'disabled',
     })
-  await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
+  await page.addInitScript(disableAccelerators)
   await page.reload()
   await build(page)
   await expect(page.locator('[data-renderer="raster"]')).toBeVisible()

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { build, expect, test } from './fixtures'
+import { build, expect, test, disableAccelerators } from './fixtures'
 import type { Model } from '../src/runtime'
 
 const script = 'let part = Box(40, 30, 20).translated(x: 3, y: 7, z: 10)'
@@ -111,7 +111,7 @@ test('nightstand metrics, reversible presets, copy, model details and Export in 
   const shots = process.env.PANGRUPA_SHOTS ?? info.outputDir
   const name = 'A Scandinavian Nightstand'
   const script = await readFile('../examples/scandi-nightstand.pgs', 'utf8')
-  await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
+  await page.addInitScript(disableAccelerators)
   await page.reload()
   const raster = () => page.waitForResponse((r) => r.url().endsWith('/raster') && r.ok())
   const light = raster()

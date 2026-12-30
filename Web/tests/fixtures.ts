@@ -60,3 +60,34 @@ export async function build(page: Page, script = 'let part = Box(40, 30, 20)') {
   await page.getByRole('button', { name: 'Build', exact: true }).click()
   await expect(page.getByTestId('dimensions')).toBeVisible()
 }
+
+// Runs in the page, before building the first model. Leave the 2D context intact.
+export function disableAccelerators(adapter?: 'null' | 'reject' | void) {
+  Object.defineProperty(navigator, 'gpu', {
+    value: adapter
+      ? {
+          async requestAdapter() {
+            if (adapter === 'reject') throw Error('Adapter failed')
+            return null
+          },
+        }
+      : undefined,
+  })
+  const proto = HTMLCanvasElement.prototype
+  proto.getContext = new Proxy(proto.getContext, {
+    apply(target, canvas, args) {
+      return args[0] === 'webgl2' ? null : Reflect.apply(target, canvas, args)
+    },
+  })
+}
+
+// Allow actual WebGL2 draws on test hosts where Chrome flags software GL as slow.
+export function allowSoftwareGL() {
+  const proto = HTMLCanvasElement.prototype
+  proto.getContext = new Proxy(proto.getContext, {
+    apply(target, canvas, args) {
+      if (args[0] === 'webgl2') args[1] = { ...args[1], failIfMajorPerformanceCaveat: false }
+      return Reflect.apply(target, canvas, args)
+    },
+  })
+}

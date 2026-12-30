@@ -10,7 +10,7 @@ Bangun satu antarmuka React + TypeScript dengan dua cara menjalankan aplikasi. M
 |---|---|---|
 | Distribusi | Aplikasi Swift menyajikan aset React dari alamat lokal dan membuka peramban | Situs statis HTTPS, tanpa instalasi |
 | CAD | Swift native dan CManifold | Swift WASM dan Manifold dalam Web Worker |
-| Tampilan 3D | WebGPU + WGSL, cadangan `MeshRaster` di server lokal | WebGPU + WGSL, cadangan `MeshRaster` di worker WASM |
+| Tampilan 3D | WebGPU atau WebGL2, cadangan `MeshRaster` di server lokal | WebGPU atau WebGL2, cadangan `MeshRaster` di worker WASM |
 | AI | Semua permintaan melalui Swift lokal, termasuk daftar model, gambar, uji koneksi, dan pembatalan | Langsung ke penyedia pilihan pengguna jika kebijakan peramban dan penyedia mengizinkan |
 | ACP | `agy acp --stdio` atau agen ACP milik pengguna | Tidak tersedia, baik lokal maupun jarak jauh |
 | Kunci API | Penyimpanan kredensial sistem operasi atau hanya selama sesi | Hanya selama sesi secara bawaan, penyimpanan terenkripsi di `localStorage` atas pilihan pengguna |
@@ -36,13 +36,17 @@ Gunakan satu basis kode UI dengan dua titik masuk Vite: `Web/src/main.web.tsx` u
 | Desain | Tailwind CSS 4.3.5 dan `@tailwindcss/vite` 4.3.5, transisi CSS dan Web Animations API | Ikuti pola shadcn di `Web/src/globals.css`. Definisikan token semantik untuk tema terang dan gelap, lalu petakan ke kelas utilitas lewat `@theme inline`. Gunakan kelas itu di JSX kedua mode. |
 | Komponen dan ikon | Base UI (`@base-ui/react` 1.10.0) tanpa gaya bawaan, Inter dan Hugeicons lokal | Gunakan Base UI untuk komponen interaktif seperti `Collapsible` dan `Menu`. Terapkan token Tailwind yang sama. Gunakan Hugeicons untuk semua ikon dan beri nama aksesibel pada tombol yang hanya berisi ikon. |
 | Lebar panel | `react-resizable-panels` 4.28.2 melalui [komponen bersama](../Web/src/components/ui/resizable.tsx) | Sediakan pemisah yang dapat digeser dengan tetikus atau papan ketik. Sisakan sedikitnya 480 piksel untuk kanvas saat panel berdampingan. |
-| 3D | WebGPU langsung, shader WGSL dan pengendali TypeScript. Cadangan wajib: `MeshRaster` Swift melalui Canvas 2D | Kedua mode harus menampilkan model tanpa mengubah pengaturan peramban. |
+| 3D | WebGPU (WGSL) dan WebGL2 melalui API peramban, tanpa dependensi tambahan. Pengendali memakai TypeScript. Cadangan wajib: `MeshRaster` Swift melalui Canvas 2D | Kedua mode harus menampilkan model tanpa mengubah pengaturan peramban. |
 
 **Integrasi TanStack:** gunakan `createHashHistory()` di kedua mode agar tautan seperti `#/projects/$projectId` tetap bisa dimuat ulang pada hosting statis tanpa aturan penulisan ulang URL. Daftarkan plugin Router sebelum plugin React di Vite. Berikan `runtime` dan `queryClient` melalui konteks Router. Gunakan `ensureQueryData` di pemuat rute untuk membaca data saja. Kirim prompt melalui mutasi eksplisit dengan `retry: false`. Jangan simpan kunci API dalam URL, cache Query, atau Store. TanStack Start tidak diperlukan karena kedua mode menyajikan aset statis dan server B tetap Swift.
 
 ### Tampilan 3D dan peralihan otomatis
 
-Gunakan WebGPU jika tersedia dengan pengaturan bawaan peramban. Jika API tidak tersedia, permintaan adapter atau perangkat gagal, inisialisasi gagal, atau perangkat hilang saat digunakan, beralih otomatis ke `MeshRaster`. Pertahankan model, kamera, pilihan bagian, dan tema. Gunakan kanvas 2D terpisah untuk hasil raster. Jangan meminta pengguna mengaktifkan Vulkan atau mengganti peramban.
+Dalam mode `Auto`, aplikasi mencoba WebGPU terlebih dahulu. Jika WebGPU tidak tersedia atau gagal diinisialisasi, aplikasi mencoba WebGL2. Keduanya mengambil mesh sekali per model dan memakai kembali mesh itu saat kamera bergerak.
+
+Jika kedua jalur GPU tidak tersedia atau peramban kehilangan akses ke perangkat yang sedang digunakan, aplikasi langsung beralih ke `MeshRaster`. Pilihan `CPU` memakai `MeshRaster` tanpa mencoba WebGPU maupun WebGL2.
+
+Saat beralih, pertahankan model, kamera, pilihan bagian, dan tema. Gunakan kanvas 2D terpisah untuk hasil raster. Jangan meminta pengguna mengaktifkan Vulkan atau mengganti peramban.
 
 Di A, worker mengirim buffer piksel ke UI. Di B, server lokal menerima perubahan kamera dan mengirim bingkai biner. Abaikan bingkai lama agar gerakan kamera tetap mengikuti masukan terbaru. Jalur ini hanya mengubah tampilan, bukan geometri atau ekspor.
 
@@ -144,7 +148,7 @@ Kapasitas gabungan memori linear WASM mencapai 84,67 MB setelah evaluasi dan 105
 
 **Kontrak versi 1:** Swift dan TypeScript menguji [contoh data yang sama](../Contracts/v1.json). Mesh `PGM1` memakai milimeter dan koordinat tangan kanan dengan sumbu Z ke atas. Setelah penanda `PGM1`, satu `UInt32` menyatakan jumlah segitiga (1–500.000). Tiap segitiga memuat tiga titik XYZ dengan komponen `Float32` dalam urutan berlawanan arah jarum jam jika dilihat dari luar. Semua angka memakai urutan *little-endian*. Batas mutlak tiap koordinat ialah 1.000.000 mm. Setiap bagian memiliki ID dan rentang segitiga yang tidak tumpang tindih.
 
-**Kamera Mode B:** [uji Playwright](../Web/tests/viewport.spec.ts) di Chrome dengan GPU NVIDIA Ampere mencatat satu unduhan mesh. Peramban tidak mengirim permintaan API saat pengguna memutar, menggeser, atau memperbesar model. Jika WebGPU tidak tersedia atau peramban kehilangan akses ke GPU, aplikasi beralih ke `MeshRaster` di server lokal. Kanvas 2D mempertahankan sudut pandang, tema, dan pilihan bagian. Dalam mode cadangan ini, peramban meminta gambar PNG satu per satu dan menggabungkan perubahan kamera selama menunggu jawaban.
+**Kamera Mode B:** [uji Playwright](../Web/tests/viewport.spec.ts) di Chrome dengan GPU NVIDIA Ampere mencatat satu unduhan mesh. Peramban tidak mengirim permintaan API saat pengguna memutar, menggeser, atau memperbesar model. Saat `MeshRaster` aktif, server lokal merender gambar. Kanvas 2D mempertahankan sudut pandang, tema, dan pilihan bagian. Dalam mode cadangan ini, peramban meminta gambar PNG satu per satu dan menggabungkan perubahan kamera selama menunggu jawaban.
 
 **Uji tampilan:** di Chrome, meja nakas tetap terlihat samar saat digeser ke belakang bilah alat dan panel samping pada tema terang dan gelap, baik dengan WebGPU maupun `MeshRaster`. Saat penguji membalik pilihan sebelum perpindahan selesai, penanda Orbit/Pan berbalik dari posisi saat itu. Dengan papan ketik atau pengaturan pengurangan gerakan, penanda langsung berpindah. Jika pengguna mengurangi transparansi, bilah alat memakai latar padat. Peramban yang tidak mendukung `-webkit-box-reflect` tidak menampilkan pantulan model di balik panel samping.
 
@@ -277,7 +281,7 @@ Gunakan [matriks fase 0](fase-0-paritas.md) untuk skenario lengkap. Daftar berik
 ## 6. Persetujuan peralihan sebelum menghapus UI lama
 
 - [ ] Jalankan pengujian Swift, kontrak lintas bahasa, build produksi A/B, dan uji menyeluruh di peramban. Bedakan hasil penyedia simulasi dari pengujian nyata. Catat versi, platform, dan fitur yang belum terbukti.
-- [ ] Uji kedua mode tanpa WebGPU sejak awal dan saat perangkat GPU hilang setelah model tampil. Pastikan model terlihat, orbit dan zoom berfungsi, serta posisi kamera tidak berubah saat beralih. Bandingkan tangkapan layar dengan jalur GPU dan ukur latensi interaksi. Pesan tanpa model atau kanvas kosong tidak lulus.
+- [ ] Uji `Auto` di kedua mode dengan WebGL2 saja, tanpa kedua API GPU, dan saat peramban kehilangan akses ke perangkat setelah model tampil. Pastikan model terlihat, orbit dan zoom berfungsi, serta posisi kamera tidak berubah saat beralih. Bandingkan tangkapan layar dengan jalur GPU dan ukur latensi interaksi. Pesan tanpa model atau kanvas kosong tidak lulus.
 - [ ] Petakan 31 keadaan visual dan 5 langkah interaksi dari `Packaging/visual-check.sh` ke pengujian pengganti. Tinjau gambar terang, gelap, sempit, lebar, dan status kesalahan. Uji klik, papan ketik, roda tetikus, seret, dan gestur kamera pada jendela nyata.
 - [ ] Tutup setiap selisih fitur kritis atau minta persetujuan atas pengecualian. Latih pemulihan dengan paket lama dan salinan proyek yang kompatibel. Untuk kunci yang sudah dimigrasikan, gunakan masukan ulang atau mekanisme sesi, bukan mengembalikan kunci terbuka ke JSON.
 - [ ] Jadikan B pengganti desktop dalam satu siklus rilis uji. Sediakan paket lama untuk pemulihan. Hentikan peralihan jika ada kehilangan data, kebocoran kredensial, regresi CAD, atau hambatan alur kerja utama.

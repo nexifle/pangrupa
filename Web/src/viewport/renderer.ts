@@ -1,43 +1,86 @@
 import type { CADService, Model } from '../runtime'
-import { type Frame, home, fit } from './camera'
+import { type Camera, type Frame, fit } from './camera'
 import { paintGuides } from './guides'
 import { grid } from './grid'
 import { startGPU } from './gpu'
+import { startGL } from './webgl'
 
-type Status = 'webgpu' | 'raster' | 'error'
+type Backend = 'webgpu' | 'webgl2'
+export type Status = 'loading' | Backend | 'raster' | 'error'
+type Options = Omit<Frame, keyof Camera | 'width' | 'height'>
 
 // Renderer lifetime is the model's lifetime, not the theme or the camera's.
 export function renderer(
   gpu: HTMLCanvasElement,
+  gl: HTMLCanvasElement,
   raster: HTMLCanvasElement,
   overlay: HTMLCanvasElement,
   cpu: boolean,
   cad: CADService,
   model: Model,
+  camera: { current: Camera },
   report: (status: Status) => void,
 ) {
-  const device = new AbortController()
   const lifetime = new AbortController()
-  let view: Omit<Frame, 'width' | 'height'> = {
-    ...home,
-    dark: false,
-  }
-  let drawGPU: ((frame: Frame) => void) | undefined
+  let device: AbortController | undefined
+  let accelerated: { backend: Backend; draw: (frame: Frame) => void } | undefined
+  let options: Options = { dark: false }
+  let status: Status = 'loading'
+  let spinning = false,
+    previous = 0
+  let width = 0,
+    height = 0
   let requested = 0,
     revision = 0,
     pending = false
   let settle = 0
 
-  function invalidate() {
-    revision++
-    if (!requested && !pending) requested = requestAnimationFrame(draw)
+  function publish(next: Status) {
+    if (status === next || lifetime.signal.aborted) return
+    status = next
+    report(next)
   }
 
+  function invalidate() {
+    if (lifetime.signal.aborted) return
+    revision++
+    if (!requested && !pending && (!device || accelerated)) requested = requestAnimationFrame(draw)
+  }
+
+  // Late loss notifications from a rejected device must not tear down the
+  // next context or a replacement renderer.
   function fallback() {
-    if (device.signal.aborted) return
-    device.abort()
-    drawGPU = undefined
+    device?.abort()
+    device = undefined
+    accelerated = undefined
+    publish('loading')
     invalidate()
+  }
+
+  async function start(backend: Backend) {
+    const attempt = new AbortController()
+    device = attempt
+    const failed = () => {
+      if (attempt.signal.aborted) return
+      if (!accelerated && backend === 'webgpu') {
+        attempt.abort()
+        void start('webgl2')
+      } else fallback()
+    }
+    try {
+      const draw = await (backend === 'webgpu' ? startGPU : startGL)(
+        backend === 'webgpu' ? gpu : gl,
+        model,
+        cad,
+        attempt.signal,
+        failed,
+      )
+      if (attempt.signal.aborted) return
+      accelerated = { backend, draw }
+      invalidate()
+    } catch {
+      failed()
+    }
   }
 
   // One in flight, one replaceable pending camera. During a drag, present
@@ -45,18 +88,12 @@ export function renderer(
   // Never reuse a frame across different models, selections or themes.
   async function drawRaster(frame: Frame, ticket: number) {
     pending = true
+    const appearance = options
     const stale = () =>
       lifetime.signal.aborted ||
-      frame.dark !== view.dark ||
-      frame.showEdges !== view.showEdges ||
-      frame.showGrid !== view.showGrid ||
-      frame.projection !== view.projection ||
-      frame.faceStyle !== view.faceStyle ||
-      frame.xRay !== view.xRay ||
-      frame.showBackEdges !== view.showBackEdges ||
-      frame.showGuides !== view.showGuides ||
-      frame.selectedPartId !== view.selectedPartId ||
-      (ticket !== revision && !settle)
+      appearance !== options ||
+      frame.projection !== camera.current.projection ||
+      (ticket !== revision && !settle && !spinning)
     try {
       const blob = await cad.raster(model.modelId, frame, lifetime.signal)
       if (stale()) return
@@ -67,74 +104,92 @@ export function renderer(
           throw Error('Unexpected raster size')
         grid(raster, model, frame).drawImage(bitmap, 0, 0)
         paintGuides(overlay, model, frame)
-        report('raster')
+        publish('raster')
       } finally {
         bitmap.close()
       }
     } catch {
-      if (ticket === revision) report('error')
+      if (ticket === revision) publish('error')
     } finally {
       pending = false
-      if (ticket !== revision && !lifetime.signal.aborted) invalidate()
+      if (ticket !== revision || (spinning && status !== 'error')) invalidate()
     }
   }
 
-  function draw() {
+  function draw(time: number) {
     requested = 0
-    const w = raster.clientWidth,
-      h = raster.clientHeight
-    if (!w || !h) return
-    const density = Math.min(devicePixelRatio, (settle ? 480 : 2048) / Math.max(w, h))
+    width = raster.clientWidth
+    height = raster.clientHeight
+    if (!width || !height) return
+    if (spinning) {
+      const delta = Math.max(0, Math.min(100, time - previous))
+      previous = time
+      const c = camera.current
+      camera.current = { ...c, azimuthDegrees: (c.azimuthDegrees + (delta * 2) / 83) % 360 }
+    }
+    const preview = !accelerated && (settle || spinning)
+    const density = Math.min(devicePixelRatio, (preview ? 480 : 2048) / Math.max(width, height))
     // Desktop ViewportRequest.fittedCamera leaves room for both toolbars.
     const frame = {
-      ...view,
-      zoom: Math.max(0.01, view.zoom * fit),
-      width: Math.max(1, Math.round(w * density)),
-      height: Math.max(1, Math.round(h * density)),
+      ...options,
+      ...camera.current,
+      zoom: Math.max(0.01, camera.current.zoom * fit),
+      width: Math.max(1, Math.round(width * density)),
+      height: Math.max(1, Math.round(height * density)),
     }
-    if (drawGPU) {
+    if (accelerated) {
       try {
-        drawGPU(frame)
+        accelerated.draw(frame)
+        if (!accelerated) return
         grid(raster, model, frame)
         paintGuides(overlay, model, frame)
-        report('webgpu')
+        publish(accelerated.backend)
+        if (spinning) invalidate()
       } catch {
         fallback()
       }
-    } else if (device.signal.aborted) {
+    } else if (!device) {
+      // Skip mesh-wide edge adjacency only on transient solid-face previews.
+      // The settled frame still inherits the user's original edge settings.
+      if (
+        preview &&
+        model.triangleCount > 5000 &&
+        (frame.faceStyle === 'shaded' || frame.faceStyle === 'monochrome') &&
+        !frame.xRay &&
+        !frame.showBackEdges
+      )
+        frame.showEdges = false
       void drawRaster(frame, revision)
     }
   }
 
-  const observer = new ResizeObserver(invalidate)
+  const observer = new ResizeObserver(() => {
+    if (width !== raster.clientWidth || height !== raster.clientHeight) invalidate()
+  })
   observer.observe(raster)
-  if (cpu) fallback()
-  else
-    void startGPU(gpu, model, cad, device.signal, fallback)
-      .then((draw) => {
-        if (device.signal.aborted) return
-        drawGPU = draw
-        invalidate()
-      })
-      .catch(fallback)
+  if (!cpu) void start('webgpu')
 
   return {
-    update(next: typeof view) {
-      if (
-        device.signal.aborted &&
-        (next.azimuthDegrees !== view.azimuthDegrees ||
-          next.elevationDegrees !== view.elevationDegrees ||
-          next.zoom !== view.zoom ||
-          next.panX !== view.panX ||
-          next.panY !== view.panY)
-      ) {
+    retry: invalidate,
+    update(next: Options) {
+      options = next
+      invalidate()
+    },
+    spin(active: boolean) {
+      if (active === spinning) return
+      spinning = active
+      previous = performance.now()
+      invalidate()
+    },
+    move() {
+      if (!device) {
         clearTimeout(settle)
+        // Software compositing can space consecutive wheel events ~200 ms apart.
         settle = window.setTimeout(() => {
           settle = 0
           invalidate()
-        }, 160)
+        }, 320)
       }
-      view = next
       invalidate()
     },
     dispose() {
@@ -143,7 +198,7 @@ export function renderer(
       cancelAnimationFrame(requested)
       clearTimeout(settle)
       lifetime.abort()
-      device.abort()
+      device?.abort()
     },
   }
 }

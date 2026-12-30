@@ -95,7 +95,7 @@ Contoh permintaan raster:
 {"width":800,"height":600,"azimuthDegrees":-58,"elevationDegrees":20,"zoom":0.8,"showEdges":true,"panX":0,"panY":0,"dark":false,"selectedPartId":"part"}
 ```
 
-Proyeksi paralel berpusat pada titik tengah kotak pembatas. Lebar dan tinggi masing-masing 1 sampai 2048 piksel, azimut hingga ±1.000.000°, elevasi hingga ±90°, dan `zoom` dari 0,01 sampai 100. `panX` dan `panY` adalah fraksi lebar dan tinggi layar dengan rentang ±10. Secara bawaan, garis tepi terlihat. Atur `showEdges` ke `false` untuk menyembunyikannya. Hilangkan `selectedPartId` jika tidak ada pilihan. Peramban menggerakkan kamera sendiri. Gunakan raster saat tampilan perlu diperbarui tanpa WebGPU, bukan untuk setiap bingkai gerakan.
+Proyeksi paralel berpusat pada titik tengah kotak pembatas. Lebar dan tinggi masing-masing 1 sampai 2048 piksel, azimut hingga ±1.000.000°, elevasi hingga ±90°, dan `zoom` dari 0,01 sampai 100. `panX` dan `panY` adalah fraksi lebar dan tinggi layar dengan rentang ±10. Secara bawaan, garis tepi terlihat. Atur `showEdges` ke `false` untuk menyembunyikannya. Hilangkan `selectedPartId` jika tidak ada pilihan. Dengan WebGPU atau WebGL2, peramban mengunduh mesh sekali per model dan menggerakkan kamera tanpa meminta mesh lagi. Gunakan `/raster` hanya saat `MeshRaster` aktif.
 
 ### Peristiwa pekerjaan
 
@@ -119,7 +119,9 @@ Jika penyedia mengirim ringkasan publik, `GET /jobs/:jobId` dan pembaruan WebSoc
 
 ## Penyedia AI
 
-`GET /provider` mengembalikan pengaturan yang berlaku, termasuk `configPath` (berkas `settings.json`), `dataPath` (direktori data), `revision` (UUID) dan `useGPU` (`true` untuk WebGPU dengan cadangan MeshRaster, `false` untuk CPU). `POST /provider` menyimpan pengaturan dan mengembalikan bentuk respons yang sama. Kirim kembali `revision` saat menyimpan atau menguji pengaturan. Jika revisi sudah berubah, server menolak permintaan dengan HTTP 409. Buka kembali Settings untuk memuat revisi terbaru. Perubahan berlaku mulai giliran berikutnya.
+`GET /provider` mengembalikan pengaturan yang berlaku, termasuk `configPath` (berkas `settings.json`), `dataPath` (direktori data), `revision` (UUID) dan `useGPU`. Nilai `true` memilih `Auto`: peramban mencoba WebGPU, lalu WebGL2 jika WebGPU tidak tersedia atau gagal diinisialisasi. Jika keduanya gagal atau akses ke perangkat aktif terputus, peramban langsung beralih ke `MeshRaster`. Nilai `false` memilih `CPU` dan memakai `MeshRaster` tanpa mencoba kedua API GPU.
+
+`POST /provider` menyimpan pengaturan dan mengembalikan bentuk respons yang sama. Kirim kembali `revision` saat menyimpan atau menguji pengaturan. Jika revisi sudah berubah, server menolak permintaan dengan HTTP 409. Buka kembali Settings untuk memuat revisi terbaru. Perubahan berlaku mulai giliran berikutnya.
 
 Kirim `provider` (`openai`, `openai-responses`, `anthropic`, atau `acp`), `baseURL`, `model` dan `visionModel`. Kosongkan `visionModel` agar model utama juga menerima gambar. Gunakan URL dasar HTTPS tanpa kredensial, kueri, atau fragmen. HTTP hanya untuk alamat lokal `127.0.0.1`, `localhost`, atau `[::1]`. Sertakan `/v1` bila penyedia memerlukannya. Untuk ACP, pilih `acpAgentID` dari `profiles`. Server menjalankan perintah dari profil lokal, bukan dari permintaan.
 

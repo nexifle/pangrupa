@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import type { Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import { test, build, expect } from './fixtures'
+import { test, build, expect, disableAccelerators } from './fixtures'
 import { web } from './web'
 
 async function capture(page: Page, name: string) {
@@ -115,7 +115,7 @@ test('Local streaming without CORS: one paid request across navigation, disconne
     await page.goBack()
     await expect(log).toContainText('Shaping the tray.')
     await page.routeWebSocket('**/events', (ws) => ws.close())
-    await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
+    await page.addInitScript(disableAccelerators)
     await page.reload()
     await expect(log).toContainText('Shaping the tray.')
     const raster = () => page.waitForResponse((r) => r.url().endsWith('/raster') && r.ok())

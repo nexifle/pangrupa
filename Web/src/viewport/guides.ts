@@ -53,10 +53,31 @@ export function paintGuides(canvas: HTMLCanvasElement, model: Model, frame: Fram
   const width = canvas.clientWidth,
     height = canvas.clientHeight
   const density = Math.min(devicePixelRatio, 2048 / Math.max(width, height))
-  canvas.width = Math.round(width * density)
-  canvas.height = Math.round(height * density)
+  const pixelWidth = Math.round(width * density)
+  const pixelHeight = Math.round(height * density)
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight
   const ctx = canvas.getContext('2d')!
-  ctx.scale(density, density)
+  ctx.save()
+  try {
+    ctx.resetTransform()
+    ctx.clearRect(0, 0, pixelWidth, pixelHeight)
+    ctx.setTransform(density, 0, 0, density, 0, 0)
+    drawGuides(ctx, model, frame, guides, width, height)
+  } finally {
+    ctx.beginPath()
+    ctx.restore()
+  }
+}
+
+function drawGuides(
+  ctx: CanvasRenderingContext2D,
+  model: Model,
+  frame: Frame,
+  guides: Guide[],
+  width: number,
+  height: number,
+) {
   const { project } = projection(model, frame)
   function screen({ x, y, z }: World) {
     const p = project(x, y, z)
@@ -69,7 +90,7 @@ export function paintGuides(canvas: HTMLCanvasElement, model: Model, frame: Fram
       z: (i & 4 ? model.max : model.min)[2],
     }),
   )
-  const style = getComputedStyle(canvas)
+  const style = getComputedStyle(ctx.canvas)
   const ink = style.getPropertyValue('--foreground')
   const paper = style.getPropertyValue('--background')
   ctx.lineCap = 'round'

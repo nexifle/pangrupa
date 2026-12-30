@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { test, expect, build } from './fixtures'
+import { test, expect, build, disableAccelerators, allowSoftwareGL } from './fixtures'
 
 const canvas = (page: Page) => page.getByLabel('Model viewport', { exact: true })
 const renderer = (page: Page) => page.locator('[data-renderer]')
@@ -39,10 +39,28 @@ async function degrees(page: Page) {
   const { width, height } = (await canvas(page).boundingBox())!
   return 180 / Math.min(Math.round(width), Math.round(height))
 }
-test('Swift fallback: orbit, pan, zoom, fit, theme, selection', async ({ page }) => {
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'gpu', { value: undefined })
+
+test('dense raster previews omit edges during orbit and restore them at full resolution', async ({
+  page,
+}) => {
+  await page.evaluate(disableAccelerators)
+  await build(page, 'let part = Torus(30, 8, segments: 128, tubeSegments: 64)')
+  await expect(renderer(page)).toHaveAttribute('data-renderer', 'raster')
+  const size = () => canvas(page).evaluate((el: HTMLCanvasElement) => [el.width, el.height])
+  const [width, height] = await size()
+  const frames: { width: number; height: number; showEdges: boolean }[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/raster')) frames.push(r.postDataJSON())
   })
+  await drag(page, 75, 25)
+  await expect.poll(() => frames.at(-1)).toMatchObject({ width, height, showEdges: true })
+  const previews = frames.filter((f) => Math.max(f.width, f.height) === 480)
+  expect(previews.length).toBeGreaterThan(0)
+  for (const frame of previews) expect(frame.showEdges).toBe(false)
+  await expect.poll(size).toEqual([width, height])
+})
+test('Swift fallback: orbit, pan, zoom, fit, theme, selection', async ({ page }) => {
+  await page.evaluate(disableAccelerators)
   const cameras: {
     azimuthDegrees: number
     zoom: number
@@ -93,9 +111,7 @@ test('Swift fallback: orbit, pan, zoom, fit, theme, selection', async ({ page })
 })
 
 test('fit keeps the nightstand clear of both toolbars at 820×720', async ({ page }) => {
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'gpu', { value: undefined })
-  })
+  await page.evaluate(disableAccelerators)
   await page.setViewportSize({ width: 820, height: 720 })
   await page.getByRole('button', { name: 'Edit script' }).click()
   await page.getByLabel('Load example').selectOption({ label: 'Scandinavian nightstand, 350 mm' })
@@ -116,9 +132,7 @@ test('fit keeps the nightstand clear of both toolbars at 820×720', async ({ pag
 })
 
 test('View presets and automatic rotation can be interrupted', async ({ page }) => {
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'gpu', { value: null })
-  })
+  await page.evaluate(disableAccelerators)
   let last:
     | { azimuthDegrees: number; elevationDegrees: number; showEdges: boolean; showGrid: boolean }
     | undefined
@@ -196,7 +210,7 @@ test('View and the drag lens follow input modality, not popup autofocus', async 
 test('manual camera commands take over automatic rotation, including reduced motion', async ({
   page,
 }) => {
-  await page.evaluate(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
+  await page.evaluate(disableAccelerators)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await build(page)
   await expect(renderer(page)).toHaveAttribute('data-renderer', 'raster')
@@ -227,15 +241,7 @@ test('manual camera commands take over automatic rotation, including reduced mot
     await interrupt(() => canvas(page).press(key))
 })
 test('a delayed raster cannot paint over the new selection', async ({ page }) => {
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'gpu', {
-      value: {
-        requestAdapter: async () => {
-          throw Error('Adapter failed')
-        },
-      },
-    })
-  })
+  await page.evaluate(disableAccelerators, 'reject' as const)
   // Hold the first real render through a selection change. When the newest
   // camera reaches the server, the stale PNG must still be unpainted.
   const requests: import('@playwright/test').Route[] = []
@@ -257,9 +263,7 @@ test('Escape interrupts drag, reduced-motion keyboard input takes effect immedia
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: async () => null } })
-  })
+  await page.evaluate(disableAccelerators, 'null' as const)
   let latest: object = {}
   page.on('request', (r) => {
     if (r.url().endsWith('/raster')) latest = r.postDataJSON()
@@ -289,6 +293,85 @@ test('Escape interrupts drag, reduced-motion keyboard input takes effect immedia
     })
   await expect(canvas(page)).toBeFocused()
   expect(await renderer(page).evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0)
+})
+
+// Read the composited image, not the GL drawing buffer (cleared after presentation).
+// Sample only the model area, away from the toolbars and side panels.
+async function modelPixels(page: Page) {
+  const { x, y, width, height } = (await canvas(page).boundingBox())!
+  const side = Math.floor(Math.min(width, height) * 0.6)
+  const image = await page.screenshot({
+    clip: { x: x + (width - side) / 2, y: y + (height - side) / 2, width: side, height: side },
+  })
+  return page.evaluate(async (png) => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${png}`
+    await image.decode()
+    const ctx = new OffscreenCanvas(64, 64).getContext('2d')!
+    ctx.drawImage(image, 0, 0, 64, 64)
+    return Array.from(ctx.getImageData(0, 0, 64, 64).data.filter((_, index) => index % 4 === 0))
+  }, image.toString('base64'))
+}
+
+test('WebGL2 draws during orbit without camera requests and retains state on context loss', async ({
+  page,
+}) => {
+  await page.evaluate(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
+  await page.evaluate(allowSoftwareGL)
+  const requests: string[] = []
+  page.on('request', (r) => {
+    if (r.url().includes('/api/')) requests.push(r.url())
+  })
+  await build(page)
+  await expect(renderer(page)).toHaveAttribute('data-renderer', 'webgl2')
+  const gl = page.locator('canvas[data-backend="webgl2"]')
+  await expect(gl).toBeVisible()
+  expect(requests.filter((url) => url.endsWith('/mesh'))).toHaveLength(1)
+  expect(requests.filter((url) => url.endsWith('/raster'))).toHaveLength(0)
+  requests.length = 0
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Grid').click()
+  const start = await modelPixels(page)
+  // Require a filled surface and background, not just a few outline pixels.
+  const contrast = (pixels: number[]) => {
+    const sorted = pixels.toSorted((a, b) => a - b)
+    return sorted[Math.floor(sorted.length * 0.9)] - sorted[Math.floor(sorted.length * 0.1)]
+  }
+  expect(contrast(start)).toBeGreaterThan(20)
+  await evidence(page, 'webgl2')
+  const { x, y, width, height } = (await canvas(page).boundingBox())!
+  await page.mouse.move(x + width / 2, y + height / 2)
+  await page.mouse.down()
+  await page.mouse.move(x + width / 2 + 110, y + height / 2 + 32, { steps: 12 })
+  // A cleared canvas, a static box, or just moving edges cannot pass.
+  await expect
+    .poll(async () => {
+      const moved = await modelPixels(page)
+      if (contrast(moved) <= 20) return 0
+      return moved.filter((v, i) => Math.abs(v - start[i]) > 12).length
+    })
+    .toBeGreaterThan(start.length * 0.1)
+  await page.mouse.up()
+  await button('Toggle theme').click()
+  await button('Select part').click()
+  await evidence(page, 'webgl2-moved')
+  expect(requests).toEqual([])
+  const raster = page.waitForRequest((r) => r.url().endsWith('/raster'))
+  await gl.evaluate((el: HTMLCanvasElement) => {
+    el.getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext()
+  })
+  const step = await degrees(page)
+  expect((await raster).postDataJSON()).toMatchObject({
+    dark: true,
+    selectedPartId: 'part',
+    showGrid: false,
+    azimuthDegrees: expect.closeTo(-58 - 110 * step),
+    elevationDegrees: expect.closeTo(20 + 32 * step),
+  })
+  await expect(renderer(page)).toHaveAttribute('data-renderer', 'raster')
+  await expect(gl).toBeHidden()
+  expect((await coverage(page)).area).toBeGreaterThan(0.04)
+  await evidence(page, 'webgl2-loss')
 })
 // Diagnostic for a machine with a display and a Vulkan adapter. No flags or
 // test hooks are needed in the shipped app. The captured device is real Dawn.
