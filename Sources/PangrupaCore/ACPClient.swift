@@ -609,13 +609,16 @@ public actor ACPClient {
     private var streamedOutput: Int?
 
     private let onDelta: (@Sendable (String) -> Void)?
+    private let onThought: (@Sendable () -> Void)?
     private var ended = false
     private var plan: PublicSummary?
     private var lastPlan: String?
 
     func observePlan(_ summary: PublicSummary) { plan = summary }
 
-    public init(pipe: ACPPipe, onDelta: (@Sendable (String) -> Void)? = nil) {
+    public init(pipe: ACPPipe, onDelta: (@Sendable (String) -> Void)? = nil,
+                onThought: (@Sendable () -> Void)? = nil) {
+        self.onThought = onThought
         self.onDelta = onDelta
         self.pipe = pipe
     }
@@ -908,10 +911,13 @@ public actor ACPClient {
             plan?.append((lastPlan == nil ? "" : "\n") + text)
             lastPlan = text
         case "agent_thought_chunk":
-            if update["content"]?["type"]?.stringValue == "text",
-                let text = update["content"]?["text"]?.stringValue
-            {
-                if thoughtText.utf8.count + text.utf8.count <= 1 << 20 { thoughtText += text }
+            guard update["content"]?["type"]?.stringValue == "text",
+                  let text = update["content"]?["text"]?.stringValue, !text.isEmpty else { return }
+            if let onThought {
+                // Local chat needs activity only. Never retain private text in its reply.
+                if messageText.isEmpty { onThought() }
+            } else if thoughtText.utf8.count + text.utf8.count <= 1 << 20 {
+                thoughtText += text
             }
         case "usage_update":
             // `usage_update` carries `used`/`size` in the protocol; some agents

@@ -241,20 +241,52 @@ extension ServerTests {
             (AppSettings(), LLMClient(settings: AppSettings(), transport: SummaryProvider(output: output),
                                       environment: ["PANGRUPA_API_KEY": "test-only"]))
         }
-        let live = try await waitFor(projects, id) { $0.thinkingSummary?.hasSuffix("latest ✓") == true }
+        let live = try await waitFor(projects, id) { $0.thinkingUpdates == 1001 }
+        XCTAssertTrue(live.thinkingSummary?.hasSuffix("latest ✓") == true)
         XCTAssertGreaterThan(live.thinkingSummary?.utf8.count ?? 0, 8188)
         XCTAssertFalse(live.thinkingSummary?.contains("preview-marker") ?? true)
         XCTAssertLessThanOrEqual(live.thinkingSummary?.utf8.count ?? 0, 8192)
         XCTAssertFalse(live.thinkingSummary?.contains("�") ?? true)
         let reply = try await waitFor(projects, id) { $0.reply == "Final" }
         XCTAssertNil(reply.thinkingSummary)
+        XCTAssertNil(reply.thinkingUpdates)
         let done = try await waitFor(projects, id) { $0.state != .running }
         XCTAssertNil(done.thinkingSummary)
+        XCTAssertNil(done.thinkingUpdates)
         await events.finish()
         let updates = await observer.value
         XCTAssertTrue(updates.contains { $0.thinkingSummary == live.thinkingSummary })
+        let counts = updates.compactMap(\.thinkingUpdates)
+        XCTAssertEqual(counts.first, 1)
+        XCTAssertEqual(counts.last, 1001)
+        XCTAssertEqual(counts, counts.sorted())
+        XCTAssertLessThan(counts.count, 50)
+        XCTAssertTrue(updates.allSatisfy { $0.reply.isEmpty || $0.thinkingUpdates == nil })
         XCTAssertTrue(updates.allSatisfy { $0.reply.isEmpty || $0.thinkingSummary == nil })
         XCTAssertEqual(updates.map(\.sequence), Array(Set(updates.map(\.sequence))).sorted())
+        try assertNoSummary(root: root, project: project.id, job: done)
+    }
+
+    func testThoughtOnlyCancellationClearsLiveHistoryWithoutAPlan() async throws {
+        let root = try directory()
+        let projects = try Projects(Vault(root))
+        let project = try await projects.save(Save(id: nil, name: "Plate", script: "", updatedAt: nil))
+        let id = UUID().uuidString.lowercased()
+        let command = TurnCommand(jobId: id, projectId: project.id, updatedAt: project.updatedAt, message: "Build")
+        _ = try await projects.start(command, events: Events()) { output in
+            let transport = OfflineProvider(slow: true, delta: { _ in output.thought() })
+            return (AppSettings(), LLMClient(settings: AppSettings(), transport: transport,
+                                             environment: ["PANGRUPA_API_KEY": "test-only"]))
+        }
+        let live = try await waitFor(projects, id) { $0.thinkingUpdates == 2 }
+        XCTAssertNil(live.thinkingSummary)
+        let history = try await projects.history(project.id)
+        XCTAssertEqual(history.job?.thinkingUpdates, 2)
+        let stopped = try await projects.cancel(id)
+        XCTAssertGreaterThan(stopped.sequence, live.sequence)
+        XCTAssertNil(stopped.thinkingUpdates)
+        let done = try await waitFor(projects, id) { $0.state != .running }
+        XCTAssertNil(done.thinkingUpdates)
         try assertNoSummary(root: root, project: project.id, job: done)
     }
 
@@ -273,20 +305,24 @@ extension ServerTests {
         XCTAssertGreaterThanOrEqual(start, earliest)
         XCTAssertLessThanOrEqual(start, Int64(Date().timeIntervalSince1970 * 1000))
         let before = try await waitFor(projects, id) { $0.thinkingSummary != nil }
+        XCTAssertNotNil(before.thinkingUpdates)
         let steered = try await projects.steer(id, Direction(id: UUID().uuidString.lowercased(), message: "Wider"))
         XCTAssertNil(steered.thinkingSummary)
+        XCTAssertNil(steered.thinkingUpdates)
         XCTAssertEqual(steered.startedAtMs, start)
         let reloaded = try await projects.history(project.id)
         XCTAssertEqual(reloaded.job?.startedAtMs, start)
         XCTAssertGreaterThan(steered.sequence, before.sequence)
-        let next = try await waitFor(projects, id) { $0.thinkingSummary != nil }
+        let next = try await waitFor(projects, id) { $0.thinkingUpdates == 1001 }
         try assertNoSummary(root: root, project: project.id, job: next)
         let stopped = try await projects.cancel(id)
         XCTAssertGreaterThan(stopped.sequence, next.sequence)
         XCTAssertNil(stopped.thinkingSummary)
+        XCTAssertNil(stopped.thinkingUpdates)
         let done = try await waitFor(projects, id) { $0.state != .running }
         XCTAssertEqual(done.startedAtMs, start)
         XCTAssertNil(done.thinkingSummary)
+        XCTAssertNil(done.thinkingUpdates)
         try assertNoSummary(root: root, project: project.id, job: done)
     }
 
@@ -294,6 +330,7 @@ extension ServerTests {
         for file in [project + ".json", job.filename] {
             let data = try Data(contentsOf: root.appendingPathComponent(file))
             XCTAssertNil(data.range(of: Data("thinkingSummary".utf8)))
+            XCTAssertNil(data.range(of: Data("thinkingUpdates".utf8)))
             XCTAssertNil(data.range(of: Data("preview-marker".utf8)))
         }
     }
@@ -350,13 +387,16 @@ private actor SteeringProvider: LLMTransport {
 private struct SummaryProvider: LLMTransport {
     let output: TurnOutput
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+        output.thought()
         output.summary("preview-marker")
         output.summary(String(repeating: "🛠", count: 3000))
         output.summary(String(repeating: "🛠", count: 2200))
         output.summary("latest ✓")
+        for _ in 0..<1000 { output.thought() }
         try await Task.sleep(for: .milliseconds(350))
         output.delta("Final")
         output.summary("late preview-marker")
+        output.thought()
         try await Task.sleep(for: .milliseconds(100))
         return HTTPResponse(status: 200, body: Data(#"{"choices":[{"message":{"content":"Final"}}]}"#.utf8))
     }

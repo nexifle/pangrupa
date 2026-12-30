@@ -139,8 +139,13 @@ final class StreamingTests: XCTestCase {
         case "$denied" in *cancelled*) :;; *) exit 5;; esac
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"private"}}}}'
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":""}}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"wrong session"}}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":""}}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"image","text":"not text"}}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"private"}}}}'
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"plan","entries":[{"content":"later","status":"pending"},{"content":"Checking fit","status":"in_progress"}]}}}'
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"late"}}}}'
         echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
         read -r cancel
         """#
@@ -165,14 +170,17 @@ final class StreamingTests: XCTestCase {
             let settings = try fixture(root, mode: mode)
             let sink = TextSink()
             let summary = TextSink()
+            let activity = TextSink()
             let provider = ACPProvider(transport: ProcessACPTransport(), scratchRoot: root, onDelta: { sink.append($0) },
-                                       onSummary: { summary.append($0) })
+                                       onSummary: { summary.append($0) }, onThought: { activity.append("+") })
             let result = await provider.generate(message: "box", settings: settings)
             if mode == "die" { XCTAssertThrowsError(try result.get()) }
             else {
                 XCTAssertEqual(try result.get().reply, "ok")
                 XCTAssertEqual(sink.value, "ok")
                 XCTAssertEqual(summary.value, "Checking fit")
+                XCTAssertEqual(activity.value, "++")
+                XCTAssertEqual(try result.get().reasoning, "")
             }
         }
     }

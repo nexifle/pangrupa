@@ -164,6 +164,7 @@ public final class LLMClient: @unchecked Sendable {
     private let environmentDestination: String
     private let onDelta: (@Sendable (String) -> Void)?
     private let onSummary: (@Sendable (String) -> Void)?
+    private let onThought: (@Sendable () -> Void)?
     /// HTTP transport (injectable for tests).
     public let transport: LLMTransport
     /// Subprocess transport for the `acp` provider (injectable for tests).
@@ -182,12 +183,14 @@ public final class LLMClient: @unchecked Sendable {
         acpTransport: ACPTransport = ProcessACPTransport(), acpScratchDir: URL? = nil,
         acpCapabilityObserver: (@Sendable (ACPAgentCapabilities) -> Void)? = nil,
         onDelta: (@Sendable (String) -> Void)? = nil,
-        onSummary: (@Sendable (String) -> Void)? = nil
+        onSummary: (@Sendable (String) -> Void)? = nil,
+        onThought: (@Sendable () -> Void)? = nil
     ) {
         self.settingsProvider = settings
         self.environmentDestination = environment["PANGRUPA_BOUND_DESTINATION"] ?? settings().llm.destination
         self.onDelta = onDelta
         self.onSummary = onSummary
+        self.onThought = onThought
         self.transport = transport
         self.environment = environment
         self.acpTransport = acpTransport
@@ -299,7 +302,7 @@ public final class LLMClient: @unchecked Sendable {
     ) async -> Result<LLMReply, LLMError> {
         let provider = ACPProvider(
             transport: acpTransport, scratchRoot: acpScratchRoot,
-            capabilityObserver: acpCapabilityObserver, onDelta: onDelta, onSummary: onSummary)
+            capabilityObserver: acpCapabilityObserver, onDelta: onDelta, onSummary: onSummary, onThought: onThought)
         let result = await provider.generate(
             message: message, history: history, images: images, current: current,
             settings: settings)

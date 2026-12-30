@@ -56,6 +56,7 @@ struct Job: Codable, Sendable {
     var directions: [Direction]?
     /// Set only on a live snapshot, never on the durable job.
     var thinkingSummary: String?
+    var thinkingUpdates: Int?
 
     var generation: Int { directions?.count ?? 0 }
     var combinedMessage: String { ([message] + (directions ?? []).map(\.message)).joined(separator: "\n\n") }
@@ -67,6 +68,8 @@ struct Job: Codable, Sendable {
         guard state == .running else { return self }
         var copy = self
         copy.state = .failed
+        copy.thinkingUpdates = nil
+        copy.thinkingSummary = nil
         copy.error = "The server stopped. The provider outcome is unknown. This request was not retried."
         copy.sequence = 9_007_199_254_740_991
         return copy
@@ -93,10 +96,12 @@ struct ActiveTurn {
     // the latest 8 KiB, skipping any partial UTF-8 scalar at the leading edge.
     private static let summaryLimit = 8192
     var summary = [UInt8]()
+    var thoughtCount = 0
     var flush: Task<Void, Never>?
 
     var snapshot: Job {
         var copy = job
+        if thoughtCount > 0 { copy.thinkingUpdates = thoughtCount }
         if !summary.isEmpty {
             let bytes = summary.suffix(Self.summaryLimit).drop { $0 & 0xc0 == 0x80 }
             copy.thinkingSummary = String(decoding: bytes, as: UTF8.self)
@@ -104,41 +109,48 @@ struct ActiveTurn {
         return copy
     }
 
-    mutating func clearSummary() {
+    mutating func clearThinking() {
         flush?.cancel()
         flush = nil
         summary.removeAll()
+        thoughtCount = 0
+    }
+
+    private var acceptsThinking: Bool {
+        job.reply.isEmpty && ["Thinking", "Checking", "Repairing"].contains(job.phase ?? "")
     }
 
     fileprivate mutating func apply(_ update: Progress) -> Job? {
-        let now = ContinuousClock.now
+        let immediate: Bool
         switch update {
+        case .thought(let take):
+            guard acceptsThinking else { return nil }
+            immediate = thoughtCount == 0
+            thoughtCount += take()
         case .summary(let text):
-            guard job.reply.isEmpty, ["Thinking", "Checking", "Repairing"].contains(job.phase ?? "") else { return nil }
-            let first = summary.isEmpty
-            guard !text.isEmpty else { return nil }
+            guard acceptsThinking, !text.isEmpty else { return nil }
+            immediate = summary.isEmpty
             let bytes = text.utf8.suffix(Self.summaryLimit)
             if summary.count + bytes.count > 2 * Self.summaryLimit {
                 summary = Array(summary.suffix(Self.summaryLimit - bytes.count))
             }
             summary.append(contentsOf: bytes)
-            job.sequence += 1
-            if !first, now - lastEmission < .milliseconds(50) { return nil }
-            flush?.cancel()
-            flush = nil
         case .delta(let text):
-            guard job.reply.utf8.count + text.utf8.count <= 512 << 10 else { return nil }
-            clearSummary()
-            let first = job.reply.isEmpty
+            guard !text.isEmpty, job.reply.utf8.count + text.utf8.count <= 512 << 10 else { return nil }
+            clearThinking()
+            immediate = job.reply.isEmpty
             job.reply += text
-            job.sequence += 1
-            if !first, now - lastEmission < .milliseconds(50) { return nil }
         case .phase(let phase):
-            clearSummary()
+            clearThinking()
             if phase == "Repairing" || phase == "Checking" { job.reply = "" }
             job.phase = phase
-            job.sequence += 1
+            immediate = true
         }
+        job.sequence += 1
+        let now = ContinuousClock.now
+        if !immediate, now - lastEmission < .milliseconds(50) { return nil }
+        flush?.cancel()
+        flush = nil
         lastEmission = now
         return snapshot
     }
@@ -146,9 +158,43 @@ struct ActiveTurn {
 
 struct TurnOutput: Sendable {
     let delta, summary: @Sendable (String) -> Void
+    var thought: @Sendable () -> Void = {}
 }
 typealias TurnProvider = @Sendable (TurnOutput) async throws -> (AppSettings, LLMClient)
-private enum Progress: Sendable { case delta(String), summary(String), phase(String) }
+private enum Progress: Sendable {
+    case delta(String), summary(String), phase(String), thought(@Sendable () -> Int)
+}
+
+/// At most one queued count per burst. Seal a burst before any other event so
+/// later thoughts cannot be pulled forward across a plan, reply or new prompt.
+private final class ProgressFeed: @unchecked Sendable {
+    private final class Batch: @unchecked Sendable { var count = 0 }
+    private let lock = NSLock()
+    private var current = Batch()
+    private let updates = AsyncStream<Progress>.makeStream()
+    var stream: AsyncStream<Progress> { updates.stream }
+    func finish() { updates.continuation.finish() }
+
+    func yield(_ event: Progress) {
+        lock.withLock {
+            if current.count > 0 { current = Batch() }
+            updates.continuation.yield(event)
+        }
+    }
+
+    func thought() {
+        lock.withLock {
+            current.count += 1
+            guard current.count == 1 else { return }
+            updates.continuation.yield(.thought { [lock, current] in
+                lock.withLock {
+                    defer { current.count = 0 }
+                    return current.count
+                }
+            })
+        }
+    }
+}
 
 extension Projects {
     func history(_ id: String) throws -> History {
@@ -178,8 +224,8 @@ extension Projects {
         guard job.state == .running, let events = active[project]?.events else { return job }
         active[project]?.task.cancel()
         // Hide public previews immediately, even while a slow provider drains.
-        guard job.thinkingSummary != nil else { return job }
-        active[project]?.clearSummary()
+        guard job.thinkingSummary != nil || job.thinkingUpdates != nil else { return job }
+        active[project]?.clearThinking()
         active[project]?.job.sequence += 1
         guard let cleared = active[project]?.job else { return job }
         await events.send(cleared)
@@ -206,13 +252,14 @@ extension Projects {
         }
         job.sequence += 1
         job.thinkingSummary = nil
+        job.thinkingUpdates = nil
         job.reply = ""
         job.phase = "Thinking"
         // Persist the new receipt before cancelling. No actor hop until both the
         // generation fence and the replacement task are installed.
         try vault.write(job, to: job.filename)
         turn.task.cancel()
-        turn.clearSummary()
+        turn.clearThinking()
         turn.job = job
         turn.task = generate(job, turn.input, turn.document, turn.provider, turn.events, after: turn.task)
         active[job.projectId] = turn
@@ -304,10 +351,10 @@ extension Projects {
                                                 attributes: [.posixPermissions: 0o700])
         #endif
         defer { try? FileManager.default.removeItem(at: scratch) }
-        let updates = AsyncStream<Progress>.makeStream()
+        let updates = ProgressFeed()
         let (captured, client) = try await provider(TurnOutput(
-            delta: { updates.continuation.yield(.delta($0)) },
-            summary: { updates.continuation.yield(.summary($0)) }))
+            delta: { updates.yield(.delta($0)) }, summary: { updates.yield(.summary($0)) },
+            thought: { updates.thought() }))
         var settings = captured
         try Task.checkCancellation()
         // A disposable journal indexes a snapshot. Commit both new messages, script and
@@ -350,13 +397,13 @@ extension Projects {
         let result = await runner.requestTurn(session: session, message: prompt, photos: photos, stl: stl) { event in
             switch event {
             case .llmStarted(let repair, _, let noop):
-                updates.continuation.yield(.phase(repair ? "Repairing" : noop ? "Checking" : "Thinking"))
-            case .execStarted: updates.continuation.yield(.phase("Building"))
-            case .stlStarted: updates.continuation.yield(.phase("Analyzing STL"))
+                updates.yield(.phase(repair ? "Repairing" : noop ? "Checking" : "Thinking"))
+            case .execStarted: updates.yield(.phase("Building"))
+            case .stlStarted: updates.yield(.phase("Analyzing STL"))
             default: break
             }
         }
-        updates.continuation.finish()
+        updates.finish()
         await consumer.value
         return result
     }
@@ -368,7 +415,8 @@ extension Projects {
         let previous = active[id]?.job.sequence
         if let event = active[id]?.apply(update) {
             await events.send(event)
-        } else if case .summary = update, active[id]?.job.sequence != previous, active[id]?.flush == nil {
+        } else if active[id]?.job.sequence != previous, active[id]?.job.reply.isEmpty == true,
+                  active[id]?.flush == nil {
             // A final fragment in a burst should still reach the browser during an idle pause.
             active[id]?.flush = Task {
                 do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
@@ -427,7 +475,7 @@ extension Projects {
         }
         // The project is authoritative if shutdown interrupts the secondary lookup write.
         try? vault.write(job, to: job.filename)
-        active[id]?.clearSummary()
+        active[id]?.clearThinking()
         active[id] = nil
         await events.send(job)
     }

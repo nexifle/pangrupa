@@ -29,9 +29,13 @@ export function latest(current: Job | undefined, next: Job) {
       current.state !== 'running')
   )
     return current
-  if (next.state !== 'running' && next.thinkingSummary !== undefined) {
+  if (
+    next.state !== 'running' &&
+    (next.thinkingSummary !== undefined || next.thinkingUpdates !== undefined)
+  ) {
     const terminal = { ...next }
     delete terminal.thinkingSummary
+    delete terminal.thinkingUpdates
     return terminal
   }
   return next
