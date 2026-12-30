@@ -194,6 +194,25 @@ test('Local streaming without CORS: one paid request across navigation, disconne
   }
 })
 
+test('Local copied link authenticates in a clean profile with the exact POST origin', async ({
+  page,
+  browser,
+}) => {
+  const other = await browser.newPage()
+  try {
+    const link = page.url()
+    const session = other.waitForResponse((response) => response.url().endsWith('/api/v1/session'))
+    await other.goto(link)
+    const response = await session
+    expect(await response.request().headerValue('origin')).toBe(new URL(link).origin)
+    expect(response.status()).toBe(200)
+    await expect(other.getByLabel('Part name')).toBeVisible()
+    await other.reload()
+    await expect(other.getByLabel('Part name')).toBeVisible()
+  } finally {
+    await other.close()
+  }
+})
 test('Local rejects invalid session, origin, wrong launch code, missing CSRF and out-of-project paths', async ({
   page,
   localURL,

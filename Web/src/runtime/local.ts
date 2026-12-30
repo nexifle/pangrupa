@@ -5,6 +5,9 @@ class Busy extends Error {}
 async function request(path: string, csrf?: string, body?: unknown, signal?: AbortSignal) {
   const response = await fetch(root + path, {
     mode: 'same-origin',
+    // Firefox sends Origin: null on same-origin POSTs under the page's
+    // no-referrer policy. Send only the loopback origin, never the private link.
+    referrerPolicy: 'strict-origin',
     signal,
     cache: 'no-store',
     redirect: 'error',
