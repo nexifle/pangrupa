@@ -40,9 +40,12 @@ package enum WindowsStorage {
             defer { storage.deallocate() }
             let acl = storage.bindMemory(to: ACL.self, capacity: 1)
             var descriptor = SECURITY_DESCRIPTOR()
+            // WinSDK cannot import winnt.h's composite FILE_ALL_ACCESS macro:
+            // STANDARD_RIGHTS_REQUIRED | SYNCHRONIZE | 0x1FF.
+            let fileAllAccess: DWORD = 0x001F_01FF
             guard InitializeAcl(acl, DWORD(size), DWORD(ACL_REVISION)),
                   AddAccessAllowedAceEx(acl, DWORD(ACL_REVISION), DWORD(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE),
-                                        DWORD(FILE_ALL_ACCESS), user),
+                                        fileAllAccess, user),
                   InitializeSecurityDescriptor(&descriptor, DWORD(SECURITY_DESCRIPTOR_REVISION)),
                   SetSecurityDescriptorControl(&descriptor, SECURITY_DESCRIPTOR_CONTROL(SE_DACL_PROTECTED),
                                                SECURITY_DESCRIPTOR_CONTROL(SE_DACL_PROTECTED)),

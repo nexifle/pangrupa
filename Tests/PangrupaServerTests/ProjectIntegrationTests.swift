@@ -24,6 +24,14 @@ private actor OfflineProvider: LLMTransport {
     }
 }
 
+private extension Projects {
+    // Capture the task in the same actor turn as admission, before finish can remove it.
+    func startTracked(_ input: TurnCommand, events: Events, provider: @escaping TurnProvider) throws -> (Job, Task<Void, Never>) {
+        let job = try start(input, events: events, provider: provider)
+        return (job, try XCTUnwrap(active[input.projectId]?.task))
+    }
+}
+
 extension ServerTests {
     func testLegacySnapshotOwnerLockHistoryAndPortableCopy() async throws {
         let root = try directory()
@@ -82,7 +90,7 @@ extension ServerTests {
             let project = try await projects.save(Save(id: nil, name: "Plate", script: "let part = Box(8,4,2)", updatedAt: nil))
             command = TurnCommand(jobId: UUID().uuidString.lowercased(), projectId: project.id,
                                   updatedAt: project.updatedAt, message: "Describe http://127.0.0.1:1/never-fetch")
-            let first = try await projects.start(command, events: events) { output in
+            let (first, generation) = try await projects.startTracked(command, events: events) { output in
                 let fake = OfflineProvider(delta: output.delta)
                 return (settings, LLMClient(settings: settings, transport: fake, environment: ["PANGRUPA_API_KEY": "test-only"]))
             }
@@ -103,6 +111,8 @@ extension ServerTests {
             let current = try await projects.get(project.id)
             XCTAssertGreaterThan(current.updatedAt, project.updatedAt)
             XCTAssertEqual(current.script, project.script)
+            // A terminal receipt is visible while the final event can still retain the vault.
+            await generation.value
         }
         let reopened = try Projects(Vault(root))
         let replay = try await reopened.start(command, events: events) { _ in XCTFail("replayed"); throw Failure.invalid }

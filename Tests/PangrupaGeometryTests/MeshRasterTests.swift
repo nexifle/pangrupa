@@ -10,6 +10,16 @@ final class MeshRasterTests: XCTestCase {
         return (b(style.background.x), b(style.background.y), b(style.background.z))
     }
 
+    private func countPixels(in image: RGBAImage, matching matches: (UInt8, UInt8, UInt8) -> Bool) -> Int {
+        var count = 0
+        for offset in stride(from: 0, to: image.pixels.count, by: 4) {
+            let red = image.pixels[offset]
+            let green = image.pixels[offset + 1]
+            let blue = image.pixels[offset + 2]
+            if matches(red, green, blue) { count += 1 }
+        }
+        return count
+    }
     // MARK: Viewport render
 
     func testTransparentRasterKeepsStraightColourAndCoverage() {
@@ -305,9 +315,10 @@ final class MeshRasterTests: XCTestCase {
         XCTAssertEqual(centre.g, bgBytes.1)
         XCTAssertEqual(centre.b, bgBytes.2)
 
-        let nonBG = (0..<(120 * 120)).filter { i in
-            image.pixels[i * 4] != bgBytes.0 || image.pixels[i * 4 + 1] != bgBytes.1 || image.pixels[i * 4 + 2] != bgBytes.2
-        }.count
+        func differsFromBackground(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> Bool {
+            red != bgBytes.0 || green != bgBytes.1 || blue != bgBytes.2
+        }
+        let nonBG = countPixels(in: image, matching: differsFromBackground)
         XCTAssertGreaterThan(nonBG, 50, "wireframe must draw cube edges even when showEdges is false")
 
         let sphere = GeoImagingFixtures.sphere(radius: 10, rings: 12, segments: 16)
@@ -317,9 +328,7 @@ final class MeshRasterTests: XCTestCase {
             width: 120,
             height: 120,
             style: style)
-        let sphereNonBG = (0..<(120 * 120)).filter { i in
-            sphereWire.pixels[i * 4] != bgBytes.0 || sphereWire.pixels[i * 4 + 1] != bgBytes.1 || sphereWire.pixels[i * 4 + 2] != bgBytes.2
-        }.count
+        let sphereNonBG = countPixels(in: sphereWire, matching: differsFromBackground)
         XCTAssertGreaterThan(sphereNonBG, 50, "wireframe must fall back to unique edges for smooth meshes")
     }
 
@@ -350,9 +359,9 @@ final class MeshRasterTests: XCTestCase {
         XCTAssertEqual(centre.g, expected.1)
         XCTAssertEqual(centre.b, expected.2)
 
-        let darkEdgePixels = (0..<(120 * 120)).filter { i in
-            Int(image.pixels[i * 4]) < 40 && Int(image.pixels[i * 4 + 1]) < 40 && Int(image.pixels[i * 4 + 2]) < 40
-        }.count
+        let darkEdgePixels = countPixels(in: image) { red, green, blue in
+            red < 40 && green < 40 && blue < 40
+        }
         XCTAssertGreaterThan(darkEdgePixels, 50, "hidden line must draw edges even when showEdges is false")
     }
 
