@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
-import { test as local, expect } from './fixtures'
+import { test as local, expect, selectOption } from './fixtures'
 import { web } from './web'
 
 for (const [label, test, native] of [
@@ -12,6 +12,7 @@ for (const [label, test, native] of [
     const open = page.locator('#settings-trigger')
     const sheet = page.getByRole('dialog')
     const save = sheet.getByRole('button', { name: 'Save', exact: true })
+    const renderer = sheet.getByRole('combobox', { name: '3D renderer' })
     const fields = [
       'Max tokens',
       'AI timeout (s)',
@@ -38,7 +39,7 @@ for (const [label, test, native] of [
     if (native) {
       await expect(sheet).toContainText('settings.json')
       await expect(sheet).toContainText('Effective STL limit: 2 MiB')
-      await sheet.getByLabel('3D renderer').selectOption('cpu')
+      await selectOption(renderer, 'CPU · MeshRaster')
     } else {
       await expect(sheet).not.toContainText('settings.json')
       await expect(sheet.getByRole('button', { name: 'Quit' })).toHaveCount(0)
@@ -50,12 +51,12 @@ for (const [label, test, native] of [
     await open.click()
     for (const [i, name] of fields.entries())
       await expect(sheet.getByLabel(name)).toHaveValue(saved[i])
-    if (native) await expect(sheet.getByLabel('3D renderer')).toHaveValue('cpu')
+    if (native) await expect(renderer).toHaveText('CPU · MeshRaster')
     const reset = sheet.getByRole('button', { name: 'Reset to defaults' })
     await reset.click()
     for (const [i, name] of fields.entries())
       await expect(sheet.getByLabel(name)).toHaveValue(defaults[i])
-    if (native) await expect(sheet.getByLabel('3D renderer')).toHaveValue('auto')
+    if (native) await expect(renderer).toHaveText('Auto · prefer GPU')
     await page.keyboard.press('Escape')
     await open.click()
     await expect(sheet.getByLabel('Max tokens')).toHaveValue('4096')
@@ -90,11 +91,9 @@ for (const [label, test, native] of [
     await once(server, 'listening')
     try {
       await page.locator('#settings-trigger').click()
-      const sheet = page.getByRole('dialog')
-      await sheet
-        .getByLabel('Endpoint URL')
-        .fill(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`)
-      if (native) await sheet.getByRole('checkbox', { name: /Allow/ }).check()
+      const sheet = page.getByRole('dialog', { name: 'Settings' })
+      const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`
+      await sheet.getByLabel('Endpoint URL').fill(endpoint)
       await sheet.getByRole('switch', { name: 'Separate vision model' }).click()
       await sheet.getByLabel('Vision model', { exact: true }).fill('image-model')
       const key = sheet.getByLabel('API key')
@@ -186,7 +185,6 @@ local('saved token limit reaches the next Local turn with reduced motion', async
     await sheet
       .getByLabel('Endpoint URL')
       .fill(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`)
-    await sheet.getByRole('checkbox', { name: /Allow/ }).check()
     await sheet.getByLabel('API key').fill('new-turn-key')
     await sheet.getByLabel('Max tokens').fill('4096')
     await sheet.getByRole('button', { name: 'Save', exact: true }).click()

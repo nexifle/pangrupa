@@ -41,6 +41,15 @@ extension ServerTests {
         let choice = try input("one", model: "sample-high")
         let models = try await providers.models(choice)
         XCTAssertEqual(models.models, [.init(id: "sample-high", name: "Sample (High)"), .init(id: "sample-low", name: "Sample (Low)")])
+        let status = await providers.status()
+        let catalog = try await providers.catalog(CatalogInput(revision: status.revision, provider: "acp", acpAgentID: "one"))
+        XCTAssertEqual(catalog.models, models.models)
+        for invalid in ["two", "missing"] {
+            do {
+                _ = try await providers.catalog(CatalogInput(revision: status.revision, provider: "acp", acpAgentID: invalid))
+                XCTFail("Ran an unconfigured or generic agent")
+            } catch is Failure {}
+        }
         XCTAssertEqual(store.load().llm.selectedACPAgent?.model, "")
         do { _ = try await providers.models(input("two", model: "")); XCTFail("Ran a generic profile") }
         catch let error as Failure { XCTAssertEqual(error.code, "provider") }
@@ -53,6 +62,53 @@ extension ServerTests {
         XCTAssertEqual(store.load().llm.selectedACPAgent?.model, "")
     }
 
+    func testCatalogInFlightUsesDiscoveryIdentityNotModelRevision() async throws {
+        let root = try directory()
+        let executable = root.appendingPathComponent("agy")
+        try Data("""
+        #!/bin/sh
+        touch started
+        while [ ! -f release ]; do sleep 0.02; done
+        echo 'sample-high Sample (High)'
+        """.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let store = SettingsStore(url: root.appendingPathComponent("settings.json"), environment: [:])
+        var settings = AppSettings()
+        settings.llm.acpAgents = [ACPAgent(id: "one", command: executable.path)]
+        try store.save(settings)
+        let providers = try Providers(Vault(root), store: store)
+        let started = root.appendingPathComponent("acp/started")
+        let release = root.appendingPathComponent("acp/release")
+        for externalChange in [false, true] {
+            let status = await providers.status()
+            let input = CatalogInput(revision: status.revision, provider: "acp", acpAgentID: "one")
+            let pending = Task { try await providers.catalog(input) }
+            defer { pending.cancel() }
+            for _ in 0..<200 where !FileManager.default.fileExists(atPath: started.path) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
+            do { _ = try await providers.catalog(input); XCTFail("Duplicate discovery started") }
+            catch let error as Failure { XCTAssertEqual(error.code, "busy") }
+            if externalChange {
+                try store.save(AppSettings())
+            } else {
+                let body = try JSONSerialization.data(withJSONObject: ["revision": status.revision.uuidString, "model": "other"])
+                _ = try await providers.select(JSONDecoder().decode(ProviderSelection.self, from: body))
+            }
+            try Data().write(to: release)
+            do {
+                let result = try await pending.value
+                XCTAssertFalse(externalChange)
+                XCTAssertEqual(result.models.first?.id, "sample-high")
+            } catch let error as Failure {
+                XCTAssertTrue(externalChange)
+                XCTAssertEqual(error.code, "conflict")
+            }
+            try FileManager.default.removeItem(at: started)
+            try FileManager.default.removeItem(at: release)
+        }
+    }
     func testDiscoveryAgyBounds() async throws {
         let root = try directory()
         let command = root.appendingPathComponent("agy")

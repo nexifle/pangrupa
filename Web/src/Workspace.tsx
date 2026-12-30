@@ -29,10 +29,12 @@ import { ComposerPicker } from './ComposerPicker'
 import { TurnActivity } from './TurnActivity'
 import { useConversation, moveComposer } from './conversation'
 import { Bubble, CodeBlock, FilePreview, Files, lineCount } from './History'
-import { listOptions, readOptions, panel, panels, edit, edits } from './state'
+import { listOptions, readOptions, panel, panels, draftRename, edit, edits } from './state'
 import { Parts } from './Parts'
 import { ModelPanel, Pane } from './Model'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './components/ui/resizable'
+import { ScrollArea } from './components/ui/scroll-area'
+import { Select } from './components/ui/select'
 import { useGroupRef, type GroupProps } from 'react-resizable-panels'
 import example from '../../examples/scandi-nightstand.pgs?raw'
 
@@ -307,7 +309,8 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
         }
       : blank)
   const { name, script } = draft
-  const update = (changes: Partial<Draft>) => edit(id, { ...draft, ...changes })
+  const update = (changes: Partial<Draft>) =>
+    edit(id, { ...draft, ...changes, baseName: patch?.baseName ?? original?.name.trim() })
   const generation = useRef(0)
   function show(open: boolean) {
     generation.current++
@@ -344,9 +347,17 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   const save = useMutation({
     mutationKey,
     mutationFn: ({ draft }: { draft: Draft; patch?: Draft; model: Model | null }) =>
-      runtime.projects.save({ ...draft, name: draft.name.trim() }),
+      runtime.projects.save({
+        id: draft.id,
+        updatedAt: draft.updatedAt,
+        name: draft.name.trim(),
+        script: draft.script,
+      }),
     onSuccess: async (result, { patch, model, draft: { script } }) => {
       queryClient.setQueryData(readOptions(runtime, result.id).queryKey, result)
+      queryClient.setQueryData(listOptions(runtime).queryKey, (list) =>
+        list?.map((project) => (project.id === result.id ? result : project)),
+      )
       if (model) queryClient.setQueryData(buildKey(result.id, script), model)
       if (!projectId && edits.state[id] === patch) moveComposer(result.id)
       if (edits.state[id] === patch) edit(id)
@@ -400,7 +411,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
               : 'Ready'
   const saveButton = (
     <button
-      className="capsule justify-center gap-1.5 text-ui font-bold wide:px-3 max-wide:size-[calc(var(--spacing-compact)+0.5rem)]"
+      className="capsule justify-center gap-1.5 text-ui font-bold @xl/model:px-3 @max-xl/model:size-[calc(var(--spacing-compact)+0.5rem)]"
       title="Save"
       disabled={!ready || saving || job.isFetching}
       onClick={() =>
@@ -418,14 +429,14 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
       }
     >
       <Icon icon={FloppyDiskIcon} size={16} />
-      <span className="flex h-compact items-center max-wide:sr-only">Save</span>
+      <span className="flex h-compact items-center @max-xl/model:sr-only">Save</span>
     </button>
   )
   const header = (
     <>
       {!parts && (wide || !temporary) && (
         <button
-          className="tool"
+          className="capsule size-[calc(var(--spacing-compact)+0.5rem)] justify-center @max-md/model:mr-auto"
           aria-label="Show parts"
           id="show-parts"
           data-pane-toggle
@@ -434,17 +445,26 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           <Icon icon={SidebarLeftIcon} size={17} />
         </button>
       )}
-      <div className="min-w-0 grow">
+      <div className="capsule focus-field mr-auto grid min-h-[calc(var(--spacing-compact)+0.5rem)] min-w-24 max-w-72 shrink px-4 @max-md/model:absolute @max-md/model:top-header @max-md/model:left-2">
+        <span
+          aria-hidden="true"
+          className="invisible col-start-1 row-start-1 truncate text-brand leading-5 font-bold"
+        >
+          {name || 'New part'}
+        </span>
         <input
-          className="block w-full text-brand leading-5 font-bold"
+          className="col-start-1 row-start-1 w-full min-w-0 text-brand leading-5 font-bold"
+          size={1}
           aria-label="Part name"
+          spellCheck={false}
+          autoCorrect="off"
           maxLength={100}
           value={name}
           disabled={saving}
           onChange={(e) => update({ name: e.target.value })}
         />
         {model && (
-          <p data-testid="dimensions" className="truncate text-xs text-muted-foreground">
+          <p data-testid="dimensions" className="truncate text-xs text-foreground/85">
             {model.max.map((v, i) => (v - model.min[i]).toFixed(1)).join(' × ')} mm
           </p>
         )}
@@ -545,6 +565,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
             withHandle
             disableDoubleClick
             id="resize-sidebar"
+            className="[&>span]:pointer-events-none"
             aria-label="Resize sidebar"
           />
         )}
@@ -560,7 +581,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           inspector={inspector}
           replacing={!wide && sidebar}
           toggle={toggle}
-          savedName={original?.name}
+          rename={draftRename(patch)}
           dirty={!!patch}
           status={error ? 'Error' : status}
         />
@@ -573,13 +594,14 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           {error}{' '}
           {patch && (
             <button
-              className="underline"
+              className="text-action underline"
               onClick={async () => {
                 if (!confirm('Discard your changes?')) return
                 if (projectId)
-                  await queryClient.invalidateQueries({
-                    queryKey: readOptions(runtime, id).queryKey,
-                  })
+                  await Promise.all([
+                    queryClient.invalidateQueries({ queryKey: readOptions(runtime, id).queryKey }),
+                    queryClient.invalidateQueries({ queryKey: listOptions(runtime).queryKey }),
+                  ])
                 edit(id)
                 save.reset()
               }}
@@ -598,23 +620,18 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
               <Dialog.Title className="grow truncate text-heading font-bold">
                 {name} · Modeling script
               </Dialog.Title>
-              <select
-                aria-label="Load example"
-                value=""
+              <Select
+                compact
+                label={<span className="sr-only">Load example</span>}
+                placeholder="Load example"
+                value={null}
                 disabled={saving || job.isFetching}
-                className="max-w-2/5 rounded-lg border border-border bg-card px-2 py-1 text-ui"
-                onChange={(e) => {
-                  const example = examples.find(([title]) => title === e.target.value)
+                items={examples.map(([title]) => ({ value: title, label: title }))}
+                onChange={(value) => {
+                  const example = examples.find(([title]) => title === value)
                   if (example) load(example[0], example[1])
                 }}
-              >
-                <option disabled value="">
-                  Load example
-                </option>
-                {examples.map(([title]) => (
-                  <option key={title}>{title}</option>
-                ))}
-              </select>
+              />
               <Dialog.Close className="tool" aria-label="Close editor">
                 <Icon icon={MultiplicationSignIcon} size={16} />
               </Dialog.Close>
@@ -622,7 +639,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
             <textarea
               aria-label="Script"
               spellCheck={false}
-              className="min-h-0 flex-1 resize-none rounded-lg bg-card p-3 font-mono text-ui leading-relaxed ring-1 ring-border"
+              className="min-h-0 flex-1 resize-none rounded-lg bg-card p-3 font-mono text-ui leading-relaxed inset-ring-1 inset-ring-border"
               disabled={saving}
               value={script}
               onChange={(e) => update({ script: e.target.value })}
@@ -645,7 +662,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
             )}
             <footer className="flex items-center justify-end gap-3">
               <span className="grow text-muted-foreground">PGS · {lineCount(script)}</span>
-              <Dialog.Close>Done</Dialog.Close>
+              <Dialog.Close className="text-action">Done</Dialog.Close>
               {runtime.cad && (
                 <button
                   className="primary"
@@ -703,6 +720,7 @@ function Chat({
   const list = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const picker = useRef<HTMLInputElement>(null)
+  const composer = useRef<HTMLFormElement>(null)
   const message = useRef<HTMLTextAreaElement>(null)
   const [fileError, setFileError] = useState('')
   const [dragging, setDragging] = useState(false)
@@ -784,18 +802,21 @@ function Chat({
         </span>
       </header>
       {hasHistory ? (
-        <div
+        <ScrollArea
+          key="history"
           role="log"
           aria-label="Messages"
-          className={`min-h-0 flex-1 overflow-y-auto px-1 ${running ? 'pb-1' : 'pb-2'}`}
+          className="min-h-0 flex-1"
+          viewportClassName={`px-1 ${running ? 'pb-1' : 'pb-2'}`}
+          contentClassName="flex min-h-full flex-col"
           ref={list}
           onScroll={(event) => {
             const node = event.currentTarget
             follow.current = node.scrollTop + node.clientHeight >= node.scrollHeight - 24
           }}
         >
-          <div className="flex min-h-full flex-col">
-            <div className="mt-auto shrink-0 space-y-3">
+          <div className="mt-auto shrink-0">
+            <div className="space-y-3">
               {references.length > 0 && (
                 <div>
                   <h3 className="label">References</h3>
@@ -835,9 +856,9 @@ function Chat({
               {job?.state === 'cancelled' && <p className="text-muted-foreground">Cancelled</p>}
             </div>
           </div>
-        </div>
+        </ScrollArea>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1">
+        <ScrollArea className="min-h-0 flex-1" viewportClassName="px-1 pt-1">
           {changed ? (
             <div className="space-y-2">
               <h3 className="text-muted-foreground">Modeling script</h3>
@@ -868,16 +889,25 @@ function Chat({
               </p>
             </>
           )}
-        </div>
+        </ScrollArea>
       )}
       {running && job && (
-        <TurnActivity key={`${job.jobId}:${conversation.instructions.length}`} job={job} />
+        <TurnActivity
+          job={job}
+          action={
+            conversation.stopping
+              ? 'Stopping'
+              : conversation.steering
+                ? 'Sending instruction'
+                : undefined
+          }
+        />
       )}
       {!running && !hasKey && (
         <Link
           to="/settings/providers"
           search={{ project: projectId }}
-          className="flex items-center gap-1 p-2 text-muted-foreground hover:text-foreground"
+          className="flex items-center gap-1 rounded-lg p-2 text-muted-foreground hover:text-foreground"
         >
           <Icon icon={Settings01Icon} size={15} />
           Set up API key
@@ -893,7 +923,8 @@ function Chat({
         </p>
       )}
       <form
-        className={`composer rounded-pane bg-card p-2.5 ring-1 ${dragging ? 'ring-2 ring-ring' : 'ring-border'}`}
+        ref={composer}
+        className={`composer rounded-pane p-2.5 inset-ring-1 ${dragging ? 'bg-selection inset-ring-ring' : 'bg-card inset-ring-border'}`}
         onSubmit={(e) => {
           e.preventDefault()
           send()
@@ -904,7 +935,7 @@ function Chat({
             <button
               key={`${index}-${file.name}`}
               aria-label={`Remove ${file.name}`}
-              className="flex w-full items-center gap-2 py-1 text-xs"
+              className="flex w-full items-center gap-2 rounded-md p-1 text-xs"
               type="button"
               disabled={pending}
               onClick={() => {
@@ -970,7 +1001,7 @@ function Chat({
           >
             <Icon icon={CodeIcon} size={17} />
           </button>
-          {conversation.available && !running && (
+          {conversation.available && (
             <>
               <input
                 type="file"
@@ -989,35 +1020,25 @@ function Chat({
                 className="tool"
                 aria-label="Attach images or STL"
                 title="Attach images or STL"
-                disabled={pending}
+                disabled={pending || running}
                 onClick={() => picker.current?.click()}
               >
                 <Icon icon={Attachment01Icon} size={17} />
               </button>
             </>
           )}
-          {running ? (
-            <span
-              role="status"
-              className="min-w-0 grow truncate px-1 text-xs text-muted-foreground"
-            >
-              {conversation.stopping
-                ? 'Stopping…'
-                : conversation.steering
-                  ? 'Sending instruction…'
-                  : 'Esc to stop'}
-            </span>
-          ) : (
-            <ComposerPicker
-              provider={provider}
-              disabled={pending || conversation.steering || selecting}
-              settings={setup}
-            />
-          )}
+          <ComposerPicker
+            key={running ? `active-model:${job?.jobId}` : 'picker'}
+            anchor={composer}
+            readOnly={running}
+            provider={provider}
+            disabled={pending || conversation.steering || selecting}
+            settings={setup}
+          />
           <button
             key={running ? job?.jobId : 'submit'}
             type="button"
-            className="primary min-h-7 w-[4.75rem] shrink-0 gap-1 rounded-md px-2 text-ui"
+            className="primary ml-auto min-h-7 w-[4.75rem] shrink-0 gap-1 rounded-md px-2 text-ui"
             title={showStop ? 'Stop (Esc in message)' : running ? 'Send instruction' : 'Send'}
             disabled={
               showStop

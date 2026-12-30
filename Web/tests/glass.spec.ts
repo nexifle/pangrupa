@@ -86,3 +86,97 @@ test('live scene diffuses behind panes, interactive chrome and accessibility fal
   })
   await expect(pane).toHaveCSS('backdrop-filter', 'none')
 })
+
+for (const width of [1440, 820]) {
+  test(`top edge stays live between floating controls at ${width}px`, async ({ page }, info) => {
+    await page.addInitScript(disableAccelerators)
+    await page.reload()
+    await build(page)
+    await page.setViewportSize({ width, height: 800 })
+    const canvas = page.getByLabel('Model viewport', { exact: true })
+    const header = page.locator('.model-header')
+    const title = header.getByLabel('Part name')
+    const mode = page.getByRole('group', { name: 'Drag mode' })
+    await expect(header).toHaveCSS('backdrop-filter', 'none')
+    await expect(header).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(header.locator('.capsule').first()).toHaveCSS('backdrop-filter', /blur/)
+    await expect(canvas).toHaveCSS('height', '800px')
+    await expect(page.locator('[data-renderer="raster"]')).toBeVisible()
+    if (width === 820) {
+      // The split layout and the raster backing store settle on separate frames.
+      await expect(canvas).toHaveCSS('width', '500px')
+      await expect(canvas).toHaveAttribute('width', '500')
+      await expect(canvas).toHaveAttribute('height', '800')
+    }
+    const box = (await canvas.boundingBox())!
+    expect(box.y).toBe(0)
+    expect((await title.boundingBox())!.width).toBeLessThan(260)
+    const gap = await title.evaluate((input) => {
+      const pill = input.parentElement!
+      return (
+        (pill.getBoundingClientRect().right +
+          pill.nextElementSibling!.getBoundingClientRect().left) /
+        2
+      )
+    })
+    const drag = async (x: number, y: number, dx: number, dy: number, sampleRow: number) => {
+      await page.mouse.move(x, y)
+      if (width === 820) {
+        expect(
+          await canvas.evaluate((el, point) => document.elementFromPoint(point.x, point.y) === el, {
+            x,
+            y,
+          }),
+        ).toBe(true)
+      }
+      await page.mouse.down()
+      await expect(canvas).toBeFocused()
+      const response = page.waitForResponse(
+        (r) =>
+          r.url().endsWith('/raster') &&
+          r.ok() &&
+          r.request().postDataJSON().width === Math.round(box.width),
+      )
+      await page.mouse.move(x + dx, y + dy, { steps: 4 })
+      await page.mouse.up()
+      await (await response).finished()
+      await expect
+        .poll(() =>
+          canvas.evaluate((el: HTMLCanvasElement, row) => {
+            if (Math.abs(el.width - el.clientWidth) > 1) return false
+            return el.getContext('2d')!.getImageData(el.width >> 1, row, 1, 1).data[3] === 255
+          }, sampleRow),
+        )
+        .toBe(true)
+    }
+    await drag(gap, 29, 25, 15, 400)
+    await mode.getByRole('button', { name: 'Pan', exact: true }).click()
+    await drag(box.x + box.width / 2, 400, 0, -370, 1)
+    const shot = (theme: string) =>
+      page.screenshot({
+        path: join(process.env.PANGRUPA_SHOTS ?? info.outputDir, `edge-${width}-${theme}.png`),
+        animations: 'disabled',
+      })
+    await shot('light')
+    await header.getByLabel('Toggle theme').click()
+    await drag(gap, 2, 40, 20, 1)
+    await shot('dark')
+    await title.fill('X'.repeat(100))
+    const hide = page.getByRole('button', { name: 'Hide parts', exact: true })
+    if (await hide.isVisible()) await hide.click()
+    await expect(header.getByLabel('Show parts')).toBeVisible()
+    if (width === 820) {
+      await page.getByRole('separator', { name: 'Resize sidebar' }).press('End')
+      await expect(canvas).toHaveCSS('width', '480px')
+    }
+    const controls = await header
+      .locator(':scope > .capsule')
+      .evaluateAll((pills) => pills.map((p) => p.getBoundingClientRect()))
+    const toolbar = (await mode.boundingBox())!
+    for (const [i, control] of controls.entries()) {
+      expect(control.bottom).toBeLessThanOrEqual(toolbar.y)
+      if (i) expect(control.left).toBeGreaterThanOrEqual(controls[i - 1].right)
+    }
+    await shot('compact')
+  })
+}

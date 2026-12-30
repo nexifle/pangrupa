@@ -115,7 +115,7 @@ export function Files({ items }: { items: Attachment[] }) {
     <button
       key={index}
       type="button"
-      className="flex w-full items-center gap-1 py-1 text-xs text-muted-foreground"
+      className="flex w-full items-center gap-1 rounded-md p-1 text-xs text-muted-foreground"
       disabled={!data}
       title={data ? 'Download ' + name : 'Original file not stored'}
       onClick={() => {
@@ -190,7 +190,7 @@ export const Bubble = memo(function Bubble({
       )}
       {errorDetail && (
         <details>
-          <summary className="text-xs font-semibold">Error details</summary>
+          <summary className="rounded-md px-1 text-xs font-semibold">Error details</summary>
           <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{errorDetail}</p>
         </details>
       )}

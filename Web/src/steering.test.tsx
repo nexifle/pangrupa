@@ -30,7 +30,7 @@ async function active() {
     start,
     steer,
     status: async () => job!,
-    cancel: vi.fn(),
+    cancel: async () => job!,
     watch: () => () => {},
   }
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -67,6 +67,15 @@ async function active() {
   return { result, file, start, steer, submit, publish, text, otherTurn }
 }
 
+it('stays stopped after cancellation is acknowledged until the draining turn is replaced', async () => {
+  const { result, otherTurn } = await active()
+  await act(async () => result.current.stop())
+  await waitFor(() => expect(result.current.stopping).toBe(true))
+  expect(result.current.canSteer).toBe(false)
+  otherTurn()
+  await waitFor(() => expect(result.current.job?.jobId).toBe('other-turn'))
+  expect(result.current.stopping).toBe(false)
+})
 it('asks before steering a replacement job started by another tab', async () => {
   const { result, steer, otherTurn, publish } = await active()
   otherTurn()

@@ -1,6 +1,7 @@
 import { Fieldset } from '@base-ui/react/fieldset'
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
 import { AiBrain01Icon, GaugeIcon } from '@hugeicons/core-free-icons'
+import { Select } from './components/ui/select'
 import {
   defaultReasoning,
   type Configuration,
@@ -55,6 +56,8 @@ export function Thinking({
   if (!supportsReasoning(config)) return null
   const { thinking = 'default', effort = 'default' } = config
   const choices = efforts(config, agy, models)
+  const effortItems = choices.map((value) => ({ value, label: effortLabel[value] }))
+  const off = !agy && canTurnOff(config) ? [{ value: 'off' as const, label: 'Off' }] : []
   const { base, level } = variant(config.acpModelID)
   const problem = reasoningError(config, agy)
   if (compact) {
@@ -62,40 +65,44 @@ export function Thinking({
     if (!value) return null
     return (
       <>
-        <label className="flex items-center gap-2 font-semibold">
-          <Icon icon={AiBrain01Icon} size={16} aria-hidden />
-          Reasoning
-          <select
-            className="field ml-auto w-36"
-            value={value}
-            disabled={disabled}
-            onChange={(event) => {
-              const next = event.target.value as Reasoning['effort'] | 'off' | 'on'
-              if (next === 'default') return onChange(defaultReasoning)
-              if (next === 'off' || next === 'on')
-                return onChange({ thinking: next, effort: 'default' })
-              onChange({
-                thinking: config.provider === 'acp' && !agy && thinking !== 'on' ? 'default' : 'on',
-                effort: next,
-                ...(agy ? { acpModelID: `${base}-${next}` } : {}),
-              })
-            }}
-          >
-            {!agy && <option value="default">Default</option>}
-            {!agy && canTurnOff(config) && <option value="off">Off</option>}
-            {(!choices.length || value === 'on') && <option value="on">On</option>}
-            {value === 'custom' && (
-              <option disabled value="custom">
-                Settings · {effortLabel[effort]}
-              </option>
-            )}
-            {choices.map((choice) => (
-              <option key={choice} value={choice}>
-                {effortLabel[choice]}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Select<Reasoning['effort'] | Reasoning['thinking'] | 'custom'>
+          compact
+          side="top"
+          label={
+            <>
+              <Icon icon={AiBrain01Icon} size={16} aria-hidden />
+              Reasoning
+            </>
+          }
+          value={value}
+          disabled={disabled}
+          items={[
+            ...(!agy ? [{ value: 'default' as const, label: 'Default' }] : []),
+            ...off,
+            ...(!choices.length || value === 'on' ? [{ value: 'on' as const, label: 'On' }] : []),
+            ...(value === 'custom'
+              ? [
+                  {
+                    value: 'custom' as const,
+                    label: `Settings · ${effortLabel[effort]}`,
+                    disabled: true,
+                  },
+                ]
+              : []),
+            ...effortItems,
+          ]}
+          onChange={(next) => {
+            if (next === 'custom') return
+            if (next === 'default') return onChange(defaultReasoning)
+            if (next === 'off' || next === 'on')
+              return onChange({ thinking: next, effort: 'default' })
+            onChange({
+              thinking: config.provider === 'acp' && !agy && thinking !== 'on' ? 'default' : 'on',
+              effort: next,
+              ...(agy ? { acpModelID: `${base}-${next}` } : {}),
+            })
+          }}
+        />
         {problem ? (
           <p role="alert" className="text-xs">
             {problem}
@@ -122,55 +129,44 @@ export function Thinking({
     <Fieldset.Root disabled={disabled} className="tile grid grid-cols-2 gap-x-3 gap-y-2">
       {(!agy || level) && (
         <>
-          <label className="min-w-0 font-semibold">
-            <span className="flex items-center gap-1.5">
-              <Icon icon={AiBrain01Icon} size={15} aria-hidden />
-              Thinking
-            </span>
-            <select
-              className="field mt-1"
-              disabled={disabled}
-              value={thinking}
-              onChange={(event) => {
-                const next = event.target.value as Reasoning['thinking']
-                onChange(
-                  next === 'off' ? { thinking: next, effort: 'default' } : { thinking: next },
-                )
-              }}
-            >
-              <option value="default">Default</option>
-              <option value="on">On</option>
-              {!agy && canTurnOff(config) && <option value="off">Off</option>}
-            </select>
-          </label>
-          <label className="min-w-0 font-semibold">
-            <span className="flex items-center gap-1.5">
-              <Icon icon={GaugeIcon} size={15} aria-hidden />
-              Effort
-            </span>
-            <select
-              className="field mt-1"
-              value={effort}
-              disabled={disabled || !choices.length || thinking === 'off'}
-              onChange={(event) => {
-                const next = event.target.value as Reasoning['effort']
-                if (next === 'default') return onChange({ effort: next })
-                const patch: ModelSelection = { effort: next }
-                if (agy) patch.thinking = 'on'
-                if (agy) patch.acpModelID = `${base}-${next}`
-                onChange(patch)
-              }}
-            >
-              <option value="default">
-                {agy && level ? `Default · ${effortLabel[level]}` : 'Default'}
-              </option>
-              {choices.map((value) => (
-                <option key={value} value={value}>
-                  {effortLabel[value]}
-                </option>
-              ))}
-            </select>
-          </label>
+          <Select<Reasoning['thinking']>
+            label={
+              <>
+                <Icon icon={AiBrain01Icon} size={15} aria-hidden />
+                Thinking
+              </>
+            }
+            disabled={disabled}
+            value={thinking}
+            items={[{ value: 'default', label: 'Default' }, { value: 'on', label: 'On' }, ...off]}
+            onChange={(next) =>
+              onChange(next === 'off' ? { thinking: next, effort: 'default' } : { thinking: next })
+            }
+          />
+          <Select<Reasoning['effort']>
+            label={
+              <>
+                <Icon icon={GaugeIcon} size={15} aria-hidden />
+                Effort
+              </>
+            }
+            value={effort}
+            disabled={disabled || !choices.length || thinking === 'off'}
+            items={[
+              {
+                value: 'default',
+                label: agy && level ? `Default · ${effortLabel[level]}` : 'Default',
+              },
+              ...effortItems,
+            ]}
+            onChange={(next) => {
+              if (next === 'default') return onChange({ effort: next })
+              const patch: ModelSelection = { effort: next }
+              if (agy) patch.thinking = 'on'
+              if (agy) patch.acpModelID = `${base}-${next}`
+              onChange(patch)
+            }}
+          />
         </>
       )}
       {problem ? (
@@ -179,7 +175,7 @@ export function Thinking({
           <button
             type="button"
             disabled={disabled}
-            className="font-semibold underline"
+            className="text-action font-semibold underline"
             onClick={() => onChange(defaultReasoning)}
           >
             Reset

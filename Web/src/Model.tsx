@@ -72,7 +72,7 @@ export function ModelPanel({
   runtime,
   model,
   draft,
-  savedName,
+  rename,
   dirty,
   editScript,
   onNewPart,
@@ -87,7 +87,7 @@ export function ModelPanel({
   runtime: Runtime
   model: Model | null
   draft: Draft
-  savedName?: string
+  rename?: string
   dirty: boolean
   editScript: () => void
   onNewPart: () => void
@@ -104,15 +104,15 @@ export function ModelPanel({
   // trigger before the portal exists; cancel only that deferred press.
   const [exportOpen, setExportOpen] = useState(false)
   const pendingPress = useRef<MouseEvent | null>(null)
-  const exports = useExports(runtime, model, draft, savedName)
+  const exports = useExports(runtime, model, draft, rename)
   const { files, transfer } = exports
   const available = Boolean(model || !runtime.cad || draft.id || dirty)
   const right = split && inspector
   return (
     <>
       <ResizablePanel id="model" minSize={split ? 480 : 0} className="overflow-visible!">
-        <section className="flex h-full min-w-0 flex-col">
-          <header className="model-header flex h-header shrink-0 items-center gap-2 px-4 max-sm:px-2">
+        <section className="@container/model relative h-full min-w-0">
+          <header className="model-header pointer-events-none absolute inset-x-0 top-0 z-10 flex h-header items-center justify-end gap-2 px-2 @lg/model:px-4">
             {header}
             <Menu.Root
               open={exportOpen}
@@ -146,10 +146,10 @@ export function ModelPanel({
                 }}
                 disabled={!available || !files.length}
                 aria-busy={transfer.isPending}
-                className="capsule gap-1.5 px-3 text-ui font-bold"
+                className="capsule justify-center gap-1.5 text-ui font-bold @xl/model:px-3 @max-xl/model:size-[calc(var(--spacing-compact)+0.5rem)]"
               >
                 <Icon icon={Upload01Icon} size={16} />
-                <span className="flex h-compact items-center max-sm:sr-only">Export</span>
+                <span className="flex h-compact items-center @max-xl/model:sr-only">Export</span>
               </Menu.Trigger>
               <Menu.Portal className={dark ? 'dark' : ''}>
                 <Menu.Positioner align="end" sideOffset={5} className="glass-positioner z-30">
@@ -184,14 +184,17 @@ export function ModelPanel({
             )}
           </header>
           {transfer.error && (
-            <p role="alert" className="px-3 py-2 text-ui text-danger wrap-anywhere">
+            <p
+              role="alert"
+              className="glass-menu absolute inset-x-3 top-28 z-10 rounded-xl px-3 py-2 text-ui text-danger wrap-anywhere @max-md/model:top-42"
+            >
               Export failed: {transfer.error.message}{' '}
-              <button className="underline" onClick={() => transfer.reset()}>
+              <button className="text-action underline" onClick={() => transfer.reset()}>
                 Dismiss
               </button>
             </p>
           )}
-          <section aria-label="3D model" className="relative min-h-0 flex-1">
+          <section aria-label="3D model" className="absolute inset-0">
             {runtime.cad ? (
               <Viewport
                 model={model}

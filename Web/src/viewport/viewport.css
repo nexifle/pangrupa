@@ -1,13 +1,13 @@
+/* The canvas keeps keyboard controls without framing the scene. */
+[data-renderer] canvas:focus {
+  outline: none;
+}
 /* Reflect the scene at its layout edges, never the docks or hit targets. */
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
   .scene-extent {
     clip-path: inset(
-      calc(-1 * var(--top-extension, 0px)) calc(-1 * var(--right-extension, 0px)) 0
-        calc(-1 * var(--left-extension, 0px))
+      0 calc(-1 * var(--right-extension, 0px)) 0 calc(-1 * var(--left-extension, 0px))
     );
-  }
-  .scene-top {
-    -webkit-box-reflect: above;
   }
   .scene-left {
     -webkit-box-reflect: left;

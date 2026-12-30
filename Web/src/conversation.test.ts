@@ -2,6 +2,16 @@ import { expect, it, vi } from 'vitest'
 import type { Archive, Job } from './runtime'
 import { portable } from './runtime/portable'
 
+it('skips decorative separators and blanks when naming a project from a prompt', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  try {
+    const { automaticName } = await import('./conversation')
+    expect(automaticName('='.repeat(80) + '\r\n\n  Lens adapter  \n=====')).toBe('Lens adapter')
+    expect(automaticName('====\n---')).toBe('New part')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
 it('does not replay stale, unrelated or post-terminal stream updates', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   try {

@@ -1,19 +1,24 @@
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { test as local, expect } from './fixtures'
+import { test as local, expect, selectOption } from './fixtures'
 import { web } from './web'
 
-for (const [label, test, native] of [
-  ['Local', local, true],
-  ['Web', web, false],
+for (const [label, test] of [
+  ['Local', local],
+  ['Web', web],
 ] as const) {
   test(`${label}: explicit model lookup, search, refresh and manual fallback`, async ({ page }) => {
     const auth: string[] = []
+    const changedTarget: (string | undefined)[] = []
     const server = createServer((req, res) => {
       res.setHeader('Access-Control-Allow-Origin', '*')
       res.setHeader('Access-Control-Allow-Headers', 'Authorization')
       if (req.method === 'OPTIONS') return res.end()
+      if (req.url === '/other/models') {
+        changedTarget.push(req.headers.authorization)
+        return res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"data":[]}')
+      }
       if (req.url !== '/v1/models' || req.method !== 'GET') return res.writeHead(404).end()
       auth.push(req.headers.authorization || '')
       res.writeHead(200, { 'Content-Type': 'application/json' })
@@ -45,16 +50,18 @@ for (const [label, test, native] of [
       const search = page.getByLabel('Search models')
       const shots = process.env.PANGRUPA_SHOTS
       await open.click()
-      await sheet
-        .getByLabel('Endpoint URL')
-        .fill(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`)
+      const endpoint = sheet.getByLabel('Endpoint URL')
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      await endpoint.fill(`${base}/v1?query=invalid`)
+      await expect(sheet.getByRole('alert')).toContainText('HTTPS or loopback')
+      await expect(lookup).toBeDisabled()
+      await expect(sheet.getByRole('button', { name: 'Test connection' })).toBeDisabled()
+      await endpoint.fill(`${base}/v1`)
+      await expect(sheet.getByRole('checkbox')).toHaveCount(0)
       await model.clear()
       await sheet.getByRole('switch', { name: 'Separate vision model' }).click()
       await sheet.getByLabel('API key').fill('test-key')
-      if (native) {
-        await expect(lookup).toBeDisabled()
-        await sheet.getByRole('checkbox', { name: /Allow/ }).check()
-      }
+      await expect(lookup).toBeEnabled()
       expect(auth).toEqual([])
       await lookup.click()
       await choose.click({ timeout: 8000 })
@@ -100,6 +107,15 @@ for (const [label, test, native] of [
       await open.click()
       await expect(model).toHaveValue('custom/model')
       expect(auth).toEqual(Array(3).fill('Bearer test-key'))
+      // Neither the saved key nor an unsaved replacement belongs to the new URL.
+      const key = sheet.getByLabel('API key')
+      await key.fill('replacement-key')
+      await endpoint.fill(`${base}/other`)
+      await expect(key).toHaveValue('')
+      expect(changedTarget).toEqual([])
+      await lookup.click()
+      await expect(sheet).toContainText('No models returned')
+      expect(changedTarget).toEqual([undefined])
     } finally {
       server.close()
     }
@@ -119,19 +135,18 @@ for (const [label, test, native] of [
     await expect(thinking).toHaveCount(0)
     await expect(effort).toHaveCount(0)
     await model.fill('gpt-5.2')
-    await effort.selectOption('high')
-    await expect(thinking).toHaveValue('default')
-    await thinking.selectOption('on')
-    await expect(thinking).toHaveValue('on')
+    await selectOption(effort, 'High')
+    await expect(thinking).toHaveText('Default')
+    await selectOption(thinking, 'On')
     await save.click()
     await expect(sheet).toHaveCount(0)
     await open.click()
-    await expect(thinking).toHaveValue('on')
-    await expect(effort).toHaveValue('high')
+    await expect(thinking).toHaveText('On')
+    await expect(effort).toHaveText('High')
     await model.fill('gpt-5-mini')
-    await expect(thinking).toHaveValue('default')
-    await expect(effort).toHaveValue('default')
-    await effort.selectOption('medium')
+    await expect(thinking).toHaveText('Default')
+    await expect(effort).toHaveText('Default')
+    await selectOption(effort, 'Medium')
     await sheet.getByRole('switch', { name: 'Separate vision model' }).click()
     await sheet.getByLabel('Vision model', { exact: true }).fill('gpt-4.1')
     await expect(thinking).toHaveCount(0)
@@ -140,8 +155,8 @@ for (const [label, test, native] of [
     await expect(sheet).toHaveCount(0)
     await open.click()
     await sheet.getByRole('switch', { name: 'Separate vision model' }).click()
-    await expect(thinking).toHaveValue('default')
-    await expect(effort).toHaveValue('default')
+    await expect(thinking).toHaveText('Default')
+    await expect(effort).toHaveText('Default')
   })
 }
 
@@ -267,10 +282,11 @@ local(
     expect(fetched).toBe(0)
     await fetch.click()
     await expect(choose).toBeVisible()
-    await sheet.getByLabel('Agent profile').selectOption('other')
+    const profile = sheet.getByRole('combobox', { name: 'Agent profile' })
+    await selectOption(profile, 'Other agent')
     await expect(choose).toHaveCount(0)
     await expect(fetch).toHaveCount(0)
-    await sheet.getByLabel('Agent profile').selectOption('agy')
+    await selectOption(profile, 'Local agy')
     await fetch.click()
     await choose.click()
     await page.getByLabel('Search models').fill('neon')

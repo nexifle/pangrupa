@@ -138,6 +138,7 @@ final class StreamingTests: XCTestCase {
         read -r denied
         case "$denied" in *cancelled*) :;; *) exit 5;; esac
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"private"}}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":""}}}}'
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"plan","entries":[{"content":"later","status":"pending"},{"content":"Checking fit","status":"in_progress"}]}}}'
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}'
         echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'

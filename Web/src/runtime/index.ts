@@ -60,6 +60,8 @@ export interface Direction {
 }
 export interface Job extends Turn {
   directions?: Direction[]
+  /** Unix milliseconds at job admission, unchanged by steering. */
+  startedAtMs?: number
   sequence: number
   state: 'running' | 'completed' | 'failed' | 'cancelled'
   reply: string
@@ -150,13 +152,20 @@ export interface Status extends Configuration {
   hasKey: boolean
   configPath?: string
   dataPath?: string
-  profiles?: { id: string; name: string; agy?: boolean; model?: string }[]
+  /** Opaque session scope; independent of model choice, effort and write revision. */
+  discoveryID?: string
+  httpProviders?: (Pick<Configuration, 'baseURL' | 'model' | 'visionModel'> & {
+    provider: Provider
+    discoveryID: string
+    hasKey: boolean
+  })[]
+  profiles?: { id: string; name: string; agy?: boolean; model?: string; discoveryID?: string }[]
   storage?: 'none' | 'secure' | 'session' | 'environment'
   secureAvailable?: boolean
   migrationPending?: boolean
 }
 export type ModelSelection = Partial<
-  Pick<Configuration, 'model' | 'acpModelID' | 'thinking' | 'effort'>
+  Pick<Configuration, 'provider' | 'acpAgentID' | 'model' | 'acpModelID' | 'thinking' | 'effort'>
 >
 // Undefined keeps an existing key only for the same destination. Empty string removes it.
 export interface SettingsService {
@@ -169,6 +178,8 @@ export interface CredentialService {
   session: string
   vault?: {
     state(): 'unavailable' | 'empty' | 'locked' | 'unlocked'
+    remembered(): Configuration['provider'] | undefined
+    onStorageChange(listener: () => void): () => void
     unlock(password: string): Promise<void>
     remove(): void
   }
@@ -178,6 +189,7 @@ export interface ModelOption {
   name: string
 }
 export interface AIService {
+  catalog?(group: Status): Promise<ModelOption[]>
   models(config: Configuration, apiKey?: string, signal?: AbortSignal): Promise<ModelOption[]>
   vision(config: Configuration, check: VisionCheck, apiKey?: string): Promise<Capability>
   test(

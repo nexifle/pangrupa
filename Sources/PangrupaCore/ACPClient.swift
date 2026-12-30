@@ -833,7 +833,7 @@ public actor ACPClient {
         switch update["sessionUpdate"]?.stringValue ?? "" {
         case "agent_message_chunk":
             if update["content"]?["type"]?.stringValue == "text",
-                let text = update["content"]?["text"]?.stringValue
+                let text = update["content"]?["text"]?.stringValue, !text.isEmpty
             {
                 guard messageText.utf8.count + text.utf8.count <= 8 << 20 else {
                     finishPending(ACPError(kind: .transport, message: "ACP response too large")); return

@@ -254,13 +254,20 @@ extension ServerTests {
         let project = try await projects.save(Save(id: nil, name: "Plate", script: "", updatedAt: nil))
         let id = UUID().uuidString.lowercased()
         let command = TurnCommand(jobId: id, projectId: project.id, updatedAt: project.updatedAt, message: "Build")
-        _ = try await projects.start(command, events: Events()) { output in
+        let earliest = Int64(Date().timeIntervalSince1970 * 1000)
+        let admission = try await projects.start(command, events: Events()) { output in
             (AppSettings(), LLMClient(settings: AppSettings(), transport: SummaryProvider(output: output),
                                       environment: ["PANGRUPA_API_KEY": "test-only"]))
         }
+        let start = try XCTUnwrap(admission.startedAtMs)
+        XCTAssertGreaterThanOrEqual(start, earliest)
+        XCTAssertLessThanOrEqual(start, Int64(Date().timeIntervalSince1970 * 1000))
         let before = try await waitFor(projects, id) { $0.thinkingSummary != nil }
         let steered = try await projects.steer(id, Direction(id: UUID().uuidString.lowercased(), message: "Wider"))
         XCTAssertNil(steered.thinkingSummary)
+        XCTAssertEqual(steered.startedAtMs, start)
+        let reloaded = try await projects.history(project.id)
+        XCTAssertEqual(reloaded.job?.startedAtMs, start)
         XCTAssertGreaterThan(steered.sequence, before.sequence)
         let next = try await waitFor(projects, id) { $0.thinkingSummary != nil }
         try assertNoSummary(root: root, project: project.id, job: next)
@@ -268,6 +275,7 @@ extension ServerTests {
         XCTAssertGreaterThan(stopped.sequence, next.sequence)
         XCTAssertNil(stopped.thinkingSummary)
         let done = try await waitFor(projects, id) { $0.state != .running }
+        XCTAssertEqual(done.startedAtMs, start)
         XCTAssertNil(done.thinkingSummary)
         try assertNoSummary(root: root, project: project.id, job: done)
     }

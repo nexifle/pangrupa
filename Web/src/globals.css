@@ -55,6 +55,9 @@
   --overlay: #49362838;
   --track: #49362812;
   --clay: #ab886d;
+  --scroll-thumb: color-mix(in srgb, var(--clay) 53.3%, transparent);
+  --scroll-hover: color-mix(in srgb, var(--clay) 66%, transparent);
+  --scroll-drag: color-mix(in srgb, var(--clay) 79%, transparent);
   --clay-foreground: #493628;
   --viewport-grid: #4936280e;
   --viewport-material: #e5c7b0;
@@ -74,7 +77,6 @@
   --glass-shadow: #49362812;
   --glass-selection: #4936281e;
   --glass-pane: #f6f5f4bd;
-  --glass-bar: #fffdfd88;
   --glass-pill: #fff9;
   --glass-float: #f8f6f5c9;
 }
@@ -111,6 +113,9 @@
   --sidebar-border: #d6c0b32b;
   --sidebar-ring: #ab886d;
   --track: #534740;
+  --scroll-thumb: color-mix(in srgb, var(--clay) 66%, transparent);
+  --scroll-hover: color-mix(in srgb, var(--clay) 76%, transparent);
+  --scroll-drag: color-mix(in srgb, var(--clay) 86%, transparent);
   --overlay: #120d0a60;
   --viewport-grid: #d6c0b30e;
   --viewport-edge: #e4e0e1;
@@ -123,7 +128,6 @@
   --glass-shadow: #0003;
   --glass-selection: #ffffff29;
   --glass-pane: #272727c4;
-  --glass-bar: #1a1818af;
   --glass-pill: #353130ac;
   --glass-float: #292625d4;
 }
@@ -207,9 +211,45 @@
   body {
     @apply bg-page text-ink text-sm leading-snug;
   }
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--muted-foreground) 35%, transparent) transparent;
+  /* Match the desktop's 4px thumb inside a 14px native drag target. Let the
+     platform draw high-contrast scrollbars and handle all scrolling. */
+  @media (forced-colors: none) and (prefers-contrast: no-preference) {
+    @supports selector(::-webkit-scrollbar) {
+      ::-webkit-scrollbar {
+        width: 14px;
+        height: 14px;
+        background: transparent;
+      }
+      ::-webkit-scrollbar-button {
+        display: none;
+      }
+      ::-webkit-scrollbar-track,
+      ::-webkit-scrollbar-corner {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        min-width: 36px;
+        min-height: 36px;
+        border: 5px solid transparent;
+        border-radius: 9px;
+        background: var(--scroll-thumb) padding-box;
+      }
+      @media (hover: hover) and (pointer: fine) {
+        ::-webkit-scrollbar-thumb:hover {
+          background-color: var(--scroll-hover);
+        }
+      }
+      ::-webkit-scrollbar-thumb:active {
+        background-color: var(--scroll-drag);
+      }
+    }
+    /* Non-auto standard properties override thumb styling in Chromium. */
+    @supports not selector(::-webkit-scrollbar) {
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--scroll-thumb) transparent;
+      }
+    }
   }
   button:not(:disabled),
   summary,
@@ -218,10 +258,6 @@
   }
   button:disabled {
     opacity: 0.45;
-  }
-  :focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
   }
   input::placeholder,
   textarea::placeholder {
@@ -235,15 +271,46 @@
   }
 }
 @layer components {
-  /* Focus belongs to the writing surface, not to its toolbar siblings. */
-  .composer:has(> textarea:focus) {
-    outline: 2px solid var(--ring);
-    outline-offset: 1px;
-    & > textarea:focus {
-      outline: none;
+  /* Keep panel width stable. Only the paint fades; the rail remains draggable. */
+  [data-slot='scrollbar'] {
+    opacity: 0;
+    transition: opacity var(--glass-exit) var(--glass-ease);
+    &:is([data-hovering], [data-scrolling], :active),
+    [data-slot='scroll-viewport']:focus-visible + & {
+      opacity: 1;
     }
-    @media (forced-colors: active) {
-      outline-color: Highlight;
+  }
+  [data-slot='scroll-thumb'] {
+    background: var(--scroll-thumb) padding-box;
+    border-inline: 4px solid transparent;
+    border-radius: 999px;
+    transition: background-color var(--glass-exit) var(--glass-ease);
+    @media (hover: hover) {
+      &:hover {
+        background-color: var(--scroll-hover);
+      }
+    }
+    &:active {
+      background-color: var(--scroll-drag);
+    }
+  }
+  @media (prefers-contrast: more), (forced-colors: active) {
+    [data-slot='scrollbar'] {
+      opacity: 1;
+    }
+    [data-slot='scroll-thumb'] {
+      forced-color-adjust: none;
+      background-color: var(--foreground);
+      border-inline-width: 3px;
+      &:is(:hover, :active) {
+        background-color: var(--foreground);
+      }
+      @media (forced-colors: active) {
+        background-color: CanvasText;
+        &:is(:hover, :active) {
+          background-color: Highlight;
+        }
+      }
     }
   }
   .action {
@@ -262,9 +329,6 @@
     @apply bg-inset rounded-xl p-3;
   }
   /* Extend only beneath in-flow panels. Overlay panels already cover live content. */
-  .workspace {
-    --top-extension: var(--spacing-header);
-  }
   @media (width >= 51.25rem) {
     .workspace:has(.pane:not(.inspector, [inert])) {
       --left-extension: var(--sidebar-width, var(--spacing-sidebar));
@@ -304,9 +368,8 @@
     @apply size-4 shrink-0;
     stroke-width: 2;
   }
-  .model-header {
-    @apply relative z-10;
-    --tint: var(--glass-bar);
+  .model-header > .capsule {
+    pointer-events: auto;
   }
   .capsule {
     @apply relative inline-flex shrink-0 items-center rounded-full p-1;
@@ -330,7 +393,6 @@
       var(--shadow-sheet);
   }
   .pane,
-  .model-header,
   .capsule,
   .glass-search,
   .sheet,
@@ -339,7 +401,6 @@
   }
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
     .pane,
-    .model-header,
     .capsule,
     .glass-search,
     .sheet,
@@ -349,7 +410,6 @@
       backdrop-filter: var(--filter);
     }
     .pane,
-    .model-header,
     .sheet {
       --filter: blur(32px) saturate(145%);
     }
@@ -358,7 +418,7 @@
       --filter: blur(14px) saturate(160%);
     }
     /* Controls sharing a diffuse parent borrow its backdrop, never filter it twice. */
-    :is(.pane, .model-header, .sheet) :is(.capsule, .glass-search) {
+    :is(.pane, .sheet) :is(.capsule, .glass-search) {
       --filter: none;
     }
   }
@@ -450,16 +510,22 @@
   @media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) {
     @supports (background-clip: text) {
       .activity-sheen {
+        --sweep: var(--clay);
+        --ink: var(--foreground);
+        &:is(.dark *) {
+          --sweep: white;
+          --ink: var(--muted-foreground);
+        }
         background-image: linear-gradient(
-          105deg,
-          var(--muted-foreground) 34%,
-          var(--foreground) 50%,
-          var(--muted-foreground) 66%
+          90deg,
+          var(--ink) 32%,
+          var(--sweep) 48% 52%,
+          var(--ink) 68%
         );
-        background-size: 260% 100%;
+        background-size: 300% 100%;
         background-clip: text;
         color: transparent;
-        animation: activity-sheen 2.2s linear infinite;
+        animation: activity-sheen 2.2s linear -0.55s infinite;
       }
     }
   }
@@ -472,11 +538,7 @@
     }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-    .workspace {
-      --top-extension: 0px;
-    }
     .pane,
-    .model-header,
     .capsule,
     .glass-search,
     .sheet,
@@ -498,7 +560,7 @@
   }
   @media (forced-colors: active) {
     .sheet button[aria-pressed='true'] {
-      border: 2px solid Highlight;
+      border: 1px solid ButtonText;
       text-decoration: underline;
     }
     .switch::before {
@@ -513,6 +575,34 @@
     }
     .switch[data-checked] .switch-thumb {
       background-color: Highlight;
+    }
+  }
+  /* One edge, even inside clipped lists. Composite fields own their input's
+     indicator, but adjacent tools retain independent keyboard focus. */
+  :focus-visible,
+  .focus-field:focus-within,
+  .composer:has(> textarea:focus),
+  [data-slot='resizable-handle']:focus-visible > span {
+    outline: 1px solid color-mix(in srgb, var(--ring) 65%, var(--foreground));
+    outline-offset: -1px;
+    @media (prefers-contrast: more) {
+      outline-color: var(--foreground);
+    }
+    @media (forced-colors: active) {
+      outline-color: Highlight;
+    }
+  }
+  .focus-field > input:focus,
+  .composer > textarea:focus,
+  [data-slot='resizable-handle']:has(> span):focus-visible {
+    outline: none;
+  }
+  .text-action {
+    @apply -mx-1 rounded-md px-1;
+  }
+  @media (forced-colors: none) {
+    :is(.primary, .bg-editor, .sheet button[aria-pressed='true']):focus-visible {
+      outline-color: currentColor;
     }
   }
   .sheet {

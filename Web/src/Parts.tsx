@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Link, useNavigate, useRouteContext } from '@tanstack/react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { useSelector } from '@tanstack/react-store'
 import { RelativeTime } from './RelativeTime'
+import { ScrollArea } from './components/ui/scroll-area'
 import { home } from './viewport/camera'
 import { readArchive } from './runtime/portable'
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
@@ -15,7 +17,7 @@ import {
   SidebarLeftIcon,
 } from '@hugeicons/core-free-icons'
 import type { Project } from './runtime'
-import { panel } from './state'
+import { draftRename, edits, panel } from './state'
 
 // A list row may reuse an already built part, never trigger a script build.
 function Thumbnail({ project, modelId }: { project: Project; modelId?: string }) {
@@ -63,7 +65,21 @@ export function Rows<T>({
     overscan: 5,
   })
   return (
-    <div ref={list} className="min-h-0 flex-1 overflow-y-auto">
+    <ScrollArea
+      ref={list}
+      className="min-h-0 flex-1"
+      role="region"
+      aria-label="Parts list"
+      onKeyDown={(event) => {
+        // Measuring virtual rows mid-scroll can interrupt native Home/End jumps.
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !items.length)
+          return
+        if (event.key !== 'Home' && event.key !== 'End') return
+        event.preventDefault()
+        if (event.key === 'Home') rows.scrollToIndex(0, { align: 'start' })
+        else rows.scrollToIndex(items.length - 1, { align: 'end' })
+      }}
+    >
       <div className="relative" style={{ height: rows.getTotalSize() }}>
         {rows.getVirtualItems().map((row) => (
           <div
@@ -77,7 +93,7 @@ export function Rows<T>({
           </div>
         ))}
       </div>
-    </div>
+    </ScrollArea>
   )
 }
 
@@ -102,7 +118,13 @@ export function Parts({
   filter: string
   setFilter: (value: string) => void
 }) {
-  const results = projects.filter((p) => p.name.toLowerCase().includes(filter.toLowerCase()))
+  const drafts = useSelector(edits)
+  const results = projects
+    .map((project) => {
+      const name = draftRename(drafts[project.id])
+      return name ? { ...project, name } : project
+    })
+    .filter((p) => p.name.toLowerCase().includes(filter.toLowerCase()))
   const { runtime, queryClient } = useRouteContext({ from: '__root__' })
   const navigate = useNavigate()
   const picker = useRef<HTMLInputElement>(null)
@@ -187,7 +209,7 @@ export function Parts({
         <Icon
           icon={Search01Icon}
           size={15}
-          className="absolute top-1/2 -translate-y-1/2 left-2.5 text-muted-foreground"
+          className="pointer-events-none absolute top-1/2 -translate-y-1/2 left-2.5 text-muted-foreground"
         />
         <input
           aria-label="Search parts"

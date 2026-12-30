@@ -45,6 +45,8 @@ struct Direction: Codable, Sendable, Equatable {
 struct Job: Codable, Sendable {
     enum State: String, Codable { case running, failed, completed, cancelled }
     let jobId, projectId, message: String
+    /// Wall time for display, absent from older receipts. Budgets use ActiveTurn.started.
+    var startedAtMs: Int64?
     var sequence = 1
     var state = State.running
     var reply = ""
@@ -254,7 +256,8 @@ extension Projects {
         let lease = try vault.acquire(id)
         var doc = try document(id)
         guard doc.project.updatedAt == input.updatedAt, input.updatedAt < Int64.max else { throw conflict }
-        let job = Job(jobId: input.jobId, projectId: id, message: input.message)
+        let job = Job(jobId: input.jobId, projectId: id, message: input.message,
+                      startedAtMs: Int64(Date().timeIntervalSince1970 * 1000))
         doc.job = job
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes

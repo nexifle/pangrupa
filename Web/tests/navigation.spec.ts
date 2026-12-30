@@ -215,6 +215,7 @@ web('a stale edit cannot overwrite another tab’s save', async ({ page, context
   await other.goto(url)
   await other.getByLabel('Part name').fill('Updated')
   await other.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(other.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
   await expect(other.getByRole('link', { name: 'Updated' })).toBeVisible()
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Part changed in another tab')

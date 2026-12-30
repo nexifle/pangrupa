@@ -101,7 +101,10 @@ it('Local posts only the revision and selection, and never forwards status or ch
   vi.stubGlobal('fetch', request)
   const runtime = await localRuntime()
   expect(await runtime.ai.models(status)).toEqual([{ id: 'picked', name: 'Picked' }])
-  const patch = { model: 'picked', provider: 'anthropic', apiKey: 'unsafe', baseURL: 'wrong' }
+  const patch = { model: 'picked', apiKey: 'unsafe', baseURL: 'wrong' }
+  await expect(
+    runtime.settings.select(status, { ...patch, provider: 'anthropic' }),
+  ).rejects.toThrow(/configured/)
   expect(await runtime.settings.select(status, patch)).toMatchObject({
     model: 'picked',
     revision: 'second',

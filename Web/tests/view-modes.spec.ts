@@ -1,4 +1,4 @@
-import { test, expect, build, disableAccelerators, allowSoftwareGL } from './fixtures'
+import { test, expect, build, disableAccelerators, allowSoftwareGL, selectOption } from './fixtures'
 
 const hardware = process.env.PANGRUPA_TEST_GPU === '1'
 if (hardware) {
@@ -140,19 +140,19 @@ test('manual CPU bypasses both APIs across reload and Auto restores local render
   const scene = page.locator('[data-renderer]')
   const dialog = page.getByRole('dialog')
   const open = () => page.getByRole('link', { name: 'Settings' }).click()
-  const field = dialog.getByLabel('3D renderer')
+  const field = dialog.getByRole('combobox', { name: '3D renderer' })
   const save = async (value: string) => {
-    await field.selectOption(value)
+    await selectOption(field, value)
     await dialog.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(dialog).toHaveCount(0)
   }
   await build(page, script)
   await expect(scene).toHaveAttribute('data-renderer', backend)
   await open()
-  await save('cpu')
+  await save('CPU · MeshRaster')
   await expect(scene).toHaveAttribute('data-renderer', 'raster')
   await open()
-  await expect(field).toHaveValue('cpu')
+  await expect(field).toHaveText('CPU · MeshRaster')
   await field.scrollIntoViewIfNeeded()
   const directory = process.env.PANGRUPA_VIEWPORT_EVIDENCE
   if (directory) await page.screenshot({ path: `${directory}/manual-cpu.png` })
@@ -179,8 +179,8 @@ test('manual CPU bypasses both APIs across reload and Auto restores local render
   await expect(page.locator('html')).not.toHaveAttribute('data-adapter', 'requested')
   await expect(page.locator('html')).not.toHaveAttribute('data-gl', 'requested')
   await open()
-  await expect(field).toHaveValue('cpu')
-  await save('auto')
+  await expect(field).toHaveText('CPU · MeshRaster')
+  await save('Auto · prefer GPU')
   await expect(scene).toHaveAttribute('data-renderer', backend)
   if (!hardware) await expect(page.locator('html')).toHaveAttribute('data-gl', 'requested')
   await expect(page.locator('html')).toHaveAttribute('data-adapter', 'requested')

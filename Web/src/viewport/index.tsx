@@ -58,9 +58,7 @@ function Backdrop({ children }: { children: ReactNode }) {
   return (
     <div className="scene-extent absolute inset-0">
       <div className="scene-right absolute inset-0">
-        <div className="scene-left absolute inset-0">
-          <div className="scene-top absolute inset-0">{children}</div>
-        </div>
+        <div className="scene-left absolute inset-0">{children}</div>
       </div>
     </div>
   )
@@ -275,7 +273,7 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
               id: e.pointerId,
               x: e.clientX,
               y: e.clientY,
-              pan: pan || e.shiftKey || e.button !== 0,
+              pan: e.shiftKey || e.button === 2 || (e.button === 1 ? !pan : pan),
             }
           }}
           onLostPointerCapture={(e) => {
@@ -337,7 +335,7 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
       <div
         role="group"
         aria-label="Drag mode"
-        className="capsule absolute top-1.5 left-1/2 -translate-x-1/2 gap-px text-ui font-bold"
+        className="capsule absolute top-header left-1/2 @max-md/model:top-28 -translate-x-1/2 gap-px text-ui font-bold"
       >
         <Popover.Root
           onOpenChange={(open) => {
@@ -460,7 +458,7 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
       {status === 'error' && (
         <p role="alert" className="absolute inset-x-2 bottom-16 text-center text-sm">
           Could not render the model.{' '}
-          <button className="underline" onClick={() => scene.current?.retry()}>
+          <button className="text-action underline" onClick={() => scene.current?.retry()}>
             Retry
           </button>
         </p>

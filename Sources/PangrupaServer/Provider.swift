@@ -86,16 +86,18 @@ struct ProviderInput: Decodable, Sendable {
     }
 }
 
-/// Composer edits cannot change the destination, credentials or active profile.
+/// Composer edits refer only to server-configured destinations.
 struct ProviderSelection: Decodable, Sendable {
     let revision: UUID
+    let provider, acpAgentID: String?
     let model, acpModelID, thinking, effort: String?
 }
 struct MigrationInput: Decodable { let consent: Bool }
-struct Profile: Encodable { let id, name, model: String; let agy: Bool }
+struct Profile: Encodable { let id, name, model: String; let agy: Bool; let discoveryID: UUID }
 struct ProviderStatus: Encodable {
     let config: ProviderConfig
     let profiles: [Profile]
+    let httpProviders: [HTTPProfile]
     let storage: String
     let secureAvailable, migrationPending: Bool
     var hasKey: Bool { storage != "none" }
@@ -106,13 +108,14 @@ struct ProviderStatus: Encodable {
     let thinking, effort: String
     private enum CodingKeys: String, CodingKey {
         case hasKey, acpModelID, profiles, storage, secureAvailable, migrationPending, limits, configPath, dataPath, revision, useGPU
-        case thinking, effort
+        case thinking, effort, httpProviders
     }
     func encode(to encoder: Encoder) throws {
         try config.encode(to: encoder)
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(hasKey, forKey: .hasKey)
         try fields.encode(profiles, forKey: .profiles)
+        try fields.encode(httpProviders, forKey: .httpProviders)
         try fields.encodeIfPresent(profiles.first { $0.id == config.acpAgentID }?.model, forKey: .acpModelID)
         try fields.encode(storage, forKey: .storage)
         try fields.encode(secureAvailable, forKey: .secureAvailable)
@@ -143,7 +146,17 @@ actor Providers {
     private let scratch: URL
     private let cache = VisionCapabilityCache()
     private var settings: AppSettings
-    private var sessionOnly = false
+    private var configured: ProviderCatalog
+    private var discovering = Set<String>()
+    private var savedScope: String
+
+    private static func scope(_ llm: LLMSettings) -> String {
+        llm.provider == "acp" ? "acp|" + llm.acpAgentId : llm.destination
+    }
+
+    private var sessionOnly: Bool {
+        settings.llm.apiKey != nil && (store.migrationPending || store.linkedSettings?.llm.destination != settings.llm.destination)
+    }
     private var checking = false
     private let vault: Vault
     private var revision = UUID()
@@ -169,7 +182,8 @@ actor Providers {
         version = disk
         revision = UUID()
         settings = store.load()
-        sessionOnly = false
+        configured = ProviderCatalog(settings, store: store)
+        savedScope = Self.scope(settings.llm)
     }
 
     init(_ vault: Vault, store: SettingsStore? = nil) throws {
@@ -189,6 +203,8 @@ actor Providers {
             loaded.llm.separateVisionModel = !old.visionModel.isEmpty
         }
         settings = loaded
+        configured = ProviderCatalog(loaded, store: source)
+        savedScope = Self.scope(loaded.llm)
     }
 
     func status() -> ProviderStatus {
@@ -199,10 +215,8 @@ actor Providers {
         else { storage = sessionOnly ? "session" : "secure" }
         var config = ProviderConfig(settings.llm)
         if config.provider != "acp", (try? config.modelsURL()) == nil { config = ProviderConfig(LLMSettings()) }
-        let profiles = settings.llm.acpAgents.map {
-            Profile(id: $0.id, name: $0.name.isEmpty ? $0.id : $0.name, model: $0.model, agy: $0.isAgy)
-        }
-        return ProviderStatus(config: config, profiles: profiles, storage: storage,
+        let profiles = settings.llm.acpAgents.compactMap { configured.profile($0) }
+        return ProviderStatus(config: config, profiles: profiles, httpProviders: configured.profiles, storage: storage,
                               secureAvailable: store.secureAvailable, migrationPending: store.migrationPending,
                               limits: ProviderLimits(settings), configPath: store.url.path,
                               dataPath: vault.directory.path, revision: revision, useGPU: settings.useGPU,
@@ -278,13 +292,27 @@ actor Providers {
             guard input.remember != true else { throw Failure("migration", "Migrate the existing key first or use this session only.") }
         } else {
             do {
-                try store.save(next, remember: keepSecure, clear: input.apiKey == "", pinEnvironment: true)
+                if var disk = store.linkedSettings, disk.llm.provider != next.llm.provider,
+                   !keepSecure || next.llm.apiKey == nil {
+                    // A session-only switch must not unlink another destination's secure account.
+                    // Start with the key-free disk document; copy only shared controls and ACP edits.
+                    try ProviderLimits(next).apply(to: &disk)
+                    disk.useGPU = next.useGPU
+                    if next.llm.provider == "acp" {
+                        disk.llm.acpAgents = next.llm.acpAgents
+                        disk.llm.acpAgentId = next.llm.acpAgentId
+                    }
+                    try store.save(disk, pinEnvironment: true)
+                } else {
+                    try store.save(next, remember: keepSecure, clear: input.apiKey == "", pinEnvironment: true)
+                    savedScope = Self.scope(next.llm)
+                }
             } catch { throw Failure("storage", "Could not save settings. Unlock secure storage or choose session only.") }
         }
         settings = next
         version = DiskVersion(store.url)
         revision = UUID()
-        sessionOnly = !keepSecure || store.migrationPending
+        configured.remember(next, store: store)
         return status()
     }
 
@@ -292,10 +320,13 @@ actor Providers {
         let lease = try vault.acquire("settings")
         defer { withExtendedLifetime(lease) {} }
         try checkRevision(input.revision)
-        guard input.model != nil || input.acpModelID != nil || input.thinking != nil || input.effort != nil else {
-            throw Failure.invalid
-        }
+        guard input.provider != nil || input.acpAgentID != nil || input.model != nil || input.acpModelID != nil
+                || input.thinking != nil || input.effort != nil else { throw Failure.invalid }
         var next = settings
+        if (input.provider ?? settings.llm.provider) != settings.llm.provider || input.acpAgentID != nil {
+            next = try configured.resolve(input.provider ?? settings.llm.provider,
+                                          agentID: input.acpAgentID, current: settings)
+        }
         if next.llm.provider == "acp" {
             guard input.model == nil,
                   let index = next.llm.acpAgents.firstIndex(where: { $0.id == next.llm.acpAgentId && !$0.command.isEmpty })
@@ -316,7 +347,7 @@ actor Providers {
             _ = try ProviderConfig(next.llm).modelsURL()
         }
         try applyReasoning(input.thinking, input.effort, to: &next.llm)
-        if !store.migrationPending {
+        if !store.migrationPending, Self.scope(next.llm) == savedScope, Self.scope(settings.llm) == savedScope {
             // With the destination unchanged, an absent key preserves the
             // secure account without writing a new one or persisting a session key.
             var disk = next
@@ -325,6 +356,7 @@ actor Providers {
             catch { throw Failure("storage", "Could not save the model selection.") }
         }
         settings = next
+        configured.remember(next, store: store)
         version = DiskVersion(store.url)
         revision = UUID()
         return status()
@@ -366,6 +398,36 @@ actor Providers {
         return ProviderTest(models: list.models.map(\.id), vision: vision)
     }
 
+    /// Discovery may run for different groups in parallel, never twice for one scope.
+    func catalog(_ input: CatalogInput) async throws -> ModelList {
+        try checkRevision(input.revision)
+        let next = try configured.resolve(input.provider, agentID: input.acpAgentID, current: settings)
+        guard let discoveryID = configured.discoveryID(next.llm) else { throw Failure.invalid }
+        let scope = Self.scope(next.llm)
+        guard discovering.count < 4, discovering.insert(scope).inserted else {
+            throw Failure("busy", "Model discovery is already running. Try again shortly.")
+        }
+        defer { discovering.remove(scope) }
+        let list: ModelList
+        if input.provider == "acp" {
+            guard let agent = next.llm.selectedACPAgent, agent.isAgy else {
+                throw Failure("provider", "Model discovery requires a configured agy profile.")
+            }
+            list = try await AgyModels.list(agent, directory: scratch)
+        } else {
+            let key = store.resolveAPIKey(next)
+            do {
+                let request = try ModelDiscovery.request(provider: input.provider, baseURL: next.llm.endpoint, key: key)
+                list = try await ModelDiscovery.http(request, key: key, visionModel: next.llm.effectiveVisionModel).list
+            } catch { throw Failure("connection", error.localizedDescription) }
+        }
+        // Model or effort edits alone don't invalidate the list in flight.
+        refresh()
+        guard configured.discoveryID(next.llm) == discoveryID else {
+            throw Failure("conflict", "Provider changed. Fetch the model list again.")
+        }
+        return list
+    }
     func models(_ input: ProviderInput) async throws -> ModelList {
         guard !checking else { throw Failure("busy", "A provider check is already running.") }
         let next = try candidate(input, discovery: true)

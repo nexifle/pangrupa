@@ -198,6 +198,8 @@ struct API: Sendable {
         case (true, "/api/v1/provider"): return try await json(providers.save(decode(request, ProviderInput.self)))
         case (true, "/api/v1/provider/select"):
             return try await json(providers.select(decode(request, ProviderSelection.self)))
+        case (true, "/api/v1/provider/catalog"):
+            return try await json(providers.catalog(decode(request, CatalogInput.self)))
         case (true, "/api/v1/provider/models"):
             return try await json(providers.models(decode(request, ProviderInput.self)))
         case (true, "/api/v1/provider/test"):

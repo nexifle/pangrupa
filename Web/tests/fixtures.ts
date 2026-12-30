@@ -1,10 +1,26 @@
-import { test as base, expect, type Page } from '@playwright/test'
+import { test as base, expect, type Locator, type Page } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 export { expect }
+
+// Base UI renders the listbox in a portal, outside the trigger's dialog.
+export async function selectOption(trigger: Locator, name: string) {
+  await trigger.click()
+  await trigger.page().getByRole('option', { name, exact: true }).click()
+  await expect(trigger).toHaveText(name)
+}
+
+// Opening the picker also discovers the seeded ACP profile. Don't launch an installed agent.
+export async function stubAgentCatalog(page: Page) {
+  await page.route('**/api/v1/provider/catalog', (route) =>
+    route.request().postDataJSON().provider === 'acp'
+      ? route.fulfill({ json: { models: [] } })
+      : route.continue(),
+  )
+}
 export const test = base.extend<{ localURL: string }>({
   localURL: async ({}, use) => {
     const scratch = process.env.PANGRUPA_TEST_DIR ?? join(homedir(), '.cache', 'pangrupa-tests')

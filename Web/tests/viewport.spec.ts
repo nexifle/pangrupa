@@ -20,14 +20,20 @@ async function coverage(page: Page) {
   })
 }
 
-async function drag(page: Page, dx: number, dy: number, steps = 12) {
+async function drag(
+  page: Page,
+  dx: number,
+  dy: number,
+  steps = 12,
+  button: 'left' | 'middle' = 'left',
+) {
   const box = (await canvas(page).boundingBox())!
   const x = box.x + box.width / 2,
     y = box.y + box.height / 2
   await page.mouse.move(x, y)
-  await page.mouse.down()
+  await page.mouse.down({ button })
   await page.mouse.move(x + dx, y + dy, { steps })
-  await page.mouse.up()
+  await page.mouse.up({ button })
 }
 
 async function evidence(page: Page, name: string) {
@@ -113,11 +119,35 @@ test('Swift fallback: orbit, pan, zoom, fit, theme, selection', async ({ page })
     .toMatchObject({ dark: true, selectedPartId: 'part', zoom: 0.8 })
 })
 
+test('middle drag temporarily swaps Orbit and Pan without changing the selected tool', async ({
+  page,
+}) => {
+  await page.evaluate(disableAccelerators)
+  let camera: object = {}
+  page.on('request', (r) => {
+    if (r.url().endsWith('/raster')) camera = r.postDataJSON()
+  })
+  await build(page)
+  await expect(renderer(page)).toHaveAttribute('data-renderer', 'raster')
+  const width = await canvas(page).evaluate((el) => el.clientWidth)
+  const panX = expect.closeTo(48 / width, 5)
+  const azimuthDegrees = expect.closeTo(-58 - 36 * (await degrees(page)))
+  await drag(page, 48, 0, 4, 'middle')
+  await expect.poll(() => camera).toMatchObject({ azimuthDegrees: -58, panX, panY: 0 })
+  const pan = page.getByRole('button', { name: 'Pan', exact: true })
+  await pan.click()
+  await drag(page, 36, 12, 4, 'middle')
+  await expect.poll(() => camera).toMatchObject({ azimuthDegrees, panX, panY: 0 })
+  await expect(pan).toHaveAttribute('aria-pressed', 'true')
+  await drag(page, -48, 0, 4)
+  await expect.poll(() => camera).toMatchObject({ azimuthDegrees, panX: expect.closeTo(0, 5) })
+})
 test('fit keeps the nightstand clear of both toolbars at 820×720', async ({ page }) => {
   await page.evaluate(disableAccelerators)
   await page.setViewportSize({ width: 820, height: 720 })
   await page.getByRole('button', { name: 'Edit script' }).click()
-  await page.getByLabel('Load example').selectOption({ label: 'Scandinavian nightstand, 350 mm' })
+  await page.getByRole('combobox', { name: 'Load example' }).click()
+  await page.getByRole('option', { name: 'Scandinavian nightstand, 350 mm' }).click()
   await page.getByRole('button', { name: 'Build', exact: true }).click()
   await expect(renderer(page)).toHaveAttribute('data-renderer', 'raster')
   const bounds = await canvas(page).evaluate((el: HTMLCanvasElement) => {
@@ -169,7 +199,7 @@ test('View and the drag lens follow input modality, not popup autofocus', async 
   await build(page)
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const view = button('View')
-  const popup = page.locator('.glass-popup')
+  const popup = page.locator('.glass-popup[role="dialog"]')
   const lens = page.locator('.drag-lens')
   const rect = (await view.boundingBox())!
   const trigger = () => page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2)
@@ -189,7 +219,8 @@ test('View and the drag lens follow input modality, not popup autofocus', async 
   const clicks = await orbit.evaluateHandle((el) => {
     const counts: number[] = []
     el.addEventListener('click', () => {
-      counts.push(document.querySelector('.glass-popup')?.getAnimations().length ?? 0)
+      const popup = document.querySelector('.glass-popup[role="dialog"]')
+      counts.push(popup?.getAnimations().length ?? 0)
     })
     return counts
   })
@@ -295,6 +326,8 @@ test('Escape interrupts drag, reduced-motion keyboard input takes effect immedia
       zoom: 0.8,
     })
   await expect(canvas(page)).toBeFocused()
+  await expect(canvas(page)).toHaveCSS('outline-style', 'none')
+  await expect(canvas(page)).toHaveCSS('box-shadow', 'none')
   expect(await renderer(page).evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0)
 })
 

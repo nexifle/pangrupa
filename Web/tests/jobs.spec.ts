@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import type { Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import { test, build, expect, disableAccelerators } from './fixtures'
+import { test, build, expect, disableAccelerators, selectOption } from './fixtures'
 import { web } from './web'
 
 async function capture(page: Page, name: string) {
@@ -68,8 +68,6 @@ test('Local streaming without CORS: one paid request across navigation, disconne
     await sheet.getByLabel('Endpoint URL').fill(endpoint)
     const field = sheet.getByLabel('API key')
     await field.fill(key)
-    await expect(sheet.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
-    await sheet.getByRole('checkbox', { name: /Allow/ }).check()
     await sheet.getByRole('button', { name: 'Test connection' }).click()
     await expect(field).toHaveValue('')
     await sheet.getByRole('combobox', { name: 'Choose model', exact: true }).click()
@@ -252,6 +250,7 @@ test('Local optimistic save keeps the stale draft until explicitly discarded', a
   await second.goto(url)
   await second.getByLabel('Part name').fill('Saved elsewhere')
   await second.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(second.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
   await expect(second.getByRole('link', { name: 'Saved elsewhere' })).toBeVisible()
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText(/changed/i)
@@ -259,6 +258,7 @@ test('Local optimistic save keeps the stale draft until explicitly discarded', a
   page.once('dialog', (dialog) => dialog.accept())
   await page.getByRole('button', { name: 'Discard changes' }).click()
   await expect(page.getByLabel('Part name')).toHaveValue('Saved elsewhere')
+  await expect(page.getByRole('link', { name: 'Saved elsewhere' })).toBeVisible()
 })
 
 const portable = {
@@ -372,7 +372,7 @@ test('Local: migrate only with consent, use a configured ACP profile without bro
   await sheet.getByLabel('API key').fill('discard-this')
   await sheet.getByRole('button', { name: 'ACP' }).click()
   await expect(sheet.getByLabel('API key')).toHaveCount(0)
-  await sheet.getByLabel('Agent profile').selectOption('b')
+  await selectOption(sheet.getByRole('combobox', { name: 'Agent profile' }), 'Second')
   await sheet.getByRole('button', { name: 'Test connection' }).click()
   await expect(sheet).toContainText('Image input supported.')
   await capture(page, 'acp')

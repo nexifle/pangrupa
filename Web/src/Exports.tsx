@@ -44,12 +44,7 @@ interface ExportFile {
   read: () => Promise<Blob>
 }
 
-export function useExports(
-  runtime: Runtime,
-  model: Model | null,
-  draft: Draft,
-  savedName?: string,
-) {
+export function useExports(runtime: Runtime, model: Model | null, draft: Draft, rename?: string) {
   const stem = fileStem(draft.name)
   const files: ExportFile[] = []
   const service = runtime.files
@@ -76,10 +71,11 @@ export function useExports(
     files.push({
       label: 'Saved project',
       icon: Download04Icon,
-      stem: fileStem(savedName ?? draft.name),
+      stem,
       suffix: '.pangrupa.json',
       read: async () => {
-        const record = portable(await runtime.projects.export(id))
+        const saved = await runtime.projects.export(id)
+        const record = portable(rename ? { ...saved, name: rename } : saved)
         return new Blob([JSON.stringify(record)], { type: 'application/json' })
       },
     })
@@ -94,12 +90,15 @@ export function useExports(
 export function FileLabel({ file }: { file: ExportFile }) {
   return (
     <>
-      <Icon icon={file.icon} size={16} />
-      <span className="min-w-0 grow py-1 leading-4">
+      <Icon icon={file.icon} size={16} className="shrink-0" />
+      <span className="min-w-0 flex-1 py-1 leading-4">
         {file.label}
-        <span className="block text-caption font-normal text-muted-foreground wrap-anywhere">
-          {file.stem}
-          <span className="whitespace-nowrap">{file.suffix}</span>
+        <span
+          className="flex min-w-0 text-caption font-normal text-muted-foreground"
+          title={file.stem + file.suffix}
+        >
+          <span className="truncate">{file.stem}</span>
+          <span className="shrink-0 whitespace-nowrap">{file.suffix}</span>
         </span>
       </span>
     </>

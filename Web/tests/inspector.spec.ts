@@ -26,7 +26,7 @@ test('downloads the same build and project from the menu and inspector', async (
   await expect(inspector).toContainText(model.modelId)
   await expect(inspector).toContainText('Unsaved')
   await expect(inspector).toContainText('Not saved yet')
-  await expect(inspector.locator('time')).toHaveAttribute(
+  await expect(inspector.getByRole('status').locator('time')).toHaveAttribute(
     'datetime',
     new Date(model.builtAt).toISOString(),
   )
@@ -68,6 +68,99 @@ test('downloads the same build and project from the menu and inspector', async (
   })
 })
 
+test('details retain full-size icons, selectable IDs and single-line timestamps at both panel limits', async ({
+  page,
+}, info) => {
+  await page.evaluate(disableAccelerators)
+  const response = page.waitForResponse('**/api/v1/build')
+  await build(page, script)
+  const model: Model = await (await response).json()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page).toHaveURL(/#\/projects\//)
+  const inspector = page.getByRole('complementary', { name: 'Inspector' })
+  const divider = page.getByRole('separator', { name: 'Resize inspector' })
+  await inspector.getByRole('button', { name: 'Show script and details' }).click()
+  const details = inspector.locator('dl')
+  const viewport = inspector.locator('[data-slot=scroll-viewport]')
+  const rail = inspector.locator('[data-slot=scrollbar]')
+  const header = inspector.locator('header .capsule')
+  const checkAlignment = async () => {
+    const right = await header.evaluate((el) => el.getBoundingClientRect().right)
+    expect(await details.evaluate((el) => el.getBoundingClientRect().right)).toBe(right)
+    expect(await viewport.evaluate((el: HTMLElement) => el.offsetWidth - el.clientWidth)).toBe(0)
+  }
+  await expect(details.locator('code')).toHaveText(model.modelId)
+  await expect(details.locator('time')).toHaveCount(2)
+  await page.evaluate(() => document.fonts.ready)
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: 'Toggle theme' }).click()
+    for (const width of [280, 420]) {
+      const box = (await divider.boundingBox())!
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + (width === 280 ? 160 : -160), y, { steps: 8 })
+      await page.mouse.up()
+      await expect.poll(async () => Math.round((await inspector.boundingBox())!.width)).toBe(width)
+      await expect(details.locator('code')).toHaveCSS('user-select', 'text')
+      expect(
+        await details
+          .locator('dt svg')
+          .evaluateAll((icons) => icons.map((icon) => icon.getBoundingClientRect().width)),
+      ).toEqual([16, 16, 16, 16])
+      expect(
+        await details
+          .locator('time')
+          .evaluateAll((times) => times.map((time) => time.getClientRects().length)),
+      ).toEqual([1, 1])
+      expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+      await expect(rail).toHaveCount(0)
+      await checkAlignment()
+      await page.screenshot({
+        path: join(process.env.PANGRUPA_SHOTS ?? info.outputDir, `details-${width}-${theme}.png`),
+        animations: 'disabled',
+      })
+      await page.setViewportSize({ width: 1440, height: 520 })
+      await viewport.hover()
+      await expect(rail).toHaveCSS('opacity', '1')
+      await checkAlignment()
+      expect(await rail.evaluate((el) => el.getBoundingClientRect().left)).toBe(
+        await header.evaluate((el) => el.getBoundingClientRect().right),
+      )
+      await page.mouse.wheel(0, 120)
+      await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+      const thumb = (await rail.locator('[data-slot=scroll-thumb]').boundingBox())!
+      await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(thumb.x, thumb.y - 180, { steps: 4 })
+      await page.mouse.up()
+      await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(0)
+      await page.mouse.move(700, 100)
+      await expect(rail).toHaveCSS('opacity', '0')
+      if (theme === 'dark' && width === 420) {
+        await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' })
+        await expect(rail).toHaveCSS('transition-duration', '0s')
+        await expect(rail).toHaveCSS('opacity', '1')
+        await page.screenshot({
+          path: join(process.env.PANGRUPA_SHOTS ?? info.outputDir, 'overflow-contrast.png'),
+        })
+        await page.emulateMedia({ forcedColors: 'none' })
+      }
+      await viewport.focus()
+      await page.keyboard.press('End')
+      await expect
+        .poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+        .toBeLessThan(1)
+      await expect(rail).toHaveCSS('opacity', '1')
+      await page.screenshot({
+        path: join(process.env.PANGRUPA_SHOTS ?? info.outputDir, `overflow-${width}-${theme}.png`),
+        animations: 'disabled',
+      })
+      await page.setViewportSize({ width: 1440, height: 900 })
+    }
+  }
+})
 test('nonmanifold touching boxes, denied clipboard, missing and failed files never claim success', async ({
   page,
 }) => {

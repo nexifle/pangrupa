@@ -22,8 +22,14 @@ export function panel(update: Partial<typeof panels.state>) {
   panels.setState((state) => ({ ...state, ...update }))
 }
 // Only unsaved edits live here; persisted records belong to the query cache.
-export const edits = createStore<Record<string, Draft | undefined>>({})
-export function edit(id: string, patch?: Draft) {
+type Edit = Draft & { baseName?: string }
+export const edits = createStore<Record<string, Edit | undefined>>({})
+// A script-only edit must not rename a newer project revision from another tab.
+export function draftRename(patch?: Edit) {
+  const name = patch?.name.trim()
+  return name && name !== patch?.baseName ? name : undefined
+}
+export function edit(id: string, patch?: Edit) {
   edits.setState((state) => {
     const next = { ...state }
     if (patch) next[id] = patch

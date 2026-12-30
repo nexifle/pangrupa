@@ -65,10 +65,7 @@ for (const [label, test, native] of [
       const key = dialog.getByLabel('API key')
       async function destination(value: string) {
         await url.fill(value)
-        if (native) {
-          await expect(dialog.getByRole('button', { name: 'Test connection' })).toBeDisabled()
-          await dialog.getByRole('checkbox', { name: /Allow/ }).check()
-        }
+        await expect(key).toHaveValue('')
       }
       const save = async () => {
         await dialog.getByRole('button', { name: 'Save', exact: true }).click()
@@ -116,6 +113,7 @@ for (const [label, test, native] of [
       await save()
       await open()
       await check('Bearer test-only-second')
+      await key.fill('test-only-unsaved')
       await destination(endpoint + '/other')
       await check()
       await dialog.getByRole('button', { name: 'Responses' }).click()
@@ -151,7 +149,7 @@ local(
     const trigger = page.locator('#settings-trigger')
     const sheet = page.getByRole('dialog')
     const model = sheet.getByLabel('Model', { exact: true })
-    await expect(page.getByText('gpt-4.1', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Choose model and reasoning' })).toBeVisible()
     const release = Promise.withResolvers<void>()
     const late = Promise.withResolvers<void>()
     await page.route(

@@ -25,6 +25,7 @@ import {
   Timer01Icon,
   Triangle01Icon,
 } from '@hugeicons/core-free-icons'
+import { ScrollArea } from './components/ui/scroll-area'
 import { FileLabel, type useExports } from './Exports'
 import { RelativeTime } from './RelativeTime'
 import type { Draft, Model } from './runtime'
@@ -37,20 +38,20 @@ const timestamp = new Intl.DateTimeFormat(undefined, {
   timeStyle: 'medium',
   hourCycle: 'h23',
 })
-const row = 'flex min-h-8 w-full items-center gap-2 px-3 text-left font-medium'
+const row = 'flex min-h-8 w-full items-center gap-2 px-3 text-left font-medium [&>svg]:shrink-0'
 const action = `${row} enabled:hover:bg-selection first:rounded-t-xl last:rounded-b-xl`
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <Accordion.Item value={title}>
       <Accordion.Header>
-        <Accordion.Trigger className="group flex min-h-8 w-full items-center justify-between px-2.5 font-semibold text-muted-foreground">
+        <Accordion.Trigger className="group flex min-h-8 w-full items-center justify-between rounded-lg px-2.5 font-semibold text-muted-foreground">
           {title}
           <Icon
             icon={ArrowRight01Icon}
             size={14}
             strokeWidth={2}
-            className="group-aria-expanded:rotate-90"
+            className="shrink-0 group-aria-expanded:rotate-90"
           />
         </Accordion.Trigger>
       </Accordion.Header>
@@ -72,7 +73,7 @@ function Metric({
 }) {
   return (
     <div className={row}>
-      <Icon icon={icon} size={15} />
+      <Icon icon={icon} size={16} aria-hidden />
       <span className="grow shrink-0">{label}</span>
       <span className="py-1 text-right text-muted-foreground tabular-nums wrap-anywhere">
         {children}
@@ -81,14 +82,41 @@ function Metric({
   )
 }
 
+function Detail({
+  icon,
+  label,
+  children,
+  stacked = false,
+}: {
+  icon: typeof CubeIcon
+  label: string
+  children: ReactNode
+  stacked?: boolean
+}) {
+  return (
+    <div
+      className={`grid items-center gap-x-2 gap-y-0.5 px-3 py-2 ${stacked ? '' : '@[18rem]:grid-cols-[auto_1fr]'}`}
+    >
+      <dt className="flex items-center gap-2 font-medium">
+        <Icon icon={icon} size={16} className="shrink-0" aria-hidden />
+        {label}
+      </dt>
+      <dd
+        className={`min-w-0 pl-6 text-muted-foreground tabular-nums wrap-anywhere select-text ${stacked ? '' : '@[18rem]:pl-0 @[18rem]:text-right'}`}
+      >
+        {children}
+      </dd>
+    </div>
+  )
+}
 function Measurements({ model }: { model: Model }) {
   const selected = useSelector(panels, (p) => p.selected)
   const report = model.printability
   return (
     <>
       <div className="tile mb-2 flex items-center gap-2">
-        <Icon icon={CubeIcon} size={16} />
-        <h3 className="grow font-semibold">Volume</h3>
+        <Icon icon={CubeIcon} size={16} className="shrink-0" aria-hidden />
+        <h3 className="grow shrink-0 font-semibold">Volume</h3>
         <span className="text-brand font-bold wrap-anywhere">
           {model.volume.toLocaleString('en-US', {
             maximumFractionDigits: model.volume > 1000 ? 0 : 2,
@@ -121,9 +149,9 @@ function Measurements({ model }: { model: Model }) {
               aria-pressed={selected === part.id}
               onClick={() => panel({ selected: selected === part.id ? '' : part.id })}
             >
-              <Icon icon={CubeIcon} size={15} />
+              <Icon icon={CubeIcon} size={16} aria-hidden />
               <span className="grow truncate">{part.name}</span>
-              <span className="text-muted-foreground">
+              <span className="shrink-0 text-muted-foreground tabular-nums">
                 {part.triangleCount.toLocaleString('en-US')}
               </span>
             </button>
@@ -242,78 +270,91 @@ export function Inspector({
           </button>
         </div>
       </header>
-      <Accordion.Root
+      <ScrollArea
         ref={scroll}
-        multiple
-        value={sections}
-        onValueChange={setSections}
-        className="min-h-0 grow overflow-y-auto pt-1"
+        className="min-h-0 flex-1"
+        role="region"
+        aria-label="Inspector sections"
       >
-        {model ? (
-          <Measurements model={model} />
-        ) : (
-          <p className="mb-4 pl-1 text-muted-foreground">Nothing measured yet.</p>
-        )}
-        {available && (
-          <>
-            {files.length > 0 && (
-              <Group title="Export files">
-                {files.map((file) => (
-                  <button
-                    key={file.suffix}
-                    className={action}
-                    disabled={transfer.isPending}
-                    onClick={() => transfer.mutate(file)}
-                  >
-                    <FileLabel file={file} />
-                    <Icon icon={Download04Icon} size={15} />
-                  </button>
-                ))}
-              </Group>
-            )}
-            <Group title="Script">
-              <div className={row}>
-                <Icon icon={CodeIcon} size={15} />
-                <span className="min-w-0 grow py-1 text-xs wrap-anywhere">{stem}.pgs</span>
-                <span className="shrink-0 text-muted-foreground">
-                  {!draft.script.trim() ? 'Missing' : dirty || !draft.id ? 'Unsaved' : 'Saved'}
-                </span>
-              </div>
-              <CopyScript key={draft.script} script={draft.script} />
-              <button className={action} onClick={editScript}>
-                <Icon icon={CodeIcon} size={15} />
-                Show script
-              </button>
-              <pre className="max-h-56 overflow-auto px-3 py-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text">
-                {draft.script}
-              </pre>
-            </Group>
-            <Group title="Details">
-              {model && (
-                <>
-                  <Metric label="Model ID" icon={InformationCircleIcon}>
-                    <span className="font-mono text-xs select-text">{model.modelId}</span>
-                  </Metric>
-                  <Metric label="Built" icon={Clock01Icon}>
-                    {timestamp.format(model.builtAt)}
-                  </Metric>
-                  <Metric label="Build time" icon={Timer01Icon}>
-                    {model.buildDurationMS || '<1'} ms
-                  </Metric>
-                </>
+        <Accordion.Root multiple value={sections} onValueChange={setSections} className="pt-1">
+          {model ? (
+            <Measurements model={model} />
+          ) : (
+            <p className="mb-4 pl-1 text-muted-foreground">Nothing measured yet.</p>
+          )}
+          {available && (
+            <>
+              {files.length > 0 && (
+                <Group title="Export files">
+                  {files.map((file) => (
+                    <button
+                      key={file.suffix}
+                      className={action}
+                      disabled={transfer.isPending}
+                      onClick={() => transfer.mutate(file)}
+                    >
+                      <FileLabel file={file} />
+                      <Icon icon={Download04Icon} size={15} />
+                    </button>
+                  ))}
+                </Group>
               )}
-              <Metric label="Last saved" icon={FloppyDiskIcon}>
-                {draft.updatedAt ? timestamp.format(draft.updatedAt) : 'Not saved yet'}
-              </Metric>
-            </Group>
-          </>
-        )}
-      </Accordion.Root>
+              <Group title="Script">
+                <div className={row}>
+                  <Icon icon={CodeIcon} size={16} aria-hidden />
+                  <span className="min-w-0 grow py-1 text-xs wrap-anywhere">{stem}.pgs</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {!draft.script.trim() ? 'Missing' : dirty || !draft.id ? 'Unsaved' : 'Saved'}
+                  </span>
+                </div>
+                <CopyScript key={draft.script} script={draft.script} />
+                <button className={action} onClick={editScript}>
+                  <Icon icon={CodeIcon} size={15} />
+                  Show script
+                </button>
+                <div className="py-2">
+                  <pre className="max-h-[11lh] overflow-auto px-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text">
+                    {draft.script}
+                  </pre>
+                </div>
+              </Group>
+              <Group title="Details">
+                <dl className="@container divide-y divide-border">
+                  {model && (
+                    <>
+                      <Detail label="Model ID" icon={InformationCircleIcon} stacked>
+                        <code className="block text-xs text-balance">{model.modelId}</code>
+                      </Detail>
+                      <Detail label="Built" icon={Clock01Icon}>
+                        <time dateTime={new Date(model.builtAt).toISOString()}>
+                          {timestamp.format(model.builtAt)}
+                        </time>
+                      </Detail>
+                      <Detail label="Build time" icon={Timer01Icon}>
+                        {model.buildDurationMS || '<1'} ms
+                      </Detail>
+                    </>
+                  )}
+                  <Detail label="Last saved" icon={FloppyDiskIcon}>
+                    {draft.updatedAt ? (
+                      <time dateTime={new Date(draft.updatedAt).toISOString()}>
+                        {timestamp.format(draft.updatedAt)}
+                      </time>
+                    ) : (
+                      'Not saved yet'
+                    )}
+                  </Detail>
+                </dl>
+              </Group>
+            </>
+          )}
+        </Accordion.Root>
+      </ScrollArea>
       <p
         role="status"
         className="flex items-center gap-1 px-1.5 py-3 text-xs text-muted-foreground"
       >
-        <span className="size-1.5 rounded-full bg-clay" />
+        <span className="size-1.5 shrink-0 rounded-full bg-clay" />
         {transfer.isPending ? 'Exporting' : transfer.error ? 'Export failed' : status}
         {model && (
           <span className="ml-auto [&_time]:lowercase">

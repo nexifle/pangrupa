@@ -45,7 +45,7 @@ extension ServerTests {
             let id = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: store.url))["credential_id"]?.stringValue
             let selected = try await providers.select(selection(saved.revision, [
                 "model": "gpt-5.3", "thinking": "on", "effort": "low", "apiKey": "", "remember": !remember,
-                "provider": "anthropic", "baseURL": "https://example.invalid", "visionModel": "", "useGPU": true,
+                "baseURL": "https://example.invalid", "visionModel": "", "useGPU": true,
             ]))
             XCTAssertNotEqual(selected.revision, saved.revision)
             XCTAssertEqual(selected.limits, saved.limits)
@@ -160,5 +160,85 @@ extension ServerTests {
             _ = try await providers.select(selection(model.revision, ["thinking": "off"]))
             XCTFail("unsupported agy thinking accepted")
         } catch let error as Failure { XCTAssertEqual(error.code, "provider") }
+    }
+
+    func testCatalogSwitchKeepsSecureDestinationAndLiveSessionKeysSeparate() async throws {
+        let root = try directory()
+        let store = SettingsStore(url: root.appendingPathComponent("settings.json"), environment: [:],
+                                  credentials: SelectionCredentials())
+        var initial = AppSettings()
+        initial.llm.acpAgents.append(ACPAgent(id: "other", command: "fixture-command"))
+        initial.llm.apiKey = "secure-fixture-secret"
+        try store.save(initial)
+        let vault = try Vault(root)
+        let providers = try Providers(vault, store: store)
+        let start = await providers.status()
+        let original = try Data(contentsOf: store.url)
+        let acp = try await providers.select(selection(start.revision, ["provider": "acp", "acpAgentID": "other"]))
+        XCTAssertEqual(acp.config.acpAgentID, "other")
+        XCTAssertFalse(acp.hasKey)
+        XCTAssertEqual(acp.httpProviders.first?.discoveryID, start.httpProviders.first?.discoveryID)
+        let agy = try await providers.select(selection(acp.revision, ["provider": "acp", "acpAgentID": ACPAgent.seed.id,
+                                                                    "acpModelID": "sample-high"]))
+        XCTAssertEqual(agy.profiles.first { $0.agy }?.model, "sample-high")
+        XCTAssertEqual(try Data(contentsOf: store.url), original)
+        let savedACP = try await providers.save(fullSettings(["provider": "acp", "acpAgentID": ACPAgent.seed.id,
+                                                             "useGPU": false, "revision": agy.revision.uuidString]))
+        XCTAssertEqual(savedACP.config.provider, "acp")
+        XCTAssertFalse(store.load().useGPU)
+        XCTAssertEqual(store.load().llm.apiKey, "secure-fixture-secret")
+        let second = try await providers.save(fullSettings(["provider": "anthropic", "baseURL": "https://example.org",
+            "model": "claude-opus-4-6", "confirmDestination": true, "apiKey": "temporary-fixture-secret", "remember": false]))
+        XCTAssertEqual(second.httpProviders.map(\.provider), ["anthropic", "openai"])
+        XCTAssertEqual(second.storage, "session")
+        let switched = try await providers.select(selection(second.revision, ["provider": "openai", "model": "new-model",
+            "baseURL": "https://example.org", "apiKey": "untrusted"]))
+        XCTAssertEqual(switched.storage, "secure")
+        let firstRequest = try await providers.request(fullSettings([:]))
+        XCTAssertEqual(firstRequest.url?.host, "api.openai.com")
+        XCTAssertEqual(firstRequest.value(forHTTPHeaderField: "Authorization"), "Bearer secure-fixture-secret")
+        let back = try await providers.select(selection(switched.revision, ["provider": "anthropic"]))
+        let request = try await providers.request(fullSettings(["provider": "anthropic", "baseURL": "https://example.org"]))
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "temporary-fixture-secret")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        let encoded = String(decoding: try JSONEncoder().encode(back), as: UTF8.self)
+        for forbidden in ["fixture-secret", "fixture-command", "untrusted"] { XCTAssertFalse(encoded.contains(forbidden)) }
+        let restarted = try await Providers(vault, store: store).status()
+        XCTAssertEqual(restarted.httpProviders.map(\.provider), ["openai"])
+        XCTAssertEqual(restarted.storage, "secure")
+        XCTAssertEqual(store.load().llm.apiKey, "secure-fixture-secret")
+    }
+
+    func testCatalogRejectsUnknownScopesAndInvalidatesClearedAndExternalCredentials() async throws {
+        let root = try directory()
+        let store = SettingsStore(url: root.appendingPathComponent("settings.json"), environment: [:],
+                                  credentials: SelectionCredentials())
+        let providers = try Providers(Vault(root), store: store)
+        let initial = await providers.status()
+        XCTAssertTrue(initial.httpProviders.isEmpty)
+        let saved = try await providers.save(fullSettings(["apiKey": "first-secret", "remember": true]))
+        XCTAssertEqual(store.load().llm.apiKey, "first-secret")
+        for bad in [["provider": "anthropic"], ["provider": "acp", "acpAgentID": "/bin/sh"],
+                    ["provider": "openai", "acpAgentID": ACPAgent.seed.id]] {
+            do { _ = try await providers.select(selection(saved.revision, bad)); XCTFail("Accepted unconfigured selection") }
+            catch is Failure {}
+        }
+        let changed = try await providers.save(fullSettings(["baseURL": "https://example.org", "apiKey": "second-secret",
+                                                             "confirmDestination": true, "remember": false]))
+        XCTAssertNotEqual(changed.httpProviders.first?.discoveryID, saved.httpProviders.first?.discoveryID)
+        XCTAssertNil(store.load().llm.apiKey)
+        let cleared = try await providers.save(fullSettings(["baseURL": "https://example.org", "apiKey": ""]))
+        XCTAssertNotEqual(cleared.httpProviders.first?.discoveryID, changed.httpProviders.first?.discoveryID)
+        let acp = try await providers.select(selection(cleared.revision, ["provider": "acp", "acpAgentID": ACPAgent.seed.id]))
+        let restored = try await providers.select(selection(acp.revision, ["provider": "openai"]))
+        XCTAssertFalse(restored.hasKey)
+        XCTAssertEqual(restored.config.baseURL, "https://example.org")
+        try store.save(AppSettings())
+        do {
+            _ = try await providers.catalog(CatalogInput(revision: restored.revision, provider: "openai", acpAgentID: nil))
+            XCTFail("Accepted stale catalog revision")
+        } catch let error as Failure { XCTAssertEqual(error.code, "conflict") }
+        let refreshed = await providers.status()
+        XCTAssertTrue(refreshed.httpProviders.isEmpty)
     }
 }

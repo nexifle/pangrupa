@@ -46,7 +46,6 @@ const test = base.extend<{ calls: Call[] }>({
       await sheet
         .getByLabel('Endpoint URL')
         .fill(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`)
-      await sheet.getByRole('checkbox', { name: /Allow/ }).check()
       await sheet.getByLabel('API key').fill('isolated-steering-key')
       await sheet.getByRole('button', { name: 'Save', exact: true }).click()
       await expect(sheet).toHaveCount(0)

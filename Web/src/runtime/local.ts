@@ -43,6 +43,9 @@ export async function localRuntime(code?: string): Promise<Runtime> {
   const model = (id: string) => '/models/' + encodeURIComponent(id)
   const project = (id: string) => '/projects/' + encodeURIComponent(id)
   const job = (id: string) => '/jobs/' + encodeURIComponent(id)
+  // Mirror the server's four discovery slots without retrying provider calls.
+  let slots = 4
+  const waiting: (() => void)[] = []
   return {
     storage: 'on this computer',
     projects: {
@@ -99,6 +102,7 @@ export async function localRuntime(code?: string): Promise<Runtime> {
           effort,
           hasKey,
           profiles,
+          httpProviders,
           acpAgentID,
           acpModelID,
           storage,
@@ -119,6 +123,7 @@ export async function localRuntime(code?: string): Promise<Runtime> {
           effort,
           hasKey,
           profiles,
+          httpProviders,
           acpAgentID,
           acpModelID,
           storage,
@@ -134,15 +139,46 @@ export async function localRuntime(code?: string): Promise<Runtime> {
       async save(config, apiKey) {
         await json('/provider', { ...config, apiKey })
       },
-      async select({ revision }, { model, acpModelID, thinking, effort }) {
+      async select(
+        { revision, profiles, httpProviders },
+        { provider, acpAgentID, model, acpModelID, thinking, effort },
+      ) {
         if (!revision) throw new Error('Reopen Settings to refresh the provider.')
-        return json('/provider/select', { revision, model, acpModelID, thinking, effort })
+        const target =
+          provider === 'acp'
+            ? profiles?.some((profile) => profile.id === acpAgentID) && { provider, acpAgentID }
+            : httpProviders?.some((entry) => entry.provider === provider) && { provider }
+        if (provider && !target) throw new Error('Choose a configured provider.')
+        return json('/provider/select', {
+          revision,
+          ...target,
+          model,
+          acpModelID,
+          thinking,
+          effort,
+        })
       },
       async migrate() {
         await json('/provider/migrate', { consent: true })
       },
     },
     ai: {
+      async catalog({ revision, provider, acpAgentID }) {
+        if (slots) slots--
+        else await new Promise<void>((resolve) => waiting.push(resolve))
+        try {
+          const result = await json('/provider/catalog', {
+            revision,
+            provider,
+            acpAgentID: provider === 'acp' ? acpAgentID : undefined,
+          })
+          return result.models
+        } finally {
+          const next = waiting.shift()
+          if (next) next()
+          else slots++
+        }
+      },
       async models(config, apiKey, signal) {
         const { provider, baseURL, acpAgentID, confirmDestination, revision } = config
         const response = await request(
@@ -151,7 +187,7 @@ export async function localRuntime(code?: string): Promise<Runtime> {
           {
             provider,
             baseURL,
-            acpAgentID,
+            acpAgentID: provider === 'acp' ? acpAgentID : undefined,
             confirmDestination,
             revision,
             apiKey,

@@ -53,6 +53,11 @@ public final class SettingsStore: Sendable {
     public let environmentDestination: String
     public var migrationPending: Bool { (try? SettingsDocument(url).legacy) != nil }
     public var secureAvailable: Bool { credentials?.available == true }
+    /// Preserve a linked account even while the keyring is locked.
+    package var linkedSettings: AppSettings? {
+        guard let document = try? SettingsDocument(url), document.generation != nil else { return nil }
+        return document.settings
+    }
 
     public init(url: URL? = nil, environment: [String: String]? = nil, credentials: (any CredentialStore)? = nil) {
         let path = url ?? AppPaths().settingsURL

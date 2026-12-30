@@ -55,6 +55,10 @@ function combined(job: Job) {
   return [job.message, ...(job.directions ?? []).map(({ message }) => message)].join('\n\n')
 }
 
+export function automaticName(message: string) {
+  const line = message.split(/[\r\n]/).find((line) => /[\p{L}\p{N}]/u.test(line))
+  return line ? Array.from(line.trim()).slice(0, 64).join('') : 'New part'
+}
 export function useConversation(projectId?: string) {
   const { runtime, queryClient: cache } = useRouteContext({ from: '__root__' })
   const jobs = runtime.ai.jobs
@@ -184,7 +188,7 @@ export function useConversation(projectId?: string) {
       const project = draft.id
         ? draft
         : await runtime.projects.save({
-            name: draft.name === 'New part' ? message.slice(0, 64) : draft.name,
+            name: draft.name === 'New part' ? automaticName(message) : draft.name,
             script: edits.state.new ? draft.script : '',
           })
       target = project.id!
@@ -254,11 +258,16 @@ export function useConversation(projectId?: string) {
       cache.setQueryData<Job>(['turn', jobId], (current) => latest(current, result))
     },
   })
+  // Acknowledging cancellation can precede the terminal event while the provider drains.
+  const stopping =
+    job?.state === 'running' &&
+    cancel.variables === job.jobId &&
+    (cancel.isPending || cancel.isSuccess)
   const canSteer =
     !!jobs &&
     job?.state === 'running' &&
     !admission.data?.pending &&
-    !cancel.isPending &&
+    !stopping &&
     !steering &&
     !files.length &&
     !!prompt.trim()
@@ -347,7 +356,7 @@ export function useConversation(projectId?: string) {
           ? 'Reconnecting to job…'
           : undefined),
     submit,
-    stopping: cancel.isPending,
+    stopping,
     stop: () => {
       if (id) cancel.mutate(id)
     },

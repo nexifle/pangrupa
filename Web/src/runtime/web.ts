@@ -1,9 +1,17 @@
-import { defaults, endpointValid, sameDestination, type Configuration, type Runtime } from './index'
+import {
+  defaults,
+  endpointValid,
+  sameDestination,
+  type Configuration,
+  type Runtime,
+  type Status,
+} from './index'
 import { browserProjects } from './projects'
 import { checkVision, providerRequest } from './vision'
 import { normalizeReasoning, reasoningError } from './reasoning'
 
 const storageKey = 'pangrupa.provider.v1'
+let nextDiscoveryID = 0
 const utf8 = new TextEncoder()
 async function derive(password: string, salt: Uint8Array<ArrayBuffer>) {
   const material = await crypto.subtle.importKey('raw', utf8.encode(password), 'PBKDF2', false, [
@@ -46,14 +54,52 @@ async function decrypt(value: string, password: string): Promise<Secret> {
 
 export function webRuntime(): Runtime {
   let current: Secret = { config: defaults('openai'), key: '' }
+  // Only the active provider may be encrypted. The rest live in this tab and
+  // can be reached by an exact, explicit provider selection, never a draft URL.
+  const saved = new Map<Configuration['provider'], Secret & { discoveryID: string }>()
+  let lifetime = new AbortController()
+  function clearSession() {
+    lifetime.abort()
+    lifetime = new AbortController()
+    saved.clear()
+    current = { config: defaults('openai'), key: '' }
+    unlocked = null
+    remembered = undefined
+    revision++
+  }
+  function activate(secret: Secret) {
+    const { config, key } = secret
+    const prior = saved.get(config.provider)
+    const discoveryID =
+      prior?.key === key && sameDestination(prior.config, config)
+        ? prior.discoveryID
+        : `web-${++nextDiscoveryID}`
+    if (key) saved.set(config.provider, { config, key, discoveryID })
+    else saved.delete(config.provider)
+    current = secret
+    revision++
+  }
   let unlocked: string | null = null
+  let remembered: Configuration['provider'] | undefined
   let revision = 0
   function checkRevision(expected: string | undefined) {
-    if (expected !== String(revision) || vault.state() === 'locked')
+    if (vault.state() === 'locked' || expected !== String(revision))
       throw new Error('Settings changed elsewhere. Reopen Settings before continuing.')
   }
-  function status() {
-    return { ...current.config, revision: String(revision), hasKey: Boolean(current.key) }
+  function status(): Status {
+    vault.state()
+    const httpProviders: NonNullable<Status['httpProviders']> = []
+    for (const { config, discoveryID } of saved.values()) {
+      const { provider, baseURL, model, visionModel } = config
+      if (provider !== 'acp')
+        httpProviders.push({ provider, baseURL, model, visionModel, discoveryID, hasKey: true })
+    }
+    return {
+      ...current.config,
+      revision: String(revision),
+      hasKey: Boolean(current.key),
+      httpProviders,
+    }
   }
   function validate(config: Configuration, key: string) {
     if (config.provider === 'acp') throw new Error('Choose an HTTP provider.')
@@ -73,12 +119,25 @@ export function webRuntime(): Runtime {
     if (problem) throw new Error(problem)
   }
   const vault: NonNullable<Runtime['credentials']['vault']> = {
+    remembered: () => remembered,
+    onStorageChange(listener) {
+      const changed = (event: StorageEvent) => {
+        if (event.storageArea !== localStorage || (event.key !== null && event.key !== storageKey))
+          return
+        vault.state()
+        listener()
+      }
+      window.addEventListener('storage', changed)
+      return () => window.removeEventListener('storage', changed)
+    },
     state() {
       try {
         const value = localStorage.getItem(storageKey)
+        if (value !== unlocked && (unlocked !== null || current.key || saved.size)) clearSession()
         if (!crypto.subtle) return 'unavailable'
         return value === null ? 'empty' : value === unlocked ? 'unlocked' : 'locked'
       } catch {
+        if (unlocked !== null) clearSession()
         return 'unavailable'
       }
     },
@@ -89,28 +148,37 @@ export function webRuntime(): Runtime {
         const secret = await decrypt(value, password)
         if (value !== localStorage.getItem(storageKey)) throw new Error()
         Object.assign(secret.config, normalizeReasoning(secret.config))
-        current = secret
-        revision++
+        validate(secret.config, secret.key)
+        clearSession()
+        activate(secret)
         unlocked = value
+        remembered = secret.config.provider
       } catch {
         throw new Error('Incorrect password or damaged settings.')
       }
     },
     remove() {
       localStorage.removeItem(storageKey)
-      unlocked = null
-      current = { config: defaults('openai'), key: '' }
-      revision++
+      clearSession()
     },
   }
   function boundKey(config: Configuration, input?: string) {
-    if (config.revision !== undefined) checkRevision(config.revision)
+    checkRevision(config.revision ?? String(revision))
     if (!endpointValid(config.baseURL)) throw new Error('Use a secure API URL without credentials.')
     return input ?? (sameDestination(config, current.config) ? current.key : '')
   }
   async function models(config: Configuration, input?: string, signal?: AbortSignal) {
     const key = boundKey(config, input)
-    const result = await providerRequest(config, key, '/models', undefined, signal)
+    const session = lifetime.signal
+    const result = await providerRequest(
+      config,
+      key,
+      '/models',
+      undefined,
+      signal ? AbortSignal.any([signal, session]) : session,
+    )
+    vault.state()
+    session.throwIfAborted()
     if (!Array.isArray(result?.data)) throw new Error('Expected a model list from this API.')
     const ids = new Map<string, string>()
     function valid(value: unknown): value is string {
@@ -142,16 +210,23 @@ export function webRuntime(): Runtime {
       // Settings, where the user can explicitly supply a password.
       async select(previous, patch) {
         checkRevision(previous.revision)
-        const changed = patch.model !== undefined && patch.model !== current.config.model
+        const target =
+          patch.provider && patch.provider !== current.config.provider
+            ? saved.get(patch.provider)
+            : current
+        if (!target || patch.acpAgentID !== undefined || patch.acpModelID !== undefined)
+          throw new Error('Choose a configured HTTP provider.')
+        const changed =
+          target !== current || (patch.model !== undefined && patch.model !== current.config.model)
         const config = {
-          ...current.config,
-          model: patch.model ?? current.config.model,
+          ...target.config,
+          limits: current.config.limits,
+          model: patch.model ?? target.config.model,
           thinking: patch.thinking ?? (changed ? 'default' : current.config.thinking),
           effort: patch.effort ?? (changed ? 'default' : current.config.effort),
         }
-        validate(config, current.key)
-        current = { ...current, config }
-        revision++
+        validate(config, target.key)
+        activate({ config, key: target.key })
         return status()
       },
       async save(config, key, password) {
@@ -163,17 +238,27 @@ export function webRuntime(): Runtime {
         checkRevision(expected)
         try {
           if (ciphertext !== null) localStorage.setItem(storageKey, ciphertext)
-          else if (unlocked !== null) localStorage.removeItem(storageKey)
+          else if (remembered === config.provider) localStorage.removeItem(storageKey)
         } catch {
           throw new Error('Browser storage is unavailable. Settings were not saved.')
         }
-        unlocked = ciphertext
-        current = secret
-        revision++
+        if (ciphertext !== null || remembered === config.provider) {
+          unlocked = ciphertext
+          remembered = ciphertext === null ? undefined : config.provider
+        }
+        activate(secret)
       },
     },
     ai: {
       models,
+      async catalog({ provider, revision, discoveryID }) {
+        checkRevision(revision)
+        const entry = saved.get(provider)
+        if (!entry || discoveryID !== entry.discoveryID) throw new Error('Provider changed.')
+        const result = await models(entry.config, entry.key)
+        if (saved.get(provider)?.discoveryID !== discoveryID) throw new Error('Provider changed.')
+        return result
+      },
       async test(config, input) {
         return { models: (await models(config, input)).map((model) => model.id), vision: 'unknown' }
       },
