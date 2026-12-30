@@ -58,7 +58,6 @@ public enum Emblem {
         let inner = out * factor
         var canvas = EmblemCanvas(width: inner, height: inner)
         let s = Double(inner)
-        let trayScale = 0.88
         let glyphColor = lightGlyph
             ? RGBA(r: 240.0 / 255.0, g: 240.0 / 255.0, b: 240.0 / 255.0, a: 1.0)
             : RGBA(r: 30.0 / 255.0, g: 30.0 / 255.0, b: 30.0 / 255.0, a: 1.0)
@@ -71,27 +70,66 @@ public enum Emblem {
             }
         }
 
-        // Simplified 3-face small-size cut (`pangrupa-symbol-small*.svg`).
-        let pOuter: [(Double, Double)] = [
-            (96.4, 184.7), (130.8, 204.6), (130.8, 126.5),
-            (202.8, 168.1), (202.8, 84.9), (96.4, 23.5),
-        ]
-        let pHole: [(Double, Double)] = [
-            (129.1, 103.1), (172.3, 128.1), (172.3, 91.0), (129.1, 66.0),
-        ]
-        let leftWall: [(Double, Double)] = [
-            (81.4, 176.1), (53.2, 192.4), (53.2, 48.4), (81.4, 32.1),
-        ]
-        let stemBase: [(Double, Double)] = [
-            (81.4, 193.4), (115.8, 213.2), (87.5, 229.5), (53.2, 209.7),
-        ]
-
-        canvas.fillPolygons([map(pOuter), map(pHole)], color: glyphColor)
-        canvas.fillPolygon(map(leftWall), color: glyphColor)
-        canvas.fillPolygon(map(stemBase), color: glyphColor)
+        canvas.fillPolygons([map(trayOuter), map(trayHole)], color: glyphColor)
+        canvas.fillPolygon(map(trayLeftWall), color: glyphColor)
+        canvas.fillPolygon(map(trayStemBase), color: glyphColor)
 
         return canvas.downsample(factor: factor, output: out)
     }
+
+    /// Freedesktop `-symbolic.svg` representation of the bare tray glyph.
+    /// Neutral `#bebebe` fill lets GNOME Shell / StatusNotifier hosts recolor
+    /// the icon dynamically to match the actual panel foreground color.
+    public static func traySymbolicSVG() -> String {
+        let symbolicScale = 1.14
+        func mapPoint(_ x: Double, _ y: Double) -> (Double, Double) {
+            (
+                128.0 + (x - 128.0) * symbolicScale,
+                128.0 + (y - 126.5) * symbolicScale
+            )
+        }
+        func fmt(_ v: Double) -> String {
+            String(format: "%.2f", v)
+        }
+        func subpath(_ points: [(Double, Double)]) -> String {
+            let mapped = points.map { mapPoint($0.0, $0.1) }
+            guard let first = mapped.first else { return "" }
+            var parts = ["M\(fmt(first.0)) \(fmt(first.1))"]
+            for p in mapped.dropFirst() {
+                parts.append("L\(fmt(p.0)) \(fmt(p.1))")
+            }
+            parts.append("Z")
+            return parts.joined(separator: " ")
+        }
+        let pPath = "\(subpath(trayOuter)) \(subpath(trayHole))"
+        let leftPath = subpath(trayLeftWall)
+        let basePath = subpath(trayStemBase)
+        return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="16" height="16">
+              <path fill-rule="evenodd" fill="#bebebe" d="\(pPath)"/>
+              <path fill="#bebebe" d="\(leftPath)"/>
+              <path fill="#bebebe" d="\(basePath)"/>
+            </svg>
+
+            """
+    }
+
+    /// Tray glyph scale relative to the 256×256 coordinate box.
+    private static let trayScale = 0.88
+    // Simplified 3-face small-size cut (`pangrupa-symbol-small*.svg`).
+    private static let trayOuter: [(Double, Double)] = [
+        (96.4, 184.7), (130.8, 204.6), (130.8, 126.5),
+        (202.8, 168.1), (202.8, 84.9), (96.4, 23.5),
+    ]
+    private static let trayHole: [(Double, Double)] = [
+        (129.1, 103.1), (172.3, 128.1), (172.3, 91.0), (129.1, 66.0),
+    ]
+    private static let trayLeftWall: [(Double, Double)] = [
+        (81.4, 176.1), (53.2, 192.4), (53.2, 48.4), (81.4, 32.1),
+    ]
+    private static let trayStemBase: [(Double, Double)] = [
+        (81.4, 193.4), (115.8, 213.2), (87.5, 229.5), (53.2, 209.7),
+    ]
 
     /// The corner radius of the tile as a fraction of the emblem's edge.
     public static let cornerFraction = 0.26

@@ -1172,6 +1172,16 @@ final class EmblemTests: XCTestCase {
         XCTAssertGreaterThan(Int(lightRGB!.0), 200)
         XCTAssertLessThan(Int(darkRGB!.0), 60)
     }
+
+    func testTraySymbolicSVGUsesRecolorableNeutralFill() {
+        let svg = Emblem.traySymbolicSVG()
+        XCTAssertTrue(svg.contains("xmlns=\"http://www.w3.org/2000/svg\""))
+        XCTAssertTrue(svg.contains("viewBox=\"0 0 256 256\""))
+        XCTAssertTrue(svg.contains("fill-rule=\"evenodd\""))
+        XCTAssertTrue(svg.contains("fill=\"#bebebe\""))
+        XCTAssertFalse(svg.lowercased().contains("#f0f0f0"))
+        XCTAssertFalse(svg.lowercased().contains("#1e1e1e"))
+    }
 }
 
 final class FontBundleTests: XCTestCase {

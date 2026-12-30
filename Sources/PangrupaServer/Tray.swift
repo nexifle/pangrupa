@@ -76,38 +76,38 @@ private func symbol<T>(_ library: Pointer, _ name: String) throws -> T {
 }
 
 // AppIndicator handles StatusNotifierWatcher registration and exports the GTK menu.
+// Uses a Freedesktop `-symbolic.svg` icon via `icon_theme_path` so GNOME Shell
+// and other hosts recolor the glyph to match the actual top bar foreground.
 private struct AppIndicator {
     let icon: Pointer
     let status: @convention(c) (Pointer, Int32) -> Void
-    private let setIconFull: (@convention(c) (Pointer, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void)?
-    private let setIconLegacy: (@convention(c) (Pointer, UnsafePointer<CChar>) -> Void)?
 
-    init(menu: Pointer, png: String) throws {
+    init(menu: Pointer, iconThemePath: String, iconName: String) throws {
         guard let library = dlopen("libayatana-appindicator3.so.1", RTLD_NOW | RTLD_LOCAL)
             ?? dlopen("libappindicator3.so.1", RTLD_NOW | RTLD_LOCAL) else { throw Failure.missing }
-        let create: @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, Int32) -> Pointer? = try symbol(library, "app_indicator_new")
         let title: @convention(c) (Pointer, UnsafePointer<CChar>) -> Void = try symbol(library, "app_indicator_set_title")
         let setMenu: @convention(c) (Pointer, Pointer) -> Void = try symbol(library, "app_indicator_set_menu")
         status = try symbol(library, "app_indicator_set_status")
-        setIconFull = dlsym(library, "app_indicator_set_icon_full").map {
-            unsafeBitCast($0, to: (@convention(c) (Pointer, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Void).self)
+        let created: Pointer?
+        if let rawNewWithPath = dlsym(library, "app_indicator_new_with_path") {
+            let createWithPath = unsafeBitCast(
+                rawNewWithPath,
+                to: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>) -> Pointer?).self
+            )
+            created = createWithPath(PangrupaProduct.bundleID, iconName, 0, iconThemePath)
+        } else {
+            let create: @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, Int32) -> Pointer? = try symbol(library, "app_indicator_new")
+            let setThemePath: (@convention(c) (Pointer, UnsafePointer<CChar>) -> Void)? = dlsym(library, "app_indicator_set_icon_theme_path").map {
+                unsafeBitCast($0, to: (@convention(c) (Pointer, UnsafePointer<CChar>) -> Void).self)
+            }
+            created = create(PangrupaProduct.bundleID, iconName, 0)
+            if let created { setThemePath?(created, iconThemePath) }
         }
-        setIconLegacy = dlsym(library, "app_indicator_set_icon").map {
-            unsafeBitCast($0, to: (@convention(c) (Pointer, UnsafePointer<CChar>) -> Void).self)
-        }
-        guard let icon = create(PangrupaProduct.bundleID, png, 0) else { throw Failure.missing } // ApplicationStatus
+        guard let icon = created else { throw Failure.missing } // ApplicationStatus
         self.icon = icon
         title(icon, PangrupaProduct.name)
         setMenu(icon, menu)
         status(icon, 1) // Active
-    }
-
-    func setIcon(_ png: String) {
-        if let setIconFull {
-            setIconFull(icon, png, PangrupaProduct.name)
-        } else {
-            setIconLegacy?(icon, png)
-        }
     }
 }
 
@@ -163,6 +163,17 @@ private extension Tray {
         let darkPNG = directory.appendingPathComponent("tray-dark.png")
         try BundleAssets.trayIconPNG(pixels: 48, lightGlyph: true).write(to: lightPNG, options: .atomic)
         try BundleAssets.trayIconPNG(pixels: 48, lightGlyph: false).write(to: darkPNG, options: .atomic)
+        let iconThemeDir = directory.appendingPathComponent("tray-icons", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: iconThemeDir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let symbolicIconName = "pangrupa-tray-symbolic"
+        try BundleAssets.traySymbolicSVG().write(
+            to: iconThemeDir.appendingPathComponent("\(symbolicIconName).svg"),
+            options: .atomic
+        )
         let context = GTKMenu(menu: makeMenu(), popup: try symbol(library, "gtk_menu_popup"), position: try symbol(library, "gtk_status_icon_position_menu"))
         _ = sink(context.menu)
         defer { destroy(context.menu); unref(context.menu) }
@@ -211,7 +222,7 @@ private extension Tray {
             _ = connect(statusIcon, "activate", unsafeBitCast(open, to: Pointer.self), data, nil, 0)
             _ = connect(statusIcon, "popup-menu", unsafeBitCast(popup, to: Pointer.self), Unmanaged.passUnretained(context).toOpaque(), nil, 0)
         } else {
-            indicator = try AppIndicator(menu: context.menu, png: initialPNG)
+            indicator = try AppIndicator(menu: context.menu, iconThemePath: iconThemeDir.path, iconName: symbolicIconName)
         }
         let watch = GTKWatch(
             tray: self,
@@ -219,19 +230,16 @@ private extension Tray {
             checkEmbedding: {
                 // Prefer primary activation on X11. Only switch if no panel took the icon.
                 guard let icon, embedded(icon) == 0 else { return }
-                indicator = try? AppIndicator(menu: context.menu, png: (useLightGlyph ? lightPNG : darkPNG).path)
+                indicator = try? AppIndicator(menu: context.menu, iconThemePath: iconThemeDir.path, iconName: symbolicIconName)
                 if indicator != nil { hide(icon, 0) } else { self.unavailable() }
             },
             checkTheme: {
+                // AppIndicator uses a `-symbolic.svg` icon recolored by the shell host.
+                guard indicator == nil, let icon else { return }
                 let nextLightGlyph = detectDarkTheme()
                 guard nextLightGlyph != useLightGlyph else { return }
                 useLightGlyph = nextLightGlyph
-                let path = (useLightGlyph ? lightPNG : darkPNG).path
-                if let indicator {
-                    indicator.setIcon(path)
-                } else if let icon {
-                    setStatusIconFile?(icon, path)
-                }
+                setStatusIconFile?(icon, (useLightGlyph ? lightPNG : darkPNG).path)
             }
         )
         _ = timeout(150, { pointer in Unmanaged<GTKWatch>.fromOpaque(pointer).takeUnretainedValue().tick() }, Unmanaged.passUnretained(watch).toOpaque())

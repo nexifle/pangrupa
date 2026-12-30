@@ -441,6 +441,16 @@ final class BundleAssetTests: XCTestCase {
         }
     }
 
+    func testTraySymbolicSVGIsValidUTF8SVG() {
+        let svg = String(decoding: BundleAssets.traySymbolicSVG(), as: UTF8.self)
+        XCTAssertTrue(svg.contains("xmlns=\"http://www.w3.org/2000/svg\""))
+        XCTAssertTrue(svg.contains("viewBox=\"0 0 256 256\""))
+        XCTAssertTrue(svg.contains("fill-rule=\"evenodd\""))
+        XCTAssertTrue(svg.contains("fill=\"#bebebe\""))
+        XCTAssertFalse(svg.lowercased().contains("#f0f0f0"))
+        XCTAssertFalse(svg.lowercased().contains("#1e1e1e"))
+    }
+
     func testAppIconSetUsesIconutilNames() {
         let files = BundleAssets.appIconSet()
         XCTAssertEqual(

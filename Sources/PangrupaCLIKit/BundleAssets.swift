@@ -76,6 +76,11 @@ public enum BundleAssets {
         Emblem.trayImage(pixels: max(8, pixels), lightGlyph: lightGlyph).pngData()
     }
 
+    /// UTF-8 bytes of the Freedesktop `-symbolic.svg` tray glyph for Linux AppIndicator hosts.
+    public static func traySymbolicSVG() -> Data {
+        Data(Emblem.traySymbolicSVG().utf8)
+    }
+
     /// The plain set: `16.png` … `512.png` (AppImage, AppDir, `.deb`, `.ico`).
     public static func iconSet() -> [IconFile] {
         iconSizes.map { size in
