@@ -607,6 +607,32 @@ final class GeometryKernelTests: XCTestCase {
         XCTAssertTrue(bolt.isWatertight)
     }
 
+    func testThreadRootSharesShankFacetsAcrossTurns() throws {
+        // The solids share a boundary, not an overlap. Check the actual kernel
+        // output so a fallback or a smaller root cannot mask an open seam.
+        for (segments, pitch, length) in [(12, 2.0, 10.0), (48, 2.0, 10.0), (32, 1.5, 5.25), (64, 0.1, 0.7)] {
+            let shank = Primitives.cylinder(radius: 4, height: length, segments: segments).baseAtZ(0)
+            let ridge = SketchOps.thread(majorRadius: 5, minorRadius: 4, pitch: pitch, length: length, segments: segments)
+            let bolt = try XCTUnwrap(CSG.manifoldBoolean(.union, shank, ridge))
+            XCTAssertTrue(bolt.isWatertight, "\(segments) segments, pitch \(pitch)")
+            XCTAssertEqual(bolt.componentCount, 1)
+            XCTAssertEqual(bolt.signedVolume, shank.volume + ridge.volume, accuracy: 1e-8)
+            XCTAssertEqual(bolt.bbox.min.z, -pitch / 4, accuracy: 1e-12)
+            XCTAssertEqual(bolt.bbox.max.z, length + pitch / 4, accuracy: 1e-12)
+        }
+    }
+
+    func testThreadEndsBetweenAngularSamples() throws {
+        let length = 2.37, pitch = 2.0
+        let ridge = SketchOps.thread(majorRadius: 5, minorRadius: 4, pitch: pitch, length: length, segments: 24)
+        XCTAssertTrue(ridge.isWatertight)
+        let end = try XCTUnwrap(ridge.triangles.flatMap { [$0.a, $0.b, $0.c] }.max { $0.z < $1.z })
+        let angle = 2 * Double.pi * length / pitch
+        XCTAssertEqual(end.x, 4 * cos(angle), accuracy: 1e-12)
+        XCTAssertEqual(end.y, 4 * sin(angle), accuracy: 1e-12)
+        XCTAssertEqual(end.z, length + pitch / 4, accuracy: 1e-12)
+    }
+
     // MARK: - STL
 
     func testSTLBinaryRoundTrip() throws {

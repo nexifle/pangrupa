@@ -14,7 +14,14 @@ const worker = (await readdir(resolve(outDir, 'assets'))).filter((name) =>
   /^cad\.worker-.*\.js$/.test(name),
 )
 assert.equal(worker.length, 1)
-const scripts = ['let part = Box(10,20,30)', await readFile('../examples/lens-adapter.pgs', 'utf8')]
+const bolt = `let shank = Cylinder(radius: 4, height: 10).translated(z: 5)
+let ridge = thread(majorRadius: 5, minorRadius: 4, pitch: 2, length: 10)
+let part = (shank + ridge).baseAtZ()`
+const scripts = [
+  'let part = Box(10,20,30)',
+  await readFile('../examples/lens-adapter.pgs', 'utf8'),
+  bolt,
+]
 const invalid = 'let x = 1'
 const formats = ['stl', '3mf', 'step', 'glb']
 function native(op, request, data = Buffer.alloc(0), expectedStatus = 0) {
@@ -128,6 +135,11 @@ try {
       assert.ok(Math.abs(observed.volumes[i] - model.volume) < 0.01)
       assert.equal(actual.printability.isWatertight, true)
       assert.equal(actual.printability.components, model.printability.components)
+      if (scripts[i] === bolt) {
+        assert.equal(model.printability.isWatertight, true)
+        assert.equal(model.printability.components, 1)
+        assert.ok(model.volume > Math.PI * 4 ** 2 * 10)
+      }
       assert.deepEqual(
         actual.guides.map((g) => g.label),
         model.guides.map((g) => g.label),
@@ -143,7 +155,7 @@ try {
     }
     assert.equal(observed.error, error)
     assert.match(observed.rejected, /Manifold .*status 1/)
-    assert.equal(observed.retained, 8 + 36 * observed.models[1].triangleCount)
+    assert.equal(observed.retained, 8 + 36 * observed.models.at(-1).triangleCount)
     assert.deepEqual(observed.hashes, hashes)
     console.log('Native CAD parity passed:', formats.join(', '))
   } finally {

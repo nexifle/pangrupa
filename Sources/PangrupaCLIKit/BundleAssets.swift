@@ -26,7 +26,8 @@ public enum PangrupaProduct {
     public static let executableName = "pangrupa"
     /// Headless CLI executable name.
     public static let cliName: String = {
-        switch URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent {
+        let executable = URL(fileURLWithPath: CommandLine.arguments[0])
+        switch executable.deletingPathExtension().lastPathComponent.lowercased() {
         case "pangrupa-local": return "pangrupa-local"
         case "pangrupa": return "pangrupa"
         default: return "pangrupa-cli"

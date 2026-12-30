@@ -3,6 +3,7 @@ import { web } from './web'
 import type { Page } from '@playwright/test'
 import { build as bundle } from 'vite'
 import react from '@vitejs/plugin-react'
+import { licenseData } from '../license-data'
 
 async function save(page: Page, name: string, native: boolean) {
   await page.getByLabel('Part name').fill(name)
@@ -127,7 +128,7 @@ for (const [label, test, native] of [
     const result = await bundle({
       configFile: false,
       mode: native ? 'native' : 'web',
-      plugins: [react()],
+      plugins: [react(), licenseData()],
       logLevel: 'error',
       build: { write: false, rolldownOptions: { input: 'tests/chat.ts' } },
     })

@@ -985,14 +985,24 @@ final class ACPProviderTests: XCTestCase {
     }
 
     func testProcessTransportResolvesPathsAndBareNames() {
+        #if os(Windows)
+        let environment = ProcessACPTransport.allowedEnvironment(ProcessInfo.processInfo.environment)
+        #else
         let environment = ["PATH": "/usr/bin:/bin"]
+        #endif
         XCTAssertNil(ProcessACPTransport.resolve("", environment: environment))
         XCTAssertNil(
             ProcessACPTransport.resolve("definitely-not-a-program", environment: environment))
         // A real, always-present executable, by absolute path and by name.
+        #if os(Windows)
+        XCTAssertNotNil(ProcessACPTransport.resolve("cmd", environment: environment))
+        XCTAssertNil(ProcessACPTransport.resolve(".\\cmd.exe", environment: environment))
+        XCTAssertNil(ProcessACPTransport.resolve("cmd.exe:stream", environment: environment))
+        #else
         let sh = ProcessACPTransport.resolve("/bin/sh", environment: environment)
         XCTAssertEqual(sh?.path, "/bin/sh")
         XCTAssertNotNil(ProcessACPTransport.resolve("sh", environment: environment))
+        #endif
     }
 }
 

@@ -25,21 +25,40 @@ folder, so re-running is safe and never mixes old and new files.
 
 ## Local trial package (Mode B, separate from the desktop installers)
 
+Local builds use Swift 6.4.4, C++17, Node 24 and npm. The scripts stage a
+Local-only SwiftPM workspace in `.build/local-package` using the same lockfile
+versions but no SwiftCrossUI, Android, WinUI or GTK development dependencies.
+Keep `Package.resolved` in the checkout. Desktop builds still use the normal
+repository manifest and lock. See [native checks](../docs/fase-6-1-local.md).
+
 ```sh
 sh Packaging/build-local.sh release
-sh Packaging/out/local/install-local.sh     # optional, per-user shortcut
+sh Packaging/out/local/install-local.sh     # Linux only; optional per-user shortcut
 Packaging/out/local/bin/pangrupa            # open the browser
 Packaging/out/local/bin/pangrupa --help     # terminal commands
 Packaging/out/local/bin/pangrupa serve --help
 ```
 
+A Linux release also produces `Packaging/out/Pangrupa-Local-trial-linux-<arch>.tar.gz`.
+The build requires `readelf` (binutils) and static Swift libraries; regular Linux
+system libraries are still required. The archive contains only `local/bin/pangrupa`,
+its CLI symlink, an icon and the optional shortcut installer. The executable alone
+contains the Swift runtime, UI, prompts and skills. Debug builds require Swift.
 Keep `Packaging/out/local` together or move it before installing the shortcut.
 The Linux launcher uses GTK 3 and an XEmbed tray host when available; quit from
-web Settings on desktops with no tray. The macOS installer creates a linked
-accessory app under `~/Applications` (not validated here). The Local server
-uses POSIX file locks and IPC; there is no Windows Local package yet.
+web Settings on desktops with no tray.
 
-For existing scripts, `bin/pangrupa-cli` is a symlink to the same executable.
+On macOS the shell build creates `Pangrupa-Local-trial-macos-<arch>.zip`.
+Extract `Pangrupa Local.app` and run `Contents/MacOS/pangrupa` for the CLI.
+The bundle is ad hoc signed, **not** Developer ID signed or notarized.
+
+On Windows, use PowerShell 7 and `./Packaging/windows/build-local.ps1`.
+Extract `Pangrupa-Local-trial-windows-x64.zip` on NTFS. Run
+`./local/install-local.ps1` to create the CLI hard link and Start menu shortcut.
+This trial requires the compatible system Swift runtime on PATH. No runtime
+DLLs are included. The Windows and macOS packages await native verification.
+
+On Linux and macOS, `bin/pangrupa-cli` is a symlink to the same executable.
 Replace the command name with `pangrupa` when passing subcommands. Invoking the
 alias without arguments still prints CLI usage and exits 2. Don't put the trial
 package ahead of the desktop install in your system PATH. The CLI and browser
@@ -81,6 +100,20 @@ The smoke test uses a fresh directory under `PANGRUPA_TEST_DIR` (default
 screenshots and command output files there for review.
 The model check runs a loopback HTTP fixture and a disposable ACP agent,
 including a failed first build that forces a repair with the same overrides.
+
+For the [Linux rollback drill](../docs/fase-6-rilis.md), also install `dbus-daemon`,
+`gnome-keyring-daemon` and `secret-tool` and supply two trusted, extracted packages:
+
+```sh
+node Packaging/linux/check-rollback.mjs /path/to/local /path/to/Pangrupa-0.1.0-linux-x86_64
+```
+
+This creates a disposable home and a private session bus, generates a legacy
+project, imports a copy into Local, migrates a synthetic key with consent and
+checks recovery via the legacy CLI with a process-only key. No live provider,
+user journal or desktop keyring is needed. It tests the old snapshot, not a
+reverse conversion of projects created in Local.
+
 ## What the user does
 
 | Platform | Artifact | Steps |

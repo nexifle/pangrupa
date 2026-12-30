@@ -1,0 +1,78 @@
+name: Native Local release gates
+on:
+  workflow_dispatch:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      PANGRUPA_LOCAL_ONLY: '1'
+      PANGRUPA_TEST_DIR: ${{ github.workspace }}/.build/smoke
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.4.4'
+      - name: Record toolchain
+        run: swift --version
+      - name: Install Linux build prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y binutils libcurl4-openssl-dev desktop-file-utils
+      - name: Build native Linux or macOS package
+        if: runner.os != 'Windows'
+        run: sh Packaging/build-local.sh release
+      - name: Build native Windows package
+        if: runner.os == 'Windows'
+        run: pwsh -File Packaging/windows/build-local.ps1
+      - name: Install browser
+        working-directory: Web
+        run: npx playwright install chromium
+      - name: Exercise the Linux archive, shortcut, CLI and browser
+        if: runner.os == 'Linux'
+        run: |
+          dir="$RUNNER_TEMP/Local check"
+          mkdir -p "$dir"
+          tar -xzf Packaging/out/Pangrupa-Local-trial-linux-*.tar.gz -C "$dir"
+          XDG_DATA_HOME="$dir/share" "$dir/local/install-local.sh"
+          desktop-file-validate "$dir/share/applications/dev.pangrupa.Local.desktop"
+          node Packaging/check-local.mjs "$dir/local/bin/pangrupa"
+      - name: Exercise the extracted app, CLI and browser
+        if: runner.os == 'macOS'
+        run: |
+          dir="$RUNNER_TEMP/Local check"
+          ditto -x -k Packaging/out/Pangrupa-Local-trial-macos-*.zip "$dir"
+          app="$dir/Pangrupa Local.app"
+          codesign --verify --strict "$app"
+          node Packaging/check-local.mjs "$app/Contents/MacOS/pangrupa"
+      - name: Exercise the Windows ZIP, shortcut, CLI and browser
+        if: runner.os == 'Windows'
+        run: |
+          $env:PANGRUPA_TEST_DIR = Join-Path $env:LOCALAPPDATA "pangrupa-check-$([guid]::NewGuid())"
+          New-Item -ItemType Directory -Path $env:PANGRUPA_TEST_DIR | Out-Null
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          icacls $env:PANGRUPA_TEST_DIR /inheritance:r /grant:r "*${sid}:(OI)(CI)F"
+          if ($LASTEXITCODE) { throw 'Cannot secure test directory' }
+          "TEMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
+          "TMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
+          $dir = Join-Path $env:RUNNER_TEMP 'Local check'
+          Expand-Archive Packaging/out/Pangrupa-Local-trial-windows-*.zip -DestinationPath $dir
+          & "$dir/local/install-local.ps1" -Programs "$dir/Programs"
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$dir/Programs/Pangrupa Local.lnk")
+          if ($link.TargetPath -ne (Resolve-Path "$dir/local/pangrupa.exe").Path) { throw 'Bad shortcut target' }
+          node Packaging/check-local.mjs "$dir/local/pangrupa.exe"
+      - name: All Local test targets
+        if: runner.os == 'Linux'
+        run: swift test --package-path .build/local-package --disable-automatic-resolution
+      - name: Launch, reopen IPC, leases and native storage
+        if: runner.os != 'Linux'
+        run: swift test --package-path .build/local-package --disable-automatic-resolution --filter 'ServerTests.testLocal|WindowsStorageTests'

@@ -53,7 +53,7 @@ Di A, worker mengirim buffer piksel ke UI. Di B, server lokal menerima perubahan
 Prototipe WebGPU (`prototypes/webgpu/README.md`) membuktikan rendering dengan Vulkan pada Chrome berjendela di Linux. Pada konfigurasi bawaan Xvfb, Chrome tidak mendapat adapter. Prototipe baru menampilkan pesan ketika WebGPU tidak tersedia, belum menjalankan `MeshRaster`.
 ### Mode B · Local
 
-- **Server:** Swift 6.4.4, SwiftPM, [Hummingbird 2.30.0](https://github.com/hummingbird-project/hummingbird/releases/tag/2.30.0) dan [HummingbirdWebSocket 2.8.2](https://github.com/hummingbird-project/hummingbird-websocket/releases/tag/2.8.2). Kebutuhan server terbatas pada aset statis, rute HTTP, dan peristiwa WebSocket. Batas macOS 14 sesuai dengan `Package.swift`. Hanya `PangrupaServer` yang mengimpor pustaka server.
+- **Server:** Swift 6.4.4 dan SwiftPM. Mulai [fase 6.1](fase-6-1-local.md), `PangrupaServer` memakai [HummingbirdCore 2.30.0](https://github.com/hummingbird-project/hummingbird/releases/tag/2.30.0), SwiftNIO 2.106.1, dan WSCore 1.6.2 untuk aset statis, HTTP, dan WebSocket. Versi WSCore dikunci karena memakai SPI. Batas macOS 14 sesuai dengan `Package.swift`.
 - **Protokol:** HTTP `/api/v1` dengan JSON untuk perintah, status dan pembatalan, serta `application/octet-stream` untuk mesh. WebSocket `/api/v1/events` hanya untuk peristiwa pekerjaan. Gunakan Swift Concurrency dan `AsyncStream` untuk meneruskan peristiwa ke server.
 - **AI:** pertahankan `LLMTransport` dan `URLSession` dengan `FoundationNetworking` di Linux. `LLMClient.swift` saat ini memakai `data(for:)`, jadi tambahkan `URLSessionDataDelegate` untuk respons bertahap dan uji pemisahan pesan SSE antarblok. ACP memakai `Process` dan `Pipe` di Swift, bukan WebSocket Hub.
 - **CAD dan data:** gunakan mesin Swift native, C++17 dan Manifold 3.5.5 dari repositori, `JournalStore`, serta berkas proyek lokal. Gunakan Keychain di macOS, Secret Service di Linux, dan Credential Manager di Windows. Jika penyimpanan aman tidak tersedia, batasi kunci pada sesi aktif.
@@ -310,13 +310,21 @@ Pengujian rilis statis di Linux menggunakan Chrome 158, Firefox 162, dan WebKit 
 
 ## 6. Persetujuan peralihan sebelum menghapus UI lama
 
-- [ ] Jalankan pengujian Swift, kontrak lintas bahasa, build produksi A/B, dan uji menyeluruh di peramban. Bedakan hasil penyedia simulasi dari pengujian nyata. Catat versi, platform, dan fitur yang belum terbukti.
-- [ ] Uji `Auto` di kedua mode dengan WebGL2 saja, tanpa kedua API GPU, dan saat peramban kehilangan akses ke perangkat setelah model tampil. Pastikan model terlihat, orbit dan zoom berfungsi, serta posisi kamera tidak berubah saat beralih. Bandingkan tangkapan layar dengan jalur GPU dan ukur latensi interaksi. Pesan tanpa model atau kanvas kosong tidak lulus.
-- [ ] Petakan 31 keadaan visual dan 5 langkah interaksi dari `Packaging/visual-check.sh` ke pengujian pengganti. Tinjau gambar terang, gelap, sempit, lebar, dan status kesalahan. Uji klik, papan ketik, roda tetikus, seret, dan gestur kamera pada jendela nyata.
+- [x] Jalankan pengujian Swift, kontrak lintas bahasa, build produksi A/B, dan uji menyeluruh di peramban. Bedakan hasil penyedia simulasi dari pengujian nyata. Catat versi, platform, dan fitur yang belum terbukti.
+- [x] Uji `Auto` di kedua mode dengan WebGL2 saja, tanpa kedua API GPU, dan saat peramban kehilangan akses ke perangkat setelah model tampil. Pastikan model terlihat, orbit dan zoom berfungsi, serta posisi kamera tidak berubah saat beralih. Bandingkan tangkapan layar dengan jalur GPU dan ukur latensi interaksi. Pesan tanpa model atau kanvas kosong tidak lulus.
+- [x] Petakan 31 keadaan visual dan 5 langkah interaksi dari `Packaging/visual-check.sh` ke pengujian pengganti. Tinjau gambar terang, gelap, sempit, lebar, dan status kesalahan. Uji klik, papan ketik, roda tetikus, seret, dan gestur kamera pada jendela nyata.
 - [ ] Tutup setiap selisih fitur kritis atau minta persetujuan atas pengecualian. Latih pemulihan dengan paket lama dan salinan proyek yang kompatibel. Untuk kunci yang sudah dimigrasikan, gunakan masukan ulang atau mekanisme sesi, bukan mengembalikan kunci terbuka ke JSON.
 - [ ] Jadikan B pengganti desktop dalam satu siklus rilis uji. Sediakan paket lama untuk pemulihan. Hentikan peralihan jika ada kehilangan data, kebocoran kredensial, regresi CAD, atau hambatan alur kerja utama.
 
-**Keputusan lanjut atau tunda:** minta persetujuan penghapusan setelah bukti A dan B ditinjau. Jika salah satu belum siap, pertahankan SwiftCrossUI.
+**Keputusan: tunda penggantian desktop.** [Laporan awal](fase-6-rilis.md) mencatat empat kegagalan XCTest dan masalah saat menghentikan Local. [Pengujian ulang di Linux](fase-6-1-local.md#pengujian-ulang-setelah-koreksi-30-desember-2026) menunjukkan bahwa keempat uji, penghentian Local dan pemulihan dengan paket lama kini lulus. Lihat [hasil renderer](fase-6-renderer.md) dan [tinjauan visual](fase-6-visual.md). Bukti operasi di macOS dan Windows serta satu siklus rilis uji masih diperlukan. Pertahankan SwiftCrossUI.
+
+### 6.1. Paket Local lintas platform
+
+- [x] Pisahkan dependensi Local dari SwiftCrossUI dan GTK saat membangun paket. Pertahankan build desktop lama.
+- [x] Siapkan [alur CI](../.github/workflows/local.yml) untuk membangun paket Linux, macOS dan Windows, lalu menguji CLI dan peramban dari paket hasil ekstraksi.
+- [ ] Buktikan build dan operasi pada ketiga sistem, termasuk penyimpanan aman, pembukaan kembali, penghentian, dan interaksi desktop nyata. [Catatan paket native](fase-6-1-local.md) membedakan bukti Linux dari pemeriksaan macOS dan Windows yang masih menunggu.
+
+Fase ini tidak mengizinkan publikasi, penggantian instalasi pengguna, atau penghapusan UI lama.
 
 ## 7. Terakhir: hapus UI desktop SwiftCrossUI
 

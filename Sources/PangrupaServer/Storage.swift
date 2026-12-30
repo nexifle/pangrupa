@@ -1,4 +1,8 @@
 import Foundation
+#if os(Windows)
+import PangrupaCore
+typealias FileLease = WindowsStorage.Handle
+#else
 #if os(Linux)
 import Glibc
 #else
@@ -11,15 +15,29 @@ final class FileLease: Sendable {
     init(_ fd: Int32) { self.fd = fd }
     deinit { close(fd) }
 }
+#endif
 
 /// One server per workspace. CLI clients bypass only the server election lock;
 /// both writers must acquire an exclusive per-project lease before reading for update.
 final class Vault: Sendable {
     let directory: URL
+    #if os(Windows)
+    private let pinned: WindowsStorage.Handle
+    private let election: FileLease?
+    #else
     private let fd: Int32
+    #endif
 
     init(_ directory: URL, create: Bool = true, client: Bool = false) throws {
         self.directory = directory.standardizedFileURL
+        #if os(Windows)
+        do {
+            pinned = try WindowsStorage.directory(self.directory, create: create)
+            election = client ? nil : try WindowsStorage.lock(self.directory.appendingPathComponent(".server.lock"))
+        } catch {
+            throw Failure("locked", "Use a private, writable data directory not in use by another server.")
+        }
+        #else
         if create {
             try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
@@ -33,14 +51,21 @@ final class Vault: Sendable {
             throw Failure("locked", "Use a private, writable data directory not in use by another server.")
         }
         fd = file
+        #endif
     }
 
+    #if !os(Windows)
     deinit { close(fd) }
+    #endif
 
     func acquire(_ key: String) throws -> FileLease {
         guard key == "settings" || key == "create" || UUID(uuidString: key)?.uuidString.lowercased() == key else {
             throw Failure.invalid
         }
+        #if os(Windows)
+        do { return try WindowsStorage.lock(directory.appendingPathComponent(".\(key).lock")) }
+        catch { throw Failure("conflict", "Another operation is updating this item. Reopen it and try again.") }
+        #else
         let lock = openat(fd, ".\(key).lock", O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
         guard lock >= 0 else { throw Failure.storage }
         var info = stat()
@@ -50,6 +75,7 @@ final class Vault: Sendable {
             throw Failure("conflict", "Another operation is updating this item. Reopen it and try again.")
         }
         return FileLease(lock)
+        #endif
     }
     func projectNames() throws -> [String] {
         let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
@@ -64,6 +90,11 @@ final class Vault: Sendable {
 
     func bytes(_ name: String, limit: Int) throws -> Data? {
         guard !name.contains("/"), !name.utf8.contains(0), name != ".", name != ".." else { throw Failure.invalid }
+        #if os(Windows)
+        guard !name.contains("\\"), !name.contains(":"), !name.isEmpty else { throw Failure.invalid }
+        do { return try WindowsStorage.read(directory.appendingPathComponent(name), limit: limit) }
+        catch { throw Failure.storage }
+        #else
         let file = openat(fd, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         if file < 0 && errno == ENOENT { return nil }
         guard file >= 0 else { throw Failure.storage }
@@ -75,6 +106,7 @@ final class Vault: Sendable {
         let bytes = try handle.read(upToCount: Int(info.st_size) + 1) ?? Data()
         guard bytes.count == info.st_size else { throw Failure.storage }
         return bytes
+        #endif
     }
 
     func write<T: Encodable>(_ value: T, to name: String) throws {
@@ -83,6 +115,11 @@ final class Vault: Sendable {
         encoder.outputFormatting = .withoutEscapingSlashes
         let data = try encoder.encode(value)
         guard data.count <= Document.limit else { throw Failure("too_large", "Project size limit reached.") }
+        #if os(Windows)
+        guard !name.contains("\\"), !name.contains(":"), !name.isEmpty else { throw Failure.invalid }
+        do { try WindowsStorage.replace(directory.appendingPathComponent(name), data: data) }
+        catch { throw Failure.storage }
+        #else
         let temp = ".\(UUID().uuidString)"
         let file = openat(fd, temp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard file >= 0 else { throw Failure.storage }
@@ -92,6 +129,7 @@ final class Vault: Sendable {
         try handle.synchronize()
         try handle.close()
         guard renameat(fd, temp, fd, name) == 0, fsync(fd) == 0 else { throw Failure.storage }
+        #endif
     }
 }
 

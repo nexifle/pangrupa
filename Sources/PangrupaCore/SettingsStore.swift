@@ -32,6 +32,11 @@ private struct SettingsDocument {
     func account(_ id: String) -> String { id + ":" + Data(settings.llm.destination.utf8).base64EncodedString() }
 
     init(_ url: URL) throws {
+        #if os(Windows)
+        guard let bytes = try WindowsStorage.read(url, limit: 2 << 20) else {
+            data = nil; settings = AppSettings(); object = [:]; return
+        }
+        #else
         if !FileManager.default.fileExists(atPath: url.path) {
             data = nil; settings = AppSettings(); object = [:]; return
         }
@@ -39,6 +44,7 @@ private struct SettingsDocument {
         guard attributes[.type] as? FileAttributeType == .typeRegular,
               (attributes[.size] as? NSNumber)?.intValue ?? Int.max <= 2 << 20 else { throw CredentialError.invalid }
         let bytes = try Data(contentsOf: url)
+        #endif
         settings = try PangrupaJSON.decoder.decode(AppSettings.self, from: bytes)
         guard let parsed = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw CredentialError.invalid }
         object = parsed
@@ -124,10 +130,17 @@ public final class SettingsStore: Sendable {
     /// before the one atomic rename. Failed writes never replace the old credential.
     private func transaction(_ body: (SettingsDocument) throws -> Void) throws {
         try AtomicFile.ensureDirectory(url.deletingLastPathComponent())
+        #if os(Windows)
+        let lease: WindowsStorage.Handle
+        do { lease = try WindowsStorage.lock(url.appendingPathExtension("lock")) }
+        catch { throw CredentialError.changed }
+        defer { withExtendedLifetime(lease) {} }
+        #else
         let fd = open(url.path + ".lock", O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw CredentialError.invalid }
         defer { _ = close(fd) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw CredentialError.changed }
+        #endif
         try body(SettingsDocument(url))
     }
 

@@ -131,7 +131,12 @@ public final class Workspace: @unchecked Sendable {
 
     private static func loadOrCreateOwnerID(paths: AppPaths) -> String {
         let url = paths.ownerURL
-        if let data = try? Data(contentsOf: url),
+        #if os(Windows)
+        let owner = try? WindowsStorage.read(url, limit: 128)
+        #else
+        let owner = try? Data(contentsOf: url)
+        #endif
+        if let data = owner,
             let text = String(data: data, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines),
             text.count == 32, text.allSatisfy({ $0.isHexDigit })

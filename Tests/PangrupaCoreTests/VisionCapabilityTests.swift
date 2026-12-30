@@ -449,9 +449,13 @@ final class VisionCapabilityTests: XCTestCase {
         let text = String(decoding: data, as: UTF8.self)
         XCTAssertFalse(text.contains("sk-cache-secret"))
         XCTAssertTrue(text.contains("sha256:"))
+        #if os(Windows)
+        XCTAssertEqual(try WindowsStorage.read(cacheURL, limit: data.count), data)
+        #else
         let attributes = try FileManager.default.attributesOfItem(atPath: cacheURL.path)
         let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0
         XCTAssertEqual(permissions & 0o777, 0o600)
+        #endif
 
         // A fresh cache over the same file sees the fresh record.
         let reopened = VisionCapabilityCache(url: cacheURL, ttl: 60, now: { clock.now })

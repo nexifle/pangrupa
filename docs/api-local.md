@@ -1,6 +1,6 @@
 # API lokal Pangrupa v1
 
-Paket uji Mode B berisi satu biner `pangrupa` untuk server dan CLI. Target SwiftPM tetap bernama `pangrupa-local` agar instalasi desktop lama tidak berubah. Dari akar repositori, jalankan:
+Paket uji Mode B berisi satu biner `pangrupa` untuk server dan CLI. Target SwiftPM tetap bernama `pangrupa-local` agar instalasi desktop lama tidak berubah. Di Linux, jalankan perintah ini dari akar repositori:
 
 ```sh
 sh Packaging/build-local.sh release
@@ -10,7 +10,14 @@ Packaging/out/local/bin/pangrupa
 
 Skrip pengemasan memasang dependensi dari `Web/package-lock.json`, menjalankan `npm run build:local`, lalu meminta SwiftPM menanam hasilnya beserta panduan pemodelan. Node.js hanya diperlukan saat membuat paket. Biner memakai pustaka sistem dan pustaka Swift yang sesuai dengan platformnya. `swift build --product pangrupa` tetap membuat aplikasi desktop lama meski `Web/dist/local` belum ada.
 
-Tanpa argumen, `pangrupa` membuka peramban bawaan setelah server siap. Klik ikon di area notifikasi atau pilih **Open** untuk membuka tab baru. Pintasan **Pangrupa Local** yang dijalankan lagi mengirim permintaan ke proses aktif lewat pipa bernama `.open` dengan izin `0600`. Setiap tab baru mendapat kode sekali pakai. Di Linux, ikon memerlukan GTK 3 dan panel XEmbed. Jika ikon tidak muncul, gunakan **Quit** di pengaturan web.
+Tanpa argumen, `pangrupa` membuka peramban bawaan setelah server siap. Klik ikon di area notifikasi atau pilih **Open** untuk membuka tab baru. Jika ikon tidak muncul, gunakan **Quit** di pengaturan web.
+
+Jika Anda menjalankan pintasan **Pangrupa Local** lagi, proses kedua meminta server yang memegang kunci ruang kerja untuk membuka tab baru. Pesan antarproses hanya berisi permintaan **Open**. Server aktif membuat kode sekali pakai untuk setiap tab. Port, kode, dan URL tidak melewati saluran ini.
+
+- Linux dan macOS memakai pipa bernama `.open` dengan izin `0600`. Di Linux, ikon memerlukan GTK 3 dan panel XEmbed. Di macOS, aplikasi memakai ikon di bar menu dan menangani permintaan buka ulang dari sistem.
+- Di Windows, `pangrupa.exe` memakai ikon area notifikasi Windows dan semafor bernama dalam sesi masuk pengguna. Nama semafor mengacu pada identitas direktori ruang kerja. Hanya akun pengguna tersebut yang mendapat izin untuk mengirim permintaan.
+
+Integrasi macOS dan Windows masih memerlukan pengujian di masing-masing sistem.
 
 Untuk skrip lama, `bin/pangrupa-cli` adalah tautan ke `bin/pangrupa`. Tanpa argumen, tautan itu menulis bantuan ke `stderr` dan keluar dengan kode 2. Ganti nama perintah dalam skrip dengan `pangrupa` tanpa mengubah argumennya. `--help`, `run`, `ask`, `profile`, `render`, `sessions`, `show`, `settings`, dan `doctor` berjalan di terminal tanpa memulai server. Jalankan `pangrupa serve --help` untuk melihat opsi server.
 
@@ -25,17 +32,23 @@ Packaging/out/local/bin/pangrupa serve --no-open \
   --launch-file "$work/launch" --data-dir "$work/data"
 ```
 
-Buka URL dalam berkas `launch` di peramban. Jangan masukkan URL itu ke log. Server membuat berkas baru dengan izin `0600` dan menolak menimpa berkas yang sudah ada. Tanpa `--port`, server memilih satu port acak antara 49152 dan 65535. Jika port terpakai, jalankan ulang dengan `--port` lain (1024 sampai 65535). Untuk pengembangan, `--assets Web/dist/local` memuat hasil kompilasi dari direktori tersebut sekali saat server mulai. Gunakan hanya hasil kompilasi yang tepercaya.
+Buka URL dalam berkas `launch` di peramban. Jangan masukkan URL itu ke log. Server hanya membuat berkas baru. Di Linux dan macOS, izin berkas adalah `0600`. Di Windows, gunakan direktori pribadi pada disk lokal. Saat membuat berkas, server membatasi akses ke akun pengguna aktif.
+
+Opsi `--port` menerima angka 1024 sampai 65535. Tanpa opsi itu, server memilih port acak antara 49152 dan 65535. Jika port terpakai, server mencoba hingga empat port acak lain. Gunakan URL dari berkas `launch` untuk mengetahui port yang dipakai. Untuk pengembangan, `--assets Web/dist/local` memuat hasil kompilasi dari direktori tersebut sekali saat server mulai. Gunakan hanya hasil kompilasi yang tepercaya.
 
 ## Sesi dan permintaan
+
+[LocalChannel](../Sources/PangrupaServer/LocalChannel.swift) memakai HummingbirdCore 2.30.0 dan SwiftNIO 2.106.1 untuk HTTP/1.1 serta WSCore 1.6.2 untuk WebSocket. Ketiga platform memakai [rute dan pemeriksaan sesi yang sama](../Sources/PangrupaServer/Server.swift). Versi WSCore dikunci karena kanal memanggil antarmuka internal `WSInternal`.
 
 Alamat dasar API adalah `http://127.0.0.1:PORT/api/v1`. Dalam tabel berikut, semua jalur relatif terhadap alamat itu. Server memeriksa `Host` beserta port. `Origin` harus sama persis jika ada dan wajib untuk `POST` serta WebSocket. Aset publik tidak memerlukan sesi.
 
 1. Ambil `code` dari fragmen `#code=...`, lalu segera hapus fragmen dari riwayat peramban. Kirim `POST /session` dengan JSON `{"code":"..."}`. Kode berlaku lima menit dan hanya sekali pakai.
 2. Simpan `csrf` dari respons `{"csrf":"..."}` di memori. Peramban menyimpan kuki `HttpOnly; SameSite=Strict; Path=/api/v1`. Saat memuat ulang halaman, gunakan `GET /session` dengan kuki untuk memperoleh `csrf` lagi.
-3. Setiap `POST` memakai `Content-Type: application/json`. Setelah sesi terbentuk, sertakan `X-CSRF-Token: <csrf>` pada setiap `POST`. Ukuran maksimum isi permintaan 512.000 bita. Server tidak memberikan izin CORS.
+3. Setiap `POST` memakai `Content-Type: application/json`. Setelah sesi terbentuk, sertakan `X-CSRF-Token: <csrf>` pada setiap `POST`. Batas bawaan untuk isi JSON adalah 512.000 bita. Pengecualian: 64 MiB untuk `/projects/import`, 40 MiB untuk `/jobs`, dan 200 KiB untuk `/jobs/:jobId/steer`. Server tidak memberikan izin CORS.
 
-Menutup tab tidak menghentikan server. Pilih **Quit**, tekan `Ctrl+C` di terminal server, atau kirim `POST /quit` dengan isi `{}`, kuki, dan token CSRF. Respons `{"quitting":true}` menandai awal penghentian. Server menolak pekerjaan baru, membatalkan pekerjaan aktif, menyelesaikan penulisan proyek, lalu menutup koneksi. Peramban dan proses CLI mandiri tetap berjalan.
+Menutup tab tidak menghentikan server. Pilih **Quit** atau kirim `POST /quit` dengan isi `{}`, kuki, dan token CSRF. Di Linux dan macOS, `Ctrl+C` atau `SIGTERM` juga memulai penghentian. Respons `{"quitting":true}` menandai awal penghentian. Server menolak pekerjaan baru, membatalkan pekerjaan aktif, dan menyelesaikan penulisan proyek. Peramban dan proses CLI mandiri tetap berjalan.
+
+Saat server mulai menutup koneksi, WebSocket menunggu balasan penutupan hingga dua detik. Setelah tiga detik, server memutus koneksi yang masih terbuka, termasuk koneksi TCP yang belum mengirim permintaan HTTP lengkap. Batas waktu penghentian grup layanan adalah lima detik. Batas ini tidak mencakup waktu penyelesaian penulisan proyek sebelumnya.
 
 ## Proyek dan revisi
 
@@ -99,7 +112,9 @@ Proyeksi paralel berpusat pada titik tengah kotak pembatas. Lebar dan tinggi mas
 
 ### Peristiwa pekerjaan
 
-Buka `ws://127.0.0.1:PORT/api/v1/events` dengan kuki sesi. Untuk setiap pekerjaan pembangunan yang diterima, server mengirim pesan teks JSON `{"jobId":"job-1","state":"running"}` lalu `completed` atau `failed`. Klien tidak mengirim perintah lewat WebSocket. Tiap pelanggan menampung paling banyak 64 peristiwa terbaru. Tidak ada pemutaran ulang setelah sambungan putus. Respons HTTP `/build` menentukan hasil akhir.
+Buka `ws://127.0.0.1:PORT/api/v1/events` dengan kuki sesi dan `Origin` yang sama dengan halaman Local. Permintaan pembukaan WebSocket yang sah mendapat HTTP 101. Jika jalur, metode, `Host`, `Origin`, atau kuki gagal dalam pemeriksaan sesi saat pembukaan, server mengirim HTTP 400 tanpa isi lalu menutup koneksi. Server tidak meneruskan permintaan itu ke rute API biasa.
+
+Untuk setiap pekerjaan pembangunan yang diterima, server mengirim pesan teks JSON `{"jobId":"job-1","state":"running"}` lalu `completed` atau `failed`. Klien tidak mengirim perintah lewat WebSocket. Tiap pelanggan menampung paling banyak 64 peristiwa terbaru. Tidak ada pemutaran ulang setelah sambungan putus. Respons HTTP `/build` menentukan hasil akhir.
 
 ## Menambahkan arahan saat AI menjawab
 

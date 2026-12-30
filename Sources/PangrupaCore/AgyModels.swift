@@ -1,6 +1,8 @@
 import Foundation
 #if os(Linux)
 import Glibc
+#elseif os(Windows)
+import WinSDK
 #else
 import Darwin
 #endif
@@ -56,10 +58,14 @@ package enum AgyDiscovery {
     package static func list(_ agent: ACPAgent, directory: URL, timeout: Duration = .seconds(10),
                              launch: (Process) throws -> Void = { try $0.run() },
                              remove: (Process) -> Void = { _ in }) async throws -> ModelList {
+        #if os(Windows)
+        let environment = ProcessACPTransport.allowedEnvironment(ProcessInfo.processInfo.environment)
+        #else
         var environment = ProcessACPTransport.allowedEnvironment(ProcessInfo.processInfo.environment)
         if let path = environment["PATH"] {
             environment["PATH"] = path.split(separator: ":").filter { $0.hasPrefix("/") }.joined(separator: ":")
         }
+        #endif
         guard agent.isAgy, let executable = ProcessACPTransport.resolve(agent.command, environment: environment) else {
             throw failure
         }
@@ -71,11 +77,12 @@ package enum AgyDiscovery {
         child.standardInput = FileHandle.nullDevice
         child.standardError = FileHandle.nullDevice
         child.standardOutput = output
+        #if !os(Windows)
         let fd = output.fileHandleForReading.fileDescriptor
         guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw failure }
+        #endif
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                     attributes: [.posixPermissions: 0o700])
+            try AtomicFile.ensureDirectory(directory)
             try launch(child)
         } catch { throw failure }
         defer {
@@ -88,7 +95,27 @@ package enum AgyDiscovery {
         let deadline = ContinuousClock.now + timeout
         while .now < deadline {
             try Task.checkCancellation()
+            #if os(Windows)
+            let pipe = output.fileHandleForReading._handle
+            var available: DWORD = 0, received: DWORD = 0
+            if PeekNamedPipe(pipe, nil, 0, nil, &available, nil) {
+                if available > 0 {
+                    let size = min(available, DWORD(chunk.count))
+                    guard ReadFile(pipe, &chunk, size, &received, nil) else { throw failure }
+                } else if !child.isRunning {
+                    // Drain again after observing exit so a final write is never missed.
+                    guard PeekNamedPipe(pipe, nil, 0, nil, &available, nil) || GetLastError() == ERROR_BROKEN_PIPE
+                    else { throw failure }
+                    if available > 0 { continue }
+                } else {
+                    try await Task.sleep(for: .milliseconds(20))
+                    continue
+                }
+            } else if GetLastError() != ERROR_BROKEN_PIPE { throw failure }
+            let count = Int(received)
+            #else
             let count = read(fd, &chunk, chunk.count)
+        #endif
             if count > 0 {
                 guard bytes.count + count <= 256 << 10 else { throw failure }
                 bytes.append(contentsOf: chunk.prefix(count))
@@ -96,7 +123,9 @@ package enum AgyDiscovery {
                 guard child.terminationStatus == 0 else { throw failure }
                 return try parse(bytes)
             } else {
+                #if !os(Windows)
                 guard count == 0 || errno == EAGAIN || errno == EINTR else { throw failure }
+                #endif
                 try await Task.sleep(for: .milliseconds(20))
             }
         }

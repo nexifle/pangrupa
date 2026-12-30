@@ -924,7 +924,12 @@ public enum CLI {
                 rows.insert(contentsOf: agentRows, at: index + 1)
             }
         }
-        if let owner = try? String(contentsOf: paths.ownerURL, encoding: .utf8) {
+        #if os(Windows)
+        let owner = (try? WindowsStorage.read(paths.ownerURL, limit: 128)).flatMap { String(data: $0, encoding: .utf8) }
+        #else
+        let owner = try? String(contentsOf: paths.ownerURL, encoding: .utf8)
+        #endif
+        if let owner {
             let trimmed = owner.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { rows.append(("owner", trimmed)) }
         }

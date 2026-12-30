@@ -15,7 +15,19 @@ import Foundation
     import Darwin
 #endif
 
-// MARK: - Small POSIX file helpers
+// MARK: - Durable file helpers
+
+#if os(Windows)
+enum AtomicFile {
+    static func ensureDirectory(_ url: URL) throws {
+        try WindowsStorage.directory(url, create: true)
+    }
+
+    static func write(_ data: Data, to url: URL, permissions: UInt16 = 0o600) throws {
+        try WindowsStorage.replace(url, data: data)
+    }
+}
+#else
 
 /// Low-level durable file helpers: atomic replace with explicit permissions.
 enum AtomicFile {
@@ -80,6 +92,7 @@ enum AtomicFile {
 private func Glibc_write(_ fd: Int32, _ ptr: UnsafeRawPointer, _ count: Int) -> Int {
     return write(fd, ptr, count)
 }
+#endif
 
 // MARK: - Settings model
 
@@ -133,7 +146,13 @@ public struct ACPAgent: Codable, Equatable, Sendable {
     /// Discovery only supports a configured agy command, never its display name,
     /// profile ID, wrappers, or a relative path inside an untrusted working directory.
     public var isAgy: Bool {
+        #if os(Windows)
+        let name = command.lowercased().replacingOccurrences(of: "\\", with: "/")
+        return name == "agy" || name == "agy.exe" ||
+            (ProcessACPTransport.isDrivePath(name) && name.hasSuffix("/agy.exe"))
+        #else
         command == "agy" || ((command.hasPrefix("/") || command.hasPrefix("~/")) && command.hasSuffix("/agy"))
+        #endif
     }
 
     /// The profile a fresh install starts with.

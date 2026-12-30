@@ -16,6 +16,9 @@ extension ServerTests {
     }
 
     func testDiscoveryConfiguredAgyOnlyAndPersistsSelectedProfile() async throws {
+        #if os(Windows)
+        throw XCTSkip("The agy executable fixture is a POSIX shell script.")
+        #endif
         let root = try directory()
         let vault = try Vault(root)
         let executable = root.appendingPathComponent("agy")
@@ -63,6 +66,9 @@ extension ServerTests {
     }
 
     func testCatalogInFlightUsesDiscoveryIdentityNotModelRevision() async throws {
+        #if os(Windows)
+        throw XCTSkip("The agy executable fixture is a POSIX shell script.")
+        #endif
         let root = try directory()
         let executable = root.appendingPathComponent("agy")
         try Data("""
@@ -110,6 +116,9 @@ extension ServerTests {
         }
     }
     func testDiscoveryAgyBounds() async throws {
+        #if os(Windows)
+        throw XCTSkip("The agy executable fixture is a POSIX shell script.")
+        #endif
         let root = try directory()
         let command = root.appendingPathComponent("agy")
         let agent = ACPAgent(id: "test", command: command.path)

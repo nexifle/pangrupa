@@ -1,20 +1,7 @@
-// Pangrupa — the palette-share check (the 60 : 30 : 10 gate).
-//
-// docs/design.md §8 is the acceptance rule: the shipped look is measured, not
-// argued about. Every frame in PaletteFixtures/ is classified pixel by pixel
-// to its nearest anchor colour in ΔE*ab — the light anchors of §8.1, the dark
-// anchors of §8.6 — and folded into field / ink / clay / linen (plus the
-// neutral bucket, which is reported and counted in none of the four bands),
-// then the accepted bands of §8.2 and §8.6 are asserted.
-//
-// Two things kept this gate from running until the 19:2xZ decision. It read
-// /tmp/shots, which never exists in a clean run; and PNGDecode could inflate
-// stored and fixed Huffman blocks only, while ImageMagick writes dynamic
-// Huffman blocks, so every capture decoded to nil and the check quietly ran
-// nothing — a green suite that verified nothing. The decoder now reads dynamic blocks and
-// this test reads the frames shipped in the repository, so a capture run is
-// no longer a precondition for the gate. A frame that does not decode is a
-// failure, not a skip: the gate cannot rot silently again.
+// Desktop screenshot regressions. See PaletteFixtures/README.md for provenance.
+// The 60 : 30 : 10 bands in docs/design.md §8 measure the archived rail
+// layout, not the glass redesign. Both sets must decode in full. For glass,
+// verify the actual title's polarity and normal-text contrast in every state.
 //
 // The classifier is the documented one, not a nearest-of-four on the brand
 // palette: on charcoal the field, `raised` and the hairlines are all
@@ -37,6 +24,11 @@ final class PaletteShareTests: XCTestCase {
         .deletingLastPathComponent()
         .appendingPathComponent("PaletteFixtures", isDirectory: true)
 
+    private static let railDirectory = framesDirectory.appendingPathComponent("Rail-25ef0d9", isDirectory: true)
+    private static let expectedStates = [
+        "1024", "acp", "busy", "chat", "dark", "empty", "error", "guides", "light", "model",
+        "narrow", "photo", "repaired", "running", "saved", "settings", "wide1100",
+    ]
     /// The canonical light shell states the bands are locked on (§8.2). The
     /// other 1440×900 states are judged on a floor and the narrow ones on
     /// colour roles only, so they are reported but not asserted.
@@ -87,24 +79,41 @@ final class PaletteShareTests: XCTestCase {
 
     // MARK: - Tests
 
-    /// Every shipped frame decodes and reports its shares. This is the gate's
-    /// evidence line (`PALETTE <state>: …`): a suite log with no PALETTE lines
-    /// is a suite that measured nothing, so a frame that will not decode fails
-    /// here instead of being quietly passed over.
     func testEveryShippedFrameDecodesAndReportsItsPaletteShare() throws {
-        let states = try Self.shippedStates()
-        var measured = 0
-        for state in states {
-            guard let share = measure(state: state) else {
-                XCTFail("\(state).png did not decode — its palette share cannot be measured")
-                continue
+        for directory in [Self.framesDirectory, Self.railDirectory] {
+            let states = try Self.shippedStates(in: directory)
+            XCTAssertEqual(states, Self.expectedStates, directory.path)
+            for state in states {
+                let image = try XCTUnwrap(Self.decode(state, in: directory), "\(directory.path)/\(state).png")
+                let rail = directory == Self.railDirectory
+                if !rail { checkGlassTitle(image, state: state) }
+                let share = Self.share(
+                    of: image, theme: Self.theme(for: state), rect: rail ? Self.sheetRects[state] : nil)
+                print("PALETTE \(directory.lastPathComponent)/\(state): \(share.evidence)")
             }
-            measured += 1
-            print("PALETTE \(state): \(share.evidence)")
         }
-        XCTAssertGreaterThan(
-            measured, 0, "not one frame in \(Self.framesDirectory.path) could be measured")
     }
+
+    // At 1× the P in Pangrupa has a solid vertical stroke at (15, 28).
+    // Compare with adjacent bare glass, including the scrim on modal states.
+    private func checkGlassTitle(_ image: RGBAImage, state: String) {
+        let width = ["1024": 1024, "wide1100": 1100, "narrow": 820][state] ?? 1440
+        XCTAssertEqual(image.width, width, state)
+        XCTAssertEqual(image.height, 900, state)
+        guard image.width == width, image.height == 900 else { return }
+        func color(at x: Int) -> RGBA {
+            let offset = (28 * image.width + x) * 4
+            return RGBA(
+                r: Double(image.pixels[offset]) / 255,
+                g: Double(image.pixels[offset + 1]) / 255,
+                b: Double(image.pixels[offset + 2]) / 255)
+        }
+        let text = color(at: 15), surface = color(at: 10)
+        XCTAssertEqual(text.luminance > surface.luminance, state == "dark", state)
+        XCTAssertGreaterThanOrEqual(text.contrastRatio(with: surface), 4.5, state)
+    }
+
+    // MARK: - Archived rail layout only
 
     /// The light theme is the 60 : 30 : 10 one: sand carries the field,
     /// espresso carries the mass as real ink, clay stays a small loud accent
@@ -113,7 +122,7 @@ final class PaletteShareTests: XCTestCase {
     /// model state and a frame is only accepted when both states hold.
     func testLightThemeKeepsTheSixtyThirtyTenBalance() throws {
         for state in Self.lightShellStates {
-            guard let share = measure(state: state) else {
+            guard let share = measureRail(state: state) else {
                 XCTFail("\(state).png did not decode — the light balance cannot be measured")
                 continue
             }
@@ -137,7 +146,7 @@ final class PaletteShareTests: XCTestCase {
     /// field is charcoal, the structure mass (text, secondary chrome, linen)
     /// carries 28–36 % and clay stays the accent (§8.6).
     func testDarkThemeKeepsTheCharcoalStructureAndClay() throws {
-        guard let share = measure(state: "dark") else {
+        guard let share = measureRail(state: "dark") else {
             XCTFail("dark.png did not decode — the dark balance cannot be measured")
             return
         }
@@ -157,7 +166,7 @@ final class PaletteShareTests: XCTestCase {
     /// judged on the sparse floor (§8.2): the field may fill more of the frame,
     /// but the rail still carries ink and the chrome still carries clay.
     func testEmptyFrameClearsTheSparseFloor() throws {
-        guard let share = measure(state: "empty") else {
+        guard let share = measureRail(state: "empty") else {
             XCTFail("empty.png did not decode — the sparse floor cannot be measured")
             return
         }
@@ -176,7 +185,7 @@ final class PaletteShareTests: XCTestCase {
     // MARK: - Measuring one frame
 
     /// Test fixtures by state name (the file's base).
-    private static func shippedStates() throws -> [String] {
+    private static func shippedStates(in framesDirectory: URL) throws -> [String] {
         guard
             let names = try? FileManager.default.contentsOfDirectory(atPath: framesDirectory.path)
         else {
@@ -189,12 +198,14 @@ final class PaletteShareTests: XCTestCase {
         return states
     }
 
-    /// Measures one shipped state, or nil when its bytes do not decode.
-    private func measure(state: String) -> Share? {
-        let path = Self.framesDirectory.appendingPathComponent("\(state).png").path
-        guard let data = FileManager.default.contents(atPath: path),
-            let image = PNGDecode.decode(data)
-        else { return nil }
+    private static func decode(_ state: String, in directory: URL) -> RGBAImage? {
+        let path = directory.appendingPathComponent("\(state).png").path
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        return PNGDecode.decode(data)
+    }
+
+    private func measureRail(state: String) -> Share? {
+        guard let image = Self.decode(state, in: Self.railDirectory) else { return nil }
         return Self.share(of: image, theme: Self.theme(for: state), rect: Self.sheetRects[state])
     }
 

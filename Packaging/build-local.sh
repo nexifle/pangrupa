@@ -10,28 +10,57 @@ case "$configuration" in
 esac
 (
     cd Web
-    npm ci
+    # CI may have just run npm ci for both production entry points.
+    if [ "${PANGRUPA_REUSE_NODE_MODULES:-0}" != 1 ]; then npm ci; fi
     npm run build:local
     test -s dist/local/index.html
 )
+export PANGRUPA_LOCAL_ONLY=1
+node Packaging/local-package.mjs
 # Re-plan even when only the names of Vite's hashed chunks changed.
-swift build --disable-build-manifest-caching -c "$configuration" --product pangrupa-local
+set -- --package-path .build/local-package --disable-automatic-resolution --disable-build-manifest-caching -c "$configuration" --product pangrupa-local
+if [ "$(uname -s):$configuration" = Linux:release ]; then
+    # A normal SwiftPM link records the builder's Swift runtime directory.
+    set -- "$@" --static-swift-stdlib
+fi
+swift build "$@"
 mkdir -p Packaging/out/local/bin
 # Replace atomically: a running Local server may still be using the previous inode.
 stage=$(mktemp Packaging/out/local/bin/.pangrupa.XXXXXX)
 trap 'rm -f "$stage"' EXIT
-cp -p ".build/$configuration/pangrupa-local" "$stage"
+bin=$(swift build --package-path .build/local-package --disable-automatic-resolution -c "$configuration" --show-bin-path)
+cp "$bin/pangrupa-local" "$stage"
+chmod 755 "$stage"
+if [ "$(uname -s):$configuration" = Linux:release ]; then
+    dynamic=$(LC_ALL=C readelf -d "$stage")
+    if printf '%s\n' "$dynamic" | grep -Eq 'NEEDED.*lib(swift|Foundation|_Foundation|dispatch|BlocksRuntime)|\((RUNPATH|RPATH)\).*(\[|:)/'; then
+        echo 'Local must not depend on the build host or a Swift installation.' >&2
+        exit 1
+    fi
+fi
 mv -f "$stage" Packaging/out/local/bin/pangrupa
 ln -sfn pangrupa Packaging/out/local/bin/pangrupa-cli
 # Keep the previous build-script path usable without shipping a second executable.
 ln -sfn bin/pangrupa Packaging/out/local/pangrupa-local
+swift build --package-path .build/local-package --disable-automatic-resolution -c "$configuration" --product pangrupa-bundle
 case $(uname -s) in
     Linux)
-        swift build -c "$configuration" --product pangrupa-bundle
-        ".build/$configuration/pangrupa-bundle" icons --out Packaging/out/local-icons
-        cp Packaging/out/local-icons/256.png Packaging/out/local/pangrupa.png
-        cp Packaging/linux/install-local.sh Packaging/out/local/
+        "$bin/pangrupa-bundle" icons --out Packaging/out/local-icons
+        install -m 644 Packaging/out/local-icons/256.png Packaging/out/local/pangrupa.png
+        install -m 755 Packaging/linux/install-local.sh Packaging/out/local/
+        if [ "$configuration" = release ]; then
+            # Whitelist the package payload, never stale files or development aliases.
+            archive="Packaging/out/Pangrupa-Local-trial-linux-$(uname -m).tar.gz"
+            stage=$(mktemp "$archive.XXXXXX")
+            tar --numeric-owner --owner=0 --group=0 -czf "$stage" -C Packaging/out local/bin/pangrupa local/bin/pangrupa-cli \
+                local/install-local.sh local/pangrupa.png
+            chmod 644 "$stage"
+            mv -f "$stage" "$archive"
+            printf 'Built %s\n' "$archive"
+        fi
         ;;
-    Darwin) cp Packaging/macos/install-local.sh Packaging/out/local/ ;;
+    Darwin)
+        sh Packaging/macos/package-local.sh "$bin/pangrupa-bundle"
+        ;;
 esac
 printf '%s\n' 'Built Packaging/out/local/bin/pangrupa'

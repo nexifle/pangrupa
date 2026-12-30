@@ -1,23 +1,32 @@
-// Linux/macOS release smoke. Uses the Playwright installation from Web, not a dev server.
+// Linux/macOS/Windows release smoke. Uses the Playwright installation from Web, not a dev server.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { createConnection } from 'node:net'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { checkWebSocket } from './check-local-websocket.mjs'
 
 const { chromium } = createRequire(new URL('../Web/package.json', import.meta.url))('@playwright/test')
 const bin = resolve(process.argv[2] ?? 'Packaging/out/local/bin/pangrupa')
-const alias = join(dirname(bin), 'pangrupa-cli')
-assert.equal(realpathSync(alias), realpathSync(bin))
+const windows = process.platform === 'win32'
+const alias = join(dirname(bin), windows ? 'pangrupa-cli.exe' : 'pangrupa-cli')
+if (windows) {
+  const { dev, ino } = statSync(bin, { bigint: true })
+  const link = statSync(alias, { bigint: true })
+  assert.deepEqual([link.dev, link.ino], [dev, ino], 'Expected an NTFS hard link')
+} else assert.equal(realpathSync(alias), realpathSync(bin))
 const root = process.env.PANGRUPA_TEST_DIR || join(homedir(), '.cache/pangrupa-tests')
 mkdirSync(root, { recursive: true })
 const cwd = mkdtempSync(join(root, 'package-'))
 console.log('Evidence:', cwd)
 const env = {
   PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd, XDG_CONFIG_HOME: cwd,
+  ...(windows && { SYSTEMROOT: process.env.SYSTEMROOT, TEMP: cwd, TMP: cwd,
+    USERPROFILE: cwd, APPDATA: cwd, LOCALAPPDATA: cwd }),
   PANGRUPA_DATA_DIR: join(cwd, 'data'), DBUS_SESSION_BUS_ADDRESS: 'disabled:',
   PANGRUPA_API_KEY: 'disposable-cli-secret',
 }
@@ -69,16 +78,40 @@ console.log('Headless commands passed')
 const launch = join(cwd, 'launch')
 const server = spawn(bin, ['serve', '--no-open', '--launch-file', launch], { cwd, env, stdio: 'inherit' })
 const exited = once(server, 'exit')
-let browser
+let browser, idle, stalled
 try {
   for (let i = 0; i < 200 && (!existsSync(launch) || !statSync(launch).size); i++) await delay(50)
   const url = new URL(readFileSync(launch, 'utf8').trim())
   browser = await chromium.launch({ channel: process.env.PANGRUPA_BROWSER || undefined })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-  await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
-  const raster = () => page.waitForResponse(r => r.url().endsWith('/raster') && r.ok())
-  const painted = async response => {
-    await (await response).finished()
+  page.setDefaultTimeout(30000)
+  const external = []
+  await page.route('**/*', route => {
+    if (new URL(route.request().url()).origin === url.origin) return route.continue()
+    external.push(route.request().resourceType())
+    return route.abort()
+  })
+  // This probe measures the server raster even on hosts with hardware GL.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'gpu', { value: undefined })
+    const proto = HTMLCanvasElement.prototype
+    proto.getContext = new Proxy(proto.getContext, {
+      apply: (target, canvas, args) => args[0] === 'webgl2' ? null : Reflect.apply(target, canvas, args),
+    })
+  })
+  // Saving can start a repaint just before navigation cancels it. A response
+  // with headers alone is not proof of a completed raster in the new page.
+  const raster = () => {
+    const started = new WeakSet()
+    const track = request => {
+      if (request.url().endsWith('/raster') && request.frame() === page.mainFrame()) started.add(request)
+    }
+    page.on('request', track)
+    return page.waitForEvent('requestfinished', async request =>
+      started.has(request) && (await request.response())?.ok()).finally(() => page.off('request', track))
+  }
+  const painted = async completed => {
+    await completed
     await page.waitForFunction(() => {
       const c = document.querySelector('canvas[aria-label="Model viewport"]')
       return c?.getContext('2d')?.getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] === 255
@@ -107,10 +140,16 @@ try {
   assert.equal(fromReact.session.title, 'From React')
   assert.equal(json('sessions').length, 2)
   await page.waitForURL(`${url.origin}/#/projects/${project.id}`)
-  const reloaded = raster()
+  // Start observing at document commit, before the application issues its
+  // first request but after speculative paints from the prior page.
+  const reloaded = page.waitForRequest(request =>
+    request.isNavigationRequest() && request.frame() === page.mainFrame())
+    .then(() => page.waitForEvent('framenavigated', frame => frame === page.mainFrame()))
+    .then(raster)
   await page.reload()
   await painted(reloaded)
   await page.screenshot({ path: join(cwd, 'from-react.png') })
+  assert.deepEqual(external, [], 'Packaged UI tried to access a non-Local resource')
   assert(json('ask', 'Continue', '--session', project.id, '--offline-demo').ok)
   const api = url.origin + '/api/v1/'
   const client = page.request
@@ -121,13 +160,21 @@ try {
   assert.equal((await post('projects', project)).status(), 409)
   assert.equal((await post('quit', {}, { Origin: url.origin })).status(), 403)
   assert.equal((await post('quit', {}, { ...headers, Origin: 'https://invalid.example' })).status(), 403)
+  stalled = await checkWebSocket(page)
+  // A browser may open speculative connections before sending any HTTP.
+  idle = createConnection({ host: url.hostname, port: Number(url.port) })
+  idle.on('error', error => { if (error.code !== 'ECONNRESET') throw error })
+  await once(idle, 'connect')
+  assert(!stalled.destroyed, 'WebSocket closed before Quit')
   assert.deepEqual(await (await post('quit', {})).json(), { quitting: true })
   assert.deepEqual(await Promise.race([exited, delay(10000, null, { ref: false })]), [0, null])
   await assert.rejects(fetch(url.origin))
   assert(!page.isClosed())
   assert.equal(json('show', project.id).messages.length, 2)
-  console.log('React ↔ CLI, stale save, single-use code, authenticated Quit and port closure passed')
+  console.log('React ↔ CLI, stale save, single-use code, WebSocket auth, Quit with idle TCP and stalled WebSocket, and port closure passed')
 } finally {
-  server.kill()
+  idle?.destroy()
+  stalled?.destroy()
+  if (server.exitCode == null && server.signalCode == null) server.kill('SIGKILL')
   await browser?.close()
 }

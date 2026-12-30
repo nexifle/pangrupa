@@ -40,6 +40,9 @@ final class SharedModelDiscoveryTests: XCTestCase {
     }
 
     func testAgyExactAndBaseWithEffortAreEquivalent() async throws {
+        #if os(Windows)
+        throw XCTSkip("The agy executable fixture is a POSIX shell script.")
+        #endif
         let directory = directory()
         let tool = directory.appendingPathComponent("agy")
         try Data("#!/bin/sh\n[ \"$1\" = models ] || exit 1\necho gemini-4-neon-high Neon High\necho gemini-4-neon-low Neon Low\necho orchestrator Orchestrator\n".utf8).write(to: tool)

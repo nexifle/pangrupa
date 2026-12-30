@@ -130,9 +130,10 @@ The interactive 3D viewport, tuned to look like a CAD preview rather than a diag
   Pillow-written PNG decoded pixel-exact, stored + fixed + dynamic blocks in one stream, the
   16/17/18 repeat codes, a maximum-length match at a far distance, and refusal of reserved block
   types, truncated or over-subscribed headers and blocks without an end-of-block code.
-* `Tests/PangrupaUITests/PaletteShareTests.swift` — measures the ΔE*ab nearest-anchor
-  palette share (design.md §8.1/§8.6) against the §17 bands. Its desktop fixtures
-  live in `Tests/PangrupaUITests/PaletteFixtures/`, separate from the documentation.
+* `Tests/PangrupaUITests/PaletteShareTests.swift` — measures ΔE*ab nearest-anchor
+  shares for both [desktop fixture sets](../Tests/PangrupaUITests/PaletteFixtures/README.md).
+  The historical §8 rail bands apply only to the archived layout. Glass frames
+  check rendered title contrast and theme polarity instead.
 * `Tests/PangrupaGeometryTests/MeshRasterTests.swift` — background/centre pixels, determinism,
   supersampling, 5k triangles at 400×300, empty mesh, camera edge cases, four valid
   orthographic PNGs, greyscale 145…255 centre, 90 % fit with 5 % margins, backface culling.

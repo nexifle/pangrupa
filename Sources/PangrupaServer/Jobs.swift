@@ -297,8 +297,12 @@ extension Projects {
                                  events: Events, started: ContinuousClock.Instant) async throws -> TurnResult {
         try Task.checkCancellation()
         let scratch = vault.directory.appendingPathComponent(".turn-" + UUID().uuidString, isDirectory: true)
+        #if os(Windows)
+        try WindowsStorage.directory(scratch, create: true)
+        #else
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
+        #endif
         defer { try? FileManager.default.removeItem(at: scratch) }
         let updates = AsyncStream<Progress>.makeStream()
         let (captured, client) = try await provider(TurnOutput(

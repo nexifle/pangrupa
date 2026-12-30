@@ -8,6 +8,9 @@ final class Tray: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false
     private var ipc: Reopen?
+    #if os(Windows)
+    private let thread = DispatchGroup()
+    #endif
     var running: Bool {
         lock.lock(); defer { lock.unlock() }
         return !stopped
@@ -29,13 +32,24 @@ final class Tray: @unchecked Sendable {
         }
         #elseif os(macOS)
         Task { @MainActor in await StatusItem(tray: self).run() }
+        #elseif os(Windows)
+        thread.enter()
+        Thread.detachNewThread { [self] in
+            defer { thread.leave() }
+            if running { runWindowsTray() }
+        }
         #endif
     }
 
     func stop() {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         stopped = true
         ipc = nil
+        lock.unlock()
+        #if os(Windows)
+        // Let the owning thread remove the Shell notification before process exit.
+        _ = thread.wait(timeout: .now() + 1)
+        #endif
     }
 
     func unavailable() {
@@ -143,8 +157,13 @@ import AppKit
         return false
     }
     func run() async {
+        guard tray.running else { return }
         let app = NSApplication.shared
         app.delegate = self
+        defer {
+            app.delegate = nil
+            withExtendedLifetime(self) {} // Both delegate and button target are weak.
+        }
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -158,8 +177,10 @@ import AppKit
         button.action = #selector(click)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         while tray.running {
-            while let event = app.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true) {
-                app.sendEvent(event)
+            autoreleasepool {
+                while let event = app.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true) {
+                    app.sendEvent(event)
+                }
             }
             try? await Task.sleep(for: .milliseconds(16))
         }

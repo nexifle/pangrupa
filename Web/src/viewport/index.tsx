@@ -166,7 +166,13 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
   const [axis, setAxis] = useState('Y')
   const [normal, setNormal] = useState([0, 1, 0])
   const [flip, setFlip] = useState(true)
-  const [picking, pick] = useState(false)
+  const [picking, setPicking] = useState(false)
+  // A raster pick can outlive its tool while the mesh is loading.
+  const pickRevision = useRef(0)
+  function pick(active: boolean) {
+    pickRevision.current++
+    setPicking(active)
+  }
   function align(name: string, n: number[]) {
     setAxis(name)
     setNormal(n)
@@ -191,6 +197,7 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
     const before = pose.current
     const after = typeof next === 'function' ? next(before) : next
     pose.current = after
+    pickRevision.current++
     if (zoomLabel.current && Math.round(before.zoom * 100) !== Math.round(after.zoom * 100))
       zoomLabel.current.textContent = `${Math.round(after.zoom * 100)}%`
     scene.current?.move()
@@ -227,6 +234,7 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
     scene.current = current
     canvas.addEventListener('wheel', wheel, { passive: false })
     return () => {
+      pickRevision.current++
       canvas.removeEventListener('wheel', wheel)
       current.dispose()
       scene.current = null
@@ -322,12 +330,15 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
             setSpin(false)
             if (picking) {
               const rect = e.currentTarget.getBoundingClientRect()
+              const ticket = ++pickRevision.current
               void scene.current
                 ?.face(e.clientX - rect.left, e.clientY - rect.top)
                 .then((n) => {
-                  if (n) align('Face', n)
+                  if (n && ticket === pickRevision.current) align('Face', n)
                 })
-                .catch(() => pick(false))
+                .catch(() => {
+                  if (ticket === pickRevision.current) pick(false)
+                })
               return
             }
             e.currentTarget.focus({ preventScroll: true })

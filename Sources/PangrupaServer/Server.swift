@@ -1,6 +1,10 @@
 import Foundation
-import Hummingbird
-import HummingbirdWebSocket
+import HummingbirdCore
+import struct HTTPTypes.HTTPRequest
+import struct HTTPTypes.HTTPResponse
+import Logging
+import NIOCore
+import NIOPosix
 import PangrupaCore
 import ServiceLifecycle
 
@@ -171,6 +175,7 @@ struct API: Sendable {
     }
 
     private func route(_ request: Request) async throws -> Response {
+        guard request.method == .get || request.method == .post else { throw Failure.missing }
         let post = request.method == .post
         let path = request.uri.path
         try session.checkOrigin(request.head, required: post)
@@ -246,31 +251,16 @@ struct API: Sendable {
     }
 
     func serve(port: Int, ready: @escaping @Sendable () -> Void) async throws {
-        let router = Router()
-        router.get("/") { request, _ in await handle(request) }
-        router.get("/**") { request, _ in await handle(request) }
-        router.get("/api/v1/**") { request, _ in await handle(request) }
-        router.post("/api/v1/**") { request, _ in await handle(request) }
-        let app = Application(
-            router: router,
-            server: .http1WebSocketUpgrade { head, _, _ in
-                guard head.method == .get, head.path == "/api/v1/events",
-                      (try? await session.authenticate(head, websocket: true)) != nil else { return .dontUpgrade }
-                return .upgrade([:]) { inbound, outbound, _ in
-                    let stream = await events.subscribe()
-                    try await withThrowingTaskGroup(of: Void.self) { group in
-                        group.addTask { for try await _ in inbound {} }
-                        group.addTask { for await text in stream { try await outbound.write(.text(text)) } }
-                        defer { group.cancelAll() }
-                        try await group.next()
-                    }
-                }
-            },
+        let logger = Logger(label: "Pangrupa.Local")
+        let server = LocalChannel(api: self).server(
             configuration: .init(address: .hostname("127.0.0.1", port: port)),
-            onServerRunning: { _ in await session.bound(); ready() })
-        var configuration = ServiceGroupConfiguration(services: [app], logger: app.logger)
+            onServerRunning: { _ in await session.bound(); ready() },
+            eventLoopGroup: MultiThreadedEventLoopGroup.singleton,
+            logger: logger)
+        var configuration = ServiceGroupConfiguration(services: [server], logger: logger)
         configuration.maximumGracefulShutdownDuration = .seconds(5)
         let group = ServiceGroup(configuration: configuration)
+        #if !os(Windows)
         let signals = [SIGTERM, SIGINT].map { number in
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number)
@@ -278,6 +268,8 @@ struct API: Sendable {
             source.resume()
             return source
         }
+        defer { for source in signals { source.cancel() } }
+        #endif
         let drain = Task {
             for await _ in shutdown.stream {
                 await events.finish()
@@ -287,10 +279,7 @@ struct API: Sendable {
                 await group.triggerGracefulShutdown()
             }
         }
-        defer {
-            drain.cancel()
-            for source in signals { source.cancel() }
-        }
+        defer { drain.cancel() }
         try await group.run()
     }
 }

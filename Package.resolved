@@ -1,5 +1,5 @@
 {
-  "originHash" : "f3e9af3d901469f9c3add3529209d25726650eaa8e9f36c1e766f53524099497",
+  "originHash" : "3804242de349a13bb3736eb58dda35bd5768c68d81d874020771f5cab267e047",
   "pins" : [
     {
       "identity" : "androidkit",
@@ -35,15 +35,6 @@
       "state" : {
         "revision" : "036fe3db752b5b48fa207b36f7834d27275605db",
         "version" : "2.30.0"
-      }
-    },
-    {
-      "identity" : "hummingbird-websocket",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/hummingbird-project/hummingbird-websocket.git",
-      "state" : {
-        "revision" : "9cb41ceea1fa081f170a75c5e1255cba01dc140b",
-        "version" : "2.8.2"
       }
     },
     {

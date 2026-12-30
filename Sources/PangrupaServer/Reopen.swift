@@ -1,4 +1,5 @@
 import Foundation
+#if !os(Windows)
 #if os(Linux)
 import Glibc
 #else
@@ -63,3 +64,4 @@ final class Reopen: @unchecked Sendable {
         info.st_mode & S_IFMT == S_IFIFO && info.st_mode & 0o077 == 0 && info.st_uid == geteuid()
     }
 }
+#endif

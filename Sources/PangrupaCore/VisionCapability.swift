@@ -356,7 +356,11 @@ public final class VisionCapabilityCache: @unchecked Sendable {
     private func loadLocked() {
         guard !loaded else { return }
         loaded = true
+        #if os(Windows)
+        guard let url, let data = try? WindowsStorage.read(url, limit: 8 << 20), !data.isEmpty else { return }
+        #else
         guard let url, let data = try? Data(contentsOf: url), !data.isEmpty else { return }
+        #endif
         guard let decoded = try? PangrupaJSON.decoder.decode([VisionCapabilityRecord].self, from: data)
         else { return }
         let stamp = now()

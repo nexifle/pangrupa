@@ -400,8 +400,8 @@ public enum SketchOps {
     /// (`turns = length / pitch`, one full turn per pitch). The section spans
     /// radially from `minorRadius` (the root) to `majorRadius` (the crest,
     /// i.e. the outside diameter is `2 * majorRadius`) and axially from
-    /// `-0.5 * pitch` to `+0.5 * pitch` at the root, narrowing to
-    /// `±0.25 * pitch` at the crest, so consecutive turns never touch. The
+    /// `-0.25 * pitch` to `+0.25 * pitch` at the root, narrowing to
+    /// `±0.125 * pitch` at the crest, so consecutive turns never touch. The
     /// helix is capped at both ends with the flat trapezoid.
     ///
     /// Because the section is centred on the helix, the solid overshoots by
@@ -424,9 +424,16 @@ public enum SketchOps {
 
         let turns = length / pitch
         let perTurn = max(3, segments)
-        let steps = max(2, Int((turns * Double(perTurn)).rounded(.up)))
-        let totalAngle = 2 * Double.pi * turns
-        let stepAngle = totalAngle / Double(steps)
+        let intervals = turns * Double(perTurn)
+        let nearest = intervals.rounded()
+        let aligned = nearest >= 2 && abs(intervals - nearest) <= 2 * intervals.ulp
+        let steps = max(2, Int(aligned ? nearest : intervals.rounded(.up)))
+        // For a whole number of angular intervals, reuse the exact angular
+        // grid of Primitives.circleRing on every turn. Evaluating sin/cos at
+        // θ + 2πk instead makes nominally coincident root and shank facets
+        // cross by a few ulps, leaving non-manifold seams after the union.
+        // Keep the evenly spaced sweep for lengths ending between samples.
+        let stepAngle = aligned ? 2 * Double.pi / Double(perTurn) : 2 * Double.pi * turns / Double(steps)
 
         // Trapezoidal section in (radius, local z) coordinates, CCW.
         let rootHalf = pitch * 0.25
@@ -439,9 +446,9 @@ public enum SketchOps {
         ]
 
         func position(_ sectionIndex: Int, _ step: Int) -> Vec3 {
-            let angle = stepAngle * Double(step)
+            let angle = stepAngle * Double(aligned ? step % perTurn : step)
             let s = section[sectionIndex]
-            let z = pitch * angle / (2 * Double.pi) + s.z
+            let z = length * (Double(step) / Double(steps)) + s.z
             return Vec3(s.r * cos(angle), s.r * sin(angle), z)
         }
 

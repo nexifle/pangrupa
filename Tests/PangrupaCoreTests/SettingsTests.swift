@@ -55,9 +55,13 @@ final class SettingsTests: XCTestCase {
         try store.save(settings)
 
         XCTAssertEqual(store.load(), settings)
+        #if os(Windows)
+        XCTAssertNotNil(try WindowsStorage.read(url, limit: 2 << 20))
+        #else
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
         let permissions = (attrs[.posixPermissions] as? NSNumber)?.intValue
         XCTAssertEqual(permissions, 0o600, "settings file must be 0600")
+        #endif
 
         // The JSON uses snake_case keys.
         let text = try String(contentsOf: url, encoding: .utf8)

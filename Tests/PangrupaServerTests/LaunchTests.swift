@@ -22,13 +22,21 @@ extension ServerTests {
 
     func testLocalReopenIPC() async throws {
         let root = try directory()
-        let fifo = root.appendingPathComponent(".open")
         let received = expectation(description: "Open")
+        received.expectedFulfillmentCount = 3
         let listener = try Reopen(directory: root) { received.fulfill() }
         defer { withExtendedLifetime(listener) {} }
-        let sent = await Reopen.request(root)
-        XCTAssertTrue(sent)
+        for _ in 0..<3 {
+            let sent = await Reopen.request(root)
+            XCTAssertTrue(sent)
+        }
         await fulfillment(of: [received], timeout: 2)
+        #if os(Windows)
+        XCTAssertThrowsError(try Reopen(directory: root) {})
+        let other = try directory()
+        XCTAssertNoThrow(try Reopen(directory: other) {})
+        #else
+        let fifo = root.appendingPathComponent(".open")
         try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: fifo.path)
         let insecure = await Reopen.request(root)
         XCTAssertFalse(insecure)
@@ -37,6 +45,27 @@ extension ServerTests {
         XCTAssertThrowsError(try Reopen(directory: other) {})
         let linked = await Reopen.request(other)
         XCTAssertFalse(linked)
+        #endif
+    }
+
+    func testLocalPrivateLaunchFile() throws {
+        let root = try directory()
+        let file = root.appendingPathComponent("Édition 1.txt")
+        let url = "http://127.0.0.1:51234/#code=" + Session.token()
+        try LocalServer.writeLaunchFile(file.path, url: url)
+        XCTAssertThrowsError(try LocalServer.writeLaunchFile(file.path, url: "replacement"))
+        XCTAssertEqual(try Data(contentsOf: file), Data((url + "\n").utf8))
+        #if os(Windows)
+        XCTAssertThrowsError(try LocalServer.writeLaunchFile(file.path + ":stream", url: url))
+        #else
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
+        let dangling = root.appendingPathComponent("dangling")
+        let target = root.appendingPathComponent("target")
+        try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: target)
+        XCTAssertThrowsError(try LocalServer.writeLaunchFile(dangling.path, url: url))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        #endif
     }
 
     func testLocalCLIAndServerLeasesAndShutdown() async throws {

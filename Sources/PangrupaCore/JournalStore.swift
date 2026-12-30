@@ -73,7 +73,11 @@ private final class JournalLease: @unchecked Sendable {
     private final class WeakLease { weak var value: JournalLease? }
     private static let lock = NSLock()
     private static var entries: [String: WeakLease] = [:]
+    #if os(Windows)
+    private let descriptor: WindowsStorage.Handle
+    #else
     private let descriptor: Int32
+    #endif
 
     static func acquire(_ directory: URL) throws -> JournalLease {
         let key = directory.standardizedFileURL.resolvingSymlinksInPath().path
@@ -89,6 +93,9 @@ private final class JournalLease: @unchecked Sendable {
     }
 
     private init(_ directory: URL) throws {
+        #if os(Windows)
+        descriptor = try WindowsStorage.lock(directory.appendingPathComponent(".server.lock"))
+        #else
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
@@ -96,9 +103,12 @@ private final class JournalLease: @unchecked Sendable {
             throw CocoaError(.fileLocking)
         }
         descriptor = fd
+        #endif
     }
 
+    #if !os(Windows)
     deinit { close(descriptor) }
+    #endif
 }
 /// The durable session/message/model store.
 ///
@@ -123,7 +133,9 @@ public final class JournalStore: @unchecked Sendable {
     private var models: [String: BuiltModel] = [:]
     private var modelIDsBySession: [String: [String]] = [:]
     private var lineCount = 0
+    #if !os(Windows)
     private var fd: Int32 = -1
+    #endif
 
     // MARK: Init
 
@@ -149,7 +161,7 @@ public final class JournalStore: @unchecked Sendable {
         if journal {
             try AtomicFile.ensureDirectory(dataDir)
             lease = try JournalLease.acquire(dataDir)
-            replay()
+            try replay()
             openHandle()
         }
     }
@@ -180,12 +192,14 @@ public final class JournalStore: @unchecked Sendable {
         }
     }
 
+    #if !os(Windows)
     deinit {
         if fd >= 0 {
             _ = close(fd)
             fd = -1
         }
     }
+    #endif
 
     // MARK: Sessions
 
@@ -381,9 +395,13 @@ public final class JournalStore: @unchecked Sendable {
 
     // MARK: Replay
 
-    private func replay() {
+    private func replay() throws {
+        #if os(Windows)
+        guard var data = try WindowsStorage.read(journalURL, limit: 1 << 30) else { return }
+        #else
         guard FileManager.default.fileExists(atPath: journalURL.path) else { return }
         guard var data = try? Data(contentsOf: journalURL) else { return }
+        #endif
         if data.isEmpty { return }
 
         // Torn trailing line: the file does not end in a newline — cut it away
@@ -394,7 +412,7 @@ public final class JournalStore: @unchecked Sendable {
             } else {
                 data = Data()
             }
-            truncateFile(to: UInt64(data.count))
+            try truncateFile(to: UInt64(data.count))
         }
 
         var count = 0
@@ -408,12 +426,16 @@ public final class JournalStore: @unchecked Sendable {
         lineCount = count
     }
 
-    private func truncateFile(to size: UInt64) {
+    private func truncateFile(to size: UInt64) throws {
+        #if os(Windows)
+        try WindowsStorage.truncate(journalURL, size: Int(size))
+        #else
         let fd = open(journalURL.path, O_WRONLY)
         guard fd >= 0 else { return }
         _ = ftruncate(fd, off_t(size))
         _ = fsync(fd)
         _ = close(fd)
+        #endif
     }
 
     /// Apply one journal record to the in-memory index.
@@ -494,12 +516,14 @@ public final class JournalStore: @unchecked Sendable {
     // MARK: Journal file handling
 
     private func openHandle() {
+        #if !os(Windows)
         if fd >= 0 { return }
         let handle = open(journalURL.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0o600)
         if handle >= 0 {
             fd = handle
             _ = chmod(journalURL.path, 0o600)
         }
+        #endif
     }
 
     /// Append one record: write `line + "\n"` and fsync. Caller holds the lock.
@@ -508,15 +532,20 @@ public final class JournalStore: @unchecked Sendable {
         guard let encoded = try? PangrupaJSON.encoder.encode(line) else { return }
         var bytes = encoded
         bytes.append(0x0A)
+        #if os(Windows)
+        do { try WindowsStorage.append(bytes, to: journalURL) } catch { return }
+        #else
         if fd < 0 { openHandle() }
         guard fd >= 0 else { return }
         writeAll(bytes)
+        #endif
         lineCount += 1
         if shouldCompact() {
             compact()
         }
     }
 
+    #if !os(Windows)
     private func writeAll(_ data: Data) {
         data.withUnsafeBytes { (buf: UnsafeRawBufferPointer) in
             guard let base = buf.bindMemory(to: UInt8.self).baseAddress else { return }
@@ -529,6 +558,7 @@ public final class JournalStore: @unchecked Sendable {
         }
         _ = fsync(fd)
     }
+    #endif
 
     private func shouldCompact() -> Bool {
         if lineCount > compactionLines { return true }
@@ -570,10 +600,12 @@ public final class JournalStore: @unchecked Sendable {
             blob.append(encoded)
             blob.append(0x0A)
         }
+        #if !os(Windows)
         if fd >= 0 {
             _ = close(fd)
             fd = -1
         }
+        #endif
         do {
             try AtomicFile.write(blob, to: journalURL, permissions: 0o600)
             lineCount = lines.count

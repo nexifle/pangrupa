@@ -3,6 +3,8 @@ import PangrupaCore
 import PangrupaCLIKit
 #if os(Linux)
 import Glibc
+#elseif os(Windows)
+import WinSDK
 #else
 import Darwin
 #endif
@@ -18,8 +20,10 @@ public enum LocalServer {
     """
 
     public static func run(_ arguments: [String]) async -> Int32 {
+        #if !os(Windows)
         // A worker can exit before consuming its input. Report the error, not SIGPIPE.
         signal(SIGPIPE, SIG_IGN)
+        #endif
         var port = Int.random(in: 49152...65535)
         let paths = LocalCLI().paths
         var directory = paths.dataDir
@@ -73,13 +77,8 @@ public enum LocalServer {
                 do {
                     try await api.serve(port: port) {
                         if let launch {
-                            let fd = open(launch, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-                            guard fd >= 0 else { exit(fail("Choose a new private launch file.")) }
-                            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-                            do {
-                                try handle.write(contentsOf: Data((url + "\n").utf8))
-                                try handle.close()
-                            } catch { exit(fail("Could not write the launch file.")) }
+                            do { try writeLaunchFile(launch, url: url) }
+                            catch { exit(fail("Choose a new private launch file.")) }
                         }
                         if shouldOpen {
                             tray.start(directory: vault.directory)
@@ -100,15 +99,40 @@ public enum LocalServer {
         catch { return fail("Cannot start local server. Check the port and data and assets directories.") }
     }
 
+    static func writeLaunchFile(_ path: String, url: String) throws {
+        let data = Data((url + "\n").utf8)
+        #if os(Windows)
+        try WindowsStorage.createExclusive(URL(fileURLWithPath: path), data: data)
+        #else
+        let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw Failure.storage }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try handle.write(contentsOf: data)
+        try handle.close()
+        #endif
+    }
+
     private static func openBrowserURL(_ url: String) {
         let browser = Process()
         #if os(macOS)
         browser.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        #elseif os(Windows)
+        // Let Explorer resolve the default browser without invoking a shell or
+        // inheriting credentials. Do not search PATH or the working directory.
+        var path = [WCHAR](repeating: 0, count: 32768)
+        let capacity = UINT(path.count)
+        let length = GetWindowsDirectoryW(&path, capacity)
+        guard length > 0, length < capacity else {
+            _ = fail("Could not locate Explorer. Use --no-open --launch-file NEW_FILE.")
+            return
+        }
+        browser.executableURL = URL(fileURLWithPath: String(decoding: path.prefix(Int(length)), as: UTF16.self))
+            .appendingPathComponent("explorer.exe")
         #else
         browser.executableURL = URL(fileURLWithPath: "/usr/bin/xdg-open")
         #endif
         browser.arguments = [url]
-        browser.environment = ProcessInfo.processInfo.environment.filter { $0.key != "PANGRUPA_API_KEY" }
+        browser.environment = ProcessInfo.processInfo.environment.filter { $0.key.uppercased() != "PANGRUPA_API_KEY" }
         browser.standardOutput = FileHandle.nullDevice
         browser.standardError = FileHandle.nullDevice
         do { try browser.run() }
@@ -122,10 +146,15 @@ public enum LocalServer {
     private static func loadAssets(_ root: URL) throws -> [String: Data] {
         let base = root.resolvingSymlinksInPath()
         var files: [String: Data] = [:]
-        for name in try FileManager.default.subpathsOfDirectory(atPath: base.path) {
+        for relative in try FileManager.default.subpathsOfDirectory(atPath: base.path) {
+            #if os(Windows)
+            let name = relative.replacingOccurrences(of: "\\", with: "/")
+            #else
+            let name = relative
+            #endif
             let file = base.appendingPathComponent(name)
             guard !name.split(separator: "/").contains(where: { $0.hasPrefix(".") }),
-                  file.resolvingSymlinksInPath().path.hasPrefix(base.path + "/"),
+                  file.resolvingSymlinksInPath().pathComponents.starts(with: base.pathComponents),
                   try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
             files[name] = try Data(contentsOf: file)
         }

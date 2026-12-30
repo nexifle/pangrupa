@@ -17,6 +17,8 @@ import Foundation
     import Glibc
 #elseif canImport(Darwin)
     import Darwin
+#elseif os(Windows)
+    import WinSDK
 #endif
 
 // MARK: - Launch description
@@ -142,18 +144,39 @@ public struct ProcessACPTransport: ACPTransport {
     package static func forceStop(_ process: Process) {
         let pid = process.processIdentifier
         guard pid > 1, process.isRunning else { return }
+        #if os(Windows)
+        process.terminate()
+        #else
         // Foundation normally launches a new process group. Never target our own group.
         _ = kill(getpgid(pid) == pid ? -pid : pid, SIGKILL)
+        #endif
     }
 
     fileprivate static func unregister(_ process: Process) {
         _ = registry.lock.withLock { registry.children.removeValue(forKey: ObjectIdentifier(process)) }
     }
 
+    #if os(Windows)
+    static func isDrivePath(_ path: String) -> Bool {
+        let prefix = path.prefix(3)
+        return prefix.first?.isASCII == true && prefix.first?.isLetter == true &&
+            (prefix.hasSuffix(":/") || prefix.hasSuffix(":\\")) && !path.dropFirst(2).contains(":")
+    }
+    #endif
     package static func allowedEnvironment(_ source: [String: String]) -> [String: String] {
+        #if os(Windows)
+        let allowed = ["PATH", "HOME", "LANG", "TEMP", "TMP", "USERNAME", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "SYSTEMROOT"]
+        var result = [String: String]()
+        for (key, value) in source where allowed.contains(key.uppercased()) {
+            result[key.uppercased()] = value
+        }
+        result["PATH"] = result["PATH"]?.split(separator: ";").map(String.init).filter(isDrivePath).joined(separator: ";")
+        return result
+        #else
         source.filter { ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME",
             "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
             "DBUS_SESSION_BUS_ADDRESS", "APPDATA", "USERPROFILE", "SystemRoot"].contains($0.key) }
+        #endif
     }
 
     public func spawn(_ launch: ACPLaunch) async throws -> ACPPipe {
@@ -178,6 +201,12 @@ public struct ProcessACPTransport: ACPTransport {
         let stdinPipe = Pipe()
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
+        #if os(Windows)
+        var mode = DWORD(PIPE_NOWAIT)
+        guard SetNamedPipeHandleState(stdinPipe.fileHandleForWriting._handle, &mode, nil, nil) else {
+            throw ACPError(kind: .launch, message: "Could not configure the ACP input pipe.")
+        }
+        #endif
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
@@ -211,6 +240,18 @@ public struct ProcessACPTransport: ACPTransport {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let fileManager = FileManager.default
+        #if os(Windows)
+        guard !trimmed.utf8.contains(0) else { return nil }
+        let executable = trimmed.lowercased().hasSuffix(".exe") ? trimmed : trimmed + ".exe"
+        if isDrivePath(executable) {
+            return fileManager.isExecutableFile(atPath: executable) ? URL(fileURLWithPath: executable) : nil
+        }
+        guard !executable.contains(where: { "/\\:".contains($0) }) else { return nil }
+        for path in (environment["PATH"] ?? "").split(separator: ";") where isDrivePath(String(path)) {
+            let url = URL(fileURLWithPath: String(path), isDirectory: true).appendingPathComponent(executable)
+            if fileManager.isExecutableFile(atPath: url.path) { return url }
+        }
+        #else
         if trimmed.contains("/") {
             let path = (trimmed as NSString).expandingTildeInPath
             guard fileManager.isExecutableFile(atPath: path) else { return nil }
@@ -225,6 +266,7 @@ public struct ProcessACPTransport: ACPTransport {
                 return URL(fileURLWithPath: candidate)
             }
         }
+        #endif
         return nil
     }
 
@@ -265,7 +307,9 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
         self.process = process
         self.stdin = stdin
         // A full pipe must never block cancellation or shutdown while holding ioLock.
+        #if !os(Windows)
         _ = fcntl(stdin.fileDescriptor, F_SETFL, O_NONBLOCK)
+        #endif
         self.stdout = stdout
         self.stderr = stderr
 
@@ -282,10 +326,8 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
         self.stderrContinuation = logContinuation
         self.stderrIterator = logStream.makeAsyncIterator()
 
-        let outFD = stdout.fileDescriptor
-        let errFD = stderr.fileDescriptor
         DispatchQueue.global(qos: .userInitiated).async { [linesContinuation] in
-            ProcessPipe.pump(from: outFD, yield: {
+            ProcessPipe.pump(from: stdout, yield: {
                 if case .dropped = linesContinuation.yield($0) {
                     linesContinuation.finish(throwing: LLMError("Too many ACP messages."))
                 }
@@ -294,7 +336,7 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
             }
         }
         DispatchQueue.global(qos: .utility).async { [stderrContinuation] in
-            ProcessPipe.pump(from: errFD, yield: { stderrContinuation.yield($0) }) {
+            ProcessPipe.pump(from: stderr, yield: { stderrContinuation.yield($0) }) {
                 stderrContinuation.finish()
             }
         }
@@ -304,17 +346,20 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
     /// `yield`. Blocking reads live on this background queue so the caller's
     /// cooperative threads are never blocked by the child.
     private static func pump(
-        from fd: Int32, yield: (String) -> Void, finish: () -> Void
+        from handle: FileHandle, yield: (String) -> Void, finish: () -> Void
     ) {
         var buffer = [UInt8](repeating: 0, count: 65_536)
         var pending = Data()
         var open = true
         while open {
             let count = buffer.withUnsafeMutableBytes { pointer -> Int in
-                #if canImport(Glibc)
-                    return Glibc.read(fd, pointer.baseAddress, pointer.count)
+                #if os(Windows)
+                    var n: DWORD = 0
+                    return ReadFile(handle._handle, pointer.baseAddress, DWORD(pointer.count), &n, nil) ? Int(n) : 0
+                #elseif canImport(Glibc)
+                    return Glibc.read(handle.fileDescriptor, pointer.baseAddress, pointer.count)
                 #else
-                    return Darwin.read(fd, pointer.baseAddress, pointer.count)
+                    return Darwin.read(handle.fileDescriptor, pointer.baseAddress, pointer.count)
                 #endif
             }
             if count > 0 {
@@ -330,9 +375,10 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
                 }
             } else if count == 0 {
                 open = false
-            } else if errno == EINTR {
-                continue
             } else {
+                #if !os(Windows)
+                if errno == EINTR { continue }
+                #endif
                 open = false
             }
         }
@@ -373,6 +419,17 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
                 let written = bytes.withUnsafeMutableBytes { pointer -> Int in
                     var offset = 0
                     while offset < pointer.count && !self.isClosed() {
+                        #if os(Windows)
+                        var size: DWORD = 0
+                        guard WriteFile(self.stdin._handle, pointer.baseAddress!.advanced(by: offset),
+                                        DWORD(clamping: pointer.count - offset), &size, nil) else { return offset }
+                        let n = Int(size)
+                        if n == 0 {
+                            guard Date() < deadline else { return offset }
+                            Thread.sleep(forTimeInterval: 0.005)
+                            continue
+                        }
+                        #else
                         #if canImport(Glibc)
                             let n = Glibc.write(
                                 self.stdin.fileDescriptor, pointer.baseAddress!.advanced(by: offset),
@@ -387,6 +444,7 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
                             if errno == EAGAIN && Date() < deadline { usleep(5_000); continue }
                             return offset
                         }
+                        #endif
                         offset += n
                     }
                     return offset
@@ -432,13 +490,13 @@ final class ProcessPipe: ACPPipe, @unchecked Sendable {
                 // stdin EOF is the polite shutdown: an ACP server exits on it.
                 // Give that a moment, then terminate, then make sure it is gone.
                 let polite = Date().addingTimeInterval(0.4)
-                while process.isRunning, Date() < polite { usleep(20_000) }
+                while process.isRunning, Date() < polite { Thread.sleep(forTimeInterval: 0.02) }
                 if process.isRunning { process.terminate() }
                 let forced = Date().addingTimeInterval(1.0)
-                while process.isRunning, Date() < forced { usleep(20_000) }
+                while process.isRunning, Date() < forced { Thread.sleep(forTimeInterval: 0.02) }
                 if process.isRunning {
                     ProcessACPTransport.forceStop(process)
-                    usleep(50_000)
+                    Thread.sleep(forTimeInterval: 0.05)
                 }
                 process.waitUntilExit()
                 ProcessACPTransport.unregister(process)

@@ -67,9 +67,13 @@ public struct SystemCredentials: CredentialStore {
     #elseif os(Windows)
     public func read(_ account: String) throws -> String? {
         var item: PCREDENTIALW?
-        guard CredReadW(service + ":" + account, DWORD(CRED_TYPE_GENERIC), 0, &item), let item else {
-            throw CredentialError.unavailable
+        let found = try (service + ":" + account).withCString(encodedAs: UTF16.self) { name in
+            if CredReadW(name, DWORD(CRED_TYPE_GENERIC), 0, &item) { return true }
+            guard GetLastError() == ERROR_NOT_FOUND else { throw CredentialError.unavailable }
+            return false
         }
+        guard found else { return nil }
+        guard let item else { throw CredentialError.unavailable }
         defer { CredFree(item) }
         return String(decoding: UnsafeBufferPointer(start: item.pointee.CredentialBlob,
             count: Int(item.pointee.CredentialBlobSize)), as: UTF8.self)
@@ -90,7 +94,11 @@ public struct SystemCredentials: CredentialStore {
         }
     }
     public func remove(_ account: String) throws {
-        guard CredDeleteW(service + ":" + account, DWORD(CRED_TYPE_GENERIC), 0) else { throw CredentialError.unavailable }
+        try (service + ":" + account).withCString(encodedAs: UTF16.self) { name in
+            guard CredDeleteW(name, DWORD(CRED_TYPE_GENERIC), 0) || GetLastError() == ERROR_NOT_FOUND else {
+                throw CredentialError.unavailable
+            }
+        }
     }
     #else
     private func run(_ operation: String, account: String, input: String? = nil) throws -> String {

@@ -4,6 +4,8 @@ import PangrupaGeometry
 import PangrupaScript
 #if os(Linux)
 import Glibc
+#elseif os(Windows)
+import WinSDK
 #else
 import Darwin
 #endif
@@ -36,7 +38,21 @@ public enum CADWorker {
         var memory = rlimit(rlim_cur: 2 << 30, rlim_max: 2 << 30)
         guard setrlimit(Int32(RLIMIT_AS.rawValue), &memory) == 0 else { return 1 }
         #endif
+        #if os(Windows)
+        // Apply the limit before reading any untrusted CAD input. The kernel
+        // retains the job until the last assigned process exits.
+        guard let job = CreateJobObjectW(nil, nil) else { return 1 }
+        defer { CloseHandle(job) }
+        var limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        limits.BasicLimitInformation.LimitFlags = DWORD(JOB_OBJECT_LIMIT_PROCESS_MEMORY)
+        limits.ProcessMemoryLimit = 2 << 30
+        guard SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits,
+                                      DWORD(MemoryLayout<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>.size)),
+              AssignProcessToJobObject(job, GetCurrentProcess()) else { return 1 }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 30) { ExitProcess(124) }
+        #else
         _ = alarm(30)
+        #endif
         let output = FileHandle.standardOutput
         do {
             let input = FileHandle.standardInput.readDataToEndOfFile()
@@ -83,6 +99,9 @@ public enum CADWorker {
         process.currentDirectoryURL = directory
         process.arguments = ["--cad-worker"]
         process.environment = ["SWIFT_BACKTRACE": "enable=no"]
+        #if os(Windows)
+        process.environment?["SystemRoot"] = ProcessInfo.processInfo.environment.first { $0.key.uppercased() == "SYSTEMROOT" }?.value
+        #endif
         let source = Pipe(), sink = Pipe()
         process.standardInput = source
         process.standardOutput = sink
@@ -90,7 +109,7 @@ public enum CADWorker {
         try WorkerPool.shared.launch(process)
         defer { WorkerPool.shared.remove(process) }
         let watchdog = DispatchWorkItem {
-            if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) }
+            ProcessACPTransport.forceStop(process)
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + 32, execute: watchdog)
         defer { watchdog.cancel() }
@@ -103,12 +122,16 @@ public enum CADWorker {
         try? source.fileHandleForWriting.close()
         let result = sink.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        #if os(Windows)
+        if process.terminationStatus == 124 { throw Failure("timeout", "CAD processing exceeded 30 seconds.") }
+        #else
         if process.terminationReason == .uncaughtSignal {
             if [SIGALRM, SIGKILL].contains(process.terminationStatus) {
                 throw Failure("timeout", "CAD processing exceeded 30 seconds.")
             }
             throw Failure.worker
         }
+        #endif
         if process.terminationStatus == 2 { throw try JSONDecoder().decode(Failure.self, from: result) }
         guard process.terminationStatus == 0 else { throw Failure.worker }
         return result

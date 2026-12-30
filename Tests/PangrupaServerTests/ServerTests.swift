@@ -1,5 +1,8 @@
 import Foundation
 import XCTest
+#if os(Windows)
+import PangrupaCore
+#endif
 @testable import PangrupaServer
 
 final class ServerTests: XCTestCase {
@@ -12,8 +15,12 @@ final class ServerTests: XCTestCase {
 
     func directory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        #if os(Windows)
+        try WindowsStorage.directory(url, create: true)
+        #else
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
+        #endif
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         return url
     }
@@ -105,7 +112,14 @@ final class ServerTests: XCTestCase {
         let file = root.appendingPathComponent(name)
         let other = root.appendingPathComponent("other")
         try Data("{}".utf8).write(to: other)
+        #if os(Windows)
+        // Hard links need no developer-mode or symbolic-link privilege.
+        try FileManager.default.linkItem(at: other, to: file)
+        XCTAssertThrowsError(try vault.write(["name": "unsafe"], to: name))
+        XCTAssertThrowsError(try vault.bytes("other:stream", limit: 32))
+        #else
         try FileManager.default.createSymbolicLink(at: file, withDestinationURL: other)
+        #endif
         XCTAssertThrowsError(try vault.read(name, as: [String: String].self))
         XCTAssertThrowsError(try vault.read("other", as: Project.self))
         XCTAssertThrowsError(try vault.read("../other", as: Project.self))
