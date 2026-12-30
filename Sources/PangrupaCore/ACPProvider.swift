@@ -31,16 +31,19 @@ public struct ACPProvider: Sendable {
     /// Optional: headless callers and tests leave it nil.
     public let capabilityObserver: (@Sendable (ACPAgentCapabilities) -> Void)?
     private let onDelta: (@Sendable (String) -> Void)?
+    private let onSummary: (@Sendable (String) -> Void)?
 
     public init(
         transport: ACPTransport, scratchRoot: URL,
         capabilityObserver: (@Sendable (ACPAgentCapabilities) -> Void)? = nil,
-        onDelta: (@Sendable (String) -> Void)? = nil
+        onDelta: (@Sendable (String) -> Void)? = nil,
+        onSummary: (@Sendable (String) -> Void)? = nil
     ) {
         self.transport = transport
         self.scratchRoot = scratchRoot
         self.capabilityObserver = capabilityObserver
         self.onDelta = onDelta
+        self.onSummary = onSummary
     }
 
     // MARK: Turn
@@ -74,21 +77,28 @@ public struct ACPProvider: Sendable {
             if capabilities.imageSupported == false, !images.isEmpty {
                 throw ACPError(kind: .capability, message: ACPProvider.imageUnsupportedMessage)
             }
-            let session = try await client.newSession(cwd: scratch, timeoutSeconds: handshake)
+            var session = try await client.newSession(cwd: scratch, timeoutSeconds: handshake)
             sessionID = session.sessionID
+            if let problem = settings.llm.acpReasoningValidationError {
+                throw ACPError(kind: .capability, message: problem)
+            }
 
-            // Model selection is optional on both sides: only ask when the
-            // profile names a model and the server advertised a list, and treat
-            // "method not found" as an agent that simply has no model picker.
-            if !agent.model.isEmpty, !session.models.isEmpty {
+            // agy advertises full IDs through models, not its base-model config
+            // option. Never send a prompt under a silently substituted default.
+            if settings.llm.requireACPModelSelection && !agent.isAgy {
+                session = try await client.selectExplicitModel(agent.model, session: session, timeout: handshake)
+            } else if !agent.model.isEmpty, agent.isAgy || !session.models.isEmpty {
                 do {
                     try await client.setModel(
                         sessionID: session.sessionID, modelID: agent.model,
                         timeoutSeconds: handshake)
+                } catch let error as ACPError where agent.isAgy && error.code == -32601 {
+                    throw ACPError(kind: .capability, message: "This agy version cannot select a model. Update agy or choose the agent default.")
                 } catch let error as ACPError where error.code == -32601 {
-                    // The server has no model selection; carry on with its default.
+                    // Generic ACP profiles retain their optional model-picker behavior.
                 }
             }
+            try await client.applyReasoning(settings.llm, session: session, timeout: handshake)
 
             let blocks = ACPProvider.promptBlocks(
                 message: message, history: history, images: images, current: current)
@@ -104,6 +114,26 @@ public struct ACPProvider: Sendable {
             await client.shutdown(cancelSession: sessionID)
             return .failure(LLMError(ACPProvider.message(for: error, settings: settings)))
         }
+    }
+
+    /// Unlike the capability check, model discovery needs the advertisement
+    /// returned by session/new. It never selects a model or sends a prompt.
+    func discoverModels(settings: AppSettings) async throws -> [DiscoveredModel] {
+        let failure = DiscoveryError("Could not read the selected ACP agent's model list.")
+        guard case .success(let connection) = await connect(settings: settings) else { throw failure }
+        let client = connection.client
+        let session: ACPClient.Session
+        do {
+            try await client.initialize(timeoutSeconds: 10)
+            session = try await client.newSession(cwd: connection.scratch, timeoutSeconds: 10)
+        } catch {
+            await client.shutdown(cancelSession: nil)
+            throw failure
+        }
+        await client.shutdown(cancelSession: session.sessionID)
+        let models = session.advertisedModels
+        guard !models.isEmpty else { throw DiscoveryError("This ACP agent did not advertise selectable models.") }
+        return models
     }
 
     /// Handshake-only capability probe for the Settings screen: spawn the
@@ -300,6 +330,10 @@ public struct ACPProvider: Sendable {
             return .failure(LLMError(ACPProvider.message(for: error, settings: settings)))
         }
         let client = ACPClient(pipe: pipe, onDelta: onDelta)
+        if let onSummary {
+            let secret = settings.llm.apiKey ?? ProcessInfo.processInfo.environment["PANGRUPA_API_KEY"] ?? ""
+            await client.observePlan(PublicSummary(secret: secret, emit: onSummary))
+        }
         await client.start()
         return .success(Connection(client: client, agent: agent, scratch: scratch))
     }

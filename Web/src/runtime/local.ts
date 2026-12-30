@@ -74,8 +74,20 @@ export async function localRuntime(code?: string): Promise<Runtime> {
         return () => socket.close()
       },
     },
-    files: { stl: async (id) => (await request(model(id) + '/stl')).blob() },
+    files: {
+      export: (id, format) =>
+        admit(async () => {
+          const response = await request(model(id) + '/' + format)
+          const file = await response.blob()
+          const mime = format === 'glb' ? 'model/gltf-binary' : 'model/' + format
+          if (!file.size || file.type !== mime) throw new Error('Invalid export file.')
+          return file
+        }),
+    },
     credentials: { session: 'Local server memory until the server stops' },
+    async quit() {
+      await json('/quit', {})
+    },
     settings: {
       async read() {
         const {
@@ -83,40 +95,90 @@ export async function localRuntime(code?: string): Promise<Runtime> {
           baseURL,
           model,
           visionModel,
+          thinking,
+          effort,
           hasKey,
           profiles,
           acpAgentID,
+          acpModelID,
           storage,
           secureAvailable,
           migrationPending,
+          limits,
+          revision,
+          useGPU,
+          configPath,
+          dataPath,
         }: Status = await json('/provider')
         return {
           provider,
           baseURL,
           model,
           visionModel,
+          thinking,
+          effort,
           hasKey,
           profiles,
           acpAgentID,
+          acpModelID,
           storage,
           secureAvailable,
           migrationPending,
+          limits,
+          revision,
+          useGPU,
+          configPath,
+          dataPath,
         }
       },
       async save(config, apiKey) {
         await json('/provider', { ...config, apiKey })
+      },
+      async select({ revision }, { model, acpModelID, thinking, effort }) {
+        if (!revision) throw new Error('Reopen Settings to refresh the provider.')
+        return json('/provider/select', { revision, model, acpModelID, thinking, effort })
       },
       async migrate() {
         await json('/provider/migrate', { consent: true })
       },
     },
     ai: {
+      async models(config, apiKey, signal) {
+        const { provider, baseURL, acpAgentID, confirmDestination, revision } = config
+        const response = await request(
+          '/provider/models',
+          csrf,
+          {
+            provider,
+            baseURL,
+            acpAgentID,
+            confirmDestination,
+            revision,
+            apiKey,
+            model: '',
+            visionModel: '',
+          },
+          signal,
+        )
+        return (await response.json()).models
+      },
       async test(config, apiKey) {
         return json('/provider/test', { ...config, apiKey })
+      },
+      async vision(config, check, apiKey) {
+        const probe = check.kind === 'probe'
+        const result = await json(probe ? '/provider/probe' : '/provider/vision', {
+          ...config,
+          apiKey,
+          consent: probe && check.consent,
+        })
+        return result.vision
       },
       jobs: {
         start: (turn) => json('/jobs', turn),
         status: (id) => json(job(id)),
+        steer: (id, { id: requestId, message }) =>
+          json(job(id) + '/steer', { id: requestId, message }),
         cancel: (id) => json(job(id) + '/cancel', {}),
         watch(listener) {
           let stopped = false

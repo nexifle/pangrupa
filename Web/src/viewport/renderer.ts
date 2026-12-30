@@ -1,5 +1,6 @@
 import type { CADService, Model } from '../runtime'
-import { type Camera, type Frame, home, fit } from './camera'
+import { type Frame, home, fit } from './camera'
+import { paintGuides } from './guides'
 import { grid } from './grid'
 import { startGPU } from './gpu'
 
@@ -9,13 +10,15 @@ type Status = 'webgpu' | 'raster' | 'error'
 export function renderer(
   gpu: HTMLCanvasElement,
   raster: HTMLCanvasElement,
+  overlay: HTMLCanvasElement,
+  cpu: boolean,
   cad: CADService,
   model: Model,
   report: (status: Status) => void,
 ) {
   const device = new AbortController()
   const lifetime = new AbortController()
-  let view: Camera & Pick<Frame, 'dark' | 'selectedPartId' | 'showEdges' | 'showGrid'> = {
+  let view: Omit<Frame, 'width' | 'height'> = {
     ...home,
     dark: false,
   }
@@ -47,6 +50,11 @@ export function renderer(
       frame.dark !== view.dark ||
       frame.showEdges !== view.showEdges ||
       frame.showGrid !== view.showGrid ||
+      frame.projection !== view.projection ||
+      frame.faceStyle !== view.faceStyle ||
+      frame.xRay !== view.xRay ||
+      frame.showBackEdges !== view.showBackEdges ||
+      frame.showGuides !== view.showGuides ||
       frame.selectedPartId !== view.selectedPartId ||
       (ticket !== revision && !settle)
     try {
@@ -58,6 +66,7 @@ export function renderer(
         if (bitmap.width !== frame.width || bitmap.height !== frame.height)
           throw Error('Unexpected raster size')
         grid(raster, model, frame).drawImage(bitmap, 0, 0)
+        paintGuides(overlay, model, frame)
         report('raster')
       } finally {
         bitmap.close()
@@ -87,6 +96,7 @@ export function renderer(
       try {
         drawGPU(frame)
         grid(raster, model, frame)
+        paintGuides(overlay, model, frame)
         report('webgpu')
       } catch {
         fallback()
@@ -98,13 +108,15 @@ export function renderer(
 
   const observer = new ResizeObserver(invalidate)
   observer.observe(raster)
-  void startGPU(gpu, model, cad, device.signal, fallback)
-    .then((draw) => {
-      if (device.signal.aborted) return
-      drawGPU = draw
-      invalidate()
-    })
-    .catch(fallback)
+  if (cpu) fallback()
+  else
+    void startGPU(gpu, model, cad, device.signal, fallback)
+      .then((draw) => {
+        if (device.signal.aborted) return
+        drawGPU = draw
+        invalidate()
+      })
+      .catch(fallback)
 
   return {
     update(next: typeof view) {

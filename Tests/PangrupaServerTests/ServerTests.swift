@@ -24,15 +24,44 @@ final class ServerTests: XCTestCase {
         let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: root.appendingPathComponent("Contracts/v1.json")))
         XCTAssertEqual(fixture.project.schemaVersion, 1)
         let model = try Model(script: fixture.project.script, id: fixture.build.modelId)
-        XCTAssertEqual(model.build, fixture.build)
+        var expected = fixture.build
+        XCTAssertGreaterThan(model.build.builtAt, 0)
+        XCTAssertGreaterThanOrEqual(model.build.buildDurationMS, 0)
+        expected.builtAt = model.build.builtAt
+        expected.buildDurationMS = model.build.buildDurationMS
+        XCTAssertEqual(model.build, expected)
         XCTAssertEqual(model.mesh.base64EncodedString(), fixture.meshBase64)
-        XCTAssertEqual(model.stl.count, 84 + 50 * fixture.build.triangleCount)
+        XCTAssertEqual(try ModelFormat.stl.encode(model.coordinates).count, 84 + 50 * fixture.build.triangleCount)
         XCTAssertThrowsError(try Model(script: "let x = 1")) { XCTAssertEqual($0 as? Failure, fixture.error) }
-        let packet = try JSONEncoder().encode(model.build) + Data([10]) + model.mesh + model.stl
-        XCTAssertEqual(try Model(packet: packet).mesh, model.mesh)
+        let packet = try JSONEncoder().encode(model.build) + Data([10]) + model.mesh + model.coordinates
+        let cached = try Model(packet: packet)
+        XCTAssertEqual(cached.mesh, model.mesh)
+        XCTAssertEqual(cached.coordinates, model.coordinates)
+        for format in ModelFormat.allCases {
+            XCTAssertThrowsError(try format.encode(model.coordinates.dropLast()))
+            XCTAssertThrowsError(try format.encode(Data(repeating: 255, count: 72)))
+        }
         XCTAssertThrowsError(try Model(packet: packet.dropLast()))
     }
 
+    func testStepPreservesPrecisionAndSeparatesClosedSolids() throws {
+        let model = try Model(script: "let part = Box(2,2,2) + Box(2,2,2).translated(x:123456.123456,z:4)")
+        let report = model.build.printability
+        XCTAssertTrue(report.isWatertight)
+        XCTAssertEqual(report.components, 2)
+        XCTAssertEqual(report.baseContactAreaMM2, 4)
+        XCTAssertEqual(report.overhangFraction, 4.0 / 48, accuracy: 1e-9)
+        let step = String(decoding: try ModelFormat.step.encode(model.coordinates), as: UTF8.self)
+        XCTAssertTrue(step.contains("123457.123456"))
+        XCTAssertEqual(step.components(separatedBy: "=CARTESIAN_POINT(").count - 1, 17) // 16 vertices and origin
+        XCTAssertEqual(step.components(separatedBy: "=CLOSED_SHELL(").count - 1, 2)
+        XCTAssertEqual(step.components(separatedBy: "=FACE_SURFACE(").count - 1, 24)
+        XCTAssertEqual(step.components(separatedBy: "=PLANE(").count - 1, 24)
+        XCTAssertTrue(step.contains("=FACETED_BREP_SHAPE_REPRESENTATION("))
+        XCTAssertThrowsError(try ModelFormat.step.encode(model.coordinates.dropLast(72))) {
+            XCTAssertEqual(($0 as? Failure)?.code, "step_shell")
+        }
+    }
     func testRasterAndCameraLimits() throws {
         let model = try Model(script: "let part = Box(23, 12, 4)")
         func raster(_ angle: Double, _ selected: String? = nil, edges: Bool? = nil) throws -> Data {

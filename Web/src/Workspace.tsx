@@ -1,4 +1,4 @@
-import { useState, useLayoutEffect, useEffect, useRef, type ReactNode } from 'react'
+import { useCallback, useState, useLayoutEffect, useEffect, useRef, type ReactNode } from 'react'
 import { useRouteContext, useNavigate } from '@tanstack/react-router'
 import { useSelector } from '@tanstack/react-store'
 import { useMutation, useQuery, useSuspenseQuery, useIsMutating } from '@tanstack/react-query'
@@ -24,11 +24,16 @@ import { Dialog } from '@base-ui/react/dialog'
 import { useSyncExternalStore } from 'react'
 import adapter from '../../examples/lens-adapter.pgs?raw'
 import tag from '../../examples/name-tag.pgs?raw'
-import { download, type Attachment, type Draft, type Model } from './runtime'
-import { useConversation } from './conversation'
+import { type Draft, type Model, type Status } from './runtime'
+import { ComposerPicker } from './ComposerPicker'
+import { TurnActivity } from './TurnActivity'
+import { useConversation, moveComposer } from './conversation'
+import { Bubble, CodeBlock, FilePreview, Files, lineCount } from './History'
 import { listOptions, readOptions, panel, panels, edit, edits } from './state'
 import { Parts } from './Parts'
 import { ModelPanel, Pane } from './Model'
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './components/ui/resizable'
+import { useGroupRef, type GroupProps } from 'react-resizable-panels'
 import example from '../../examples/scandi-nightstand.pgs?raw'
 
 const blank = { name: 'New part', script: 'let part = Box(40, 30, 20)' }
@@ -38,14 +43,75 @@ const examples = [
   ['rounded 70 × 40 mm name tag', tag],
 ]
 const wideScreen = window.matchMedia('(min-width:68.75rem)')
+const splitScreen = window.matchMedia('(min-width:51.25rem)')
 function subscribe(listener: () => void) {
   wideScreen.addEventListener('change', listener)
-  return () => wideScreen.removeEventListener('change', listener)
+  splitScreen.addEventListener('change', listener)
+  return () => {
+    wideScreen.removeEventListener('change', listener)
+    splitScreen.removeEventListener('change', listener)
+  }
 }
 const buildKey = (id: string, script: string) => ['build', id, script]
-function lineCount(script: string) {
-  const count = script.trimEnd().split('\n').length
-  return `${count} ${count === 1 ? 'line' : 'lines'}`
+
+function defaultSidebar() {
+  return Math.min(356, Math.max(320, window.innerWidth * 0.23))
+}
+
+// Keep user sizes in pixels, not percentages. A temporary constraint (narrow
+// screen, hidden panel) must not overwrite the preferred desktop widths.
+function usePanelLayout(left: boolean, right: boolean): GroupProps {
+  const groupRef = useGroupRef()
+  const preferred = useRef<{ sidebar?: number; inspector?: number }>({})
+  const last = useRef({ sidebar: 0, inspector: 0 })
+  const restore = useCallback(() => {
+    const width = window.innerWidth
+    const available = width - 480
+    // resize can precede the media-query change that swaps the visible panes.
+    if (available < (left ? 320 : 0) + (right ? 280 : 0)) return
+    const sidebar = left
+      ? Math.min(preferred.current.sidebar ?? defaultSidebar(), available - (right ? 280 : 0))
+      : 0
+    const inspector = right ? Math.min(preferred.current.inspector ?? 280, available - sidebar) : 0
+    groupRef.current?.setLayout({
+      sidebar: (100 * sidebar) / width,
+      model: (100 * (width - sidebar - inspector)) / width,
+      inspector: (100 * inspector) / width,
+    })
+  }, [groupRef, left, right])
+  useLayoutEffect(() => {
+    // Group re-registers constraints after its child panels commit.
+    let current = true
+    queueMicrotask(() => {
+      if (current) restore()
+    })
+    window.addEventListener('resize', restore)
+    return () => {
+      current = false
+      window.removeEventListener('resize', restore)
+    }
+  }, [restore])
+  return {
+    groupRef,
+    onDoubleClick(event) {
+      if (!(event.target instanceof Element) || !event.target.closest('#resize-sidebar')) return
+      // Reset to the responsive default, not the width at initial mount.
+      delete preferred.current.sidebar
+      restore()
+    },
+    onLayoutChanged(layout, { isUserInteraction }) {
+      const unit = window.innerWidth / 100
+      const sidebar = layout.sidebar * unit
+      const inspector = layout.inspector * unit
+      if (isUserInteraction) {
+        if (left && Math.abs(sidebar - last.current.sidebar) > 0.5)
+          preferred.current.sidebar = sidebar
+        if (right && Math.abs(inspector - last.current.inspector) > 0.5)
+          preferred.current.inspector = inspector
+      }
+      last.current = { sidebar, inspector }
+    },
+  }
 }
 
 // Capture before Base UI moves focus (including across a portal). History,
@@ -152,8 +218,32 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   const { dark, parts, chat, pinned, temporary } = useSelector(panels)
   const [editor, setEditor] = useState(false)
   const wide = useSyncExternalStore(subscribe, () => wideScreen.matches)
+  const split = useSyncExternalStore(subscribe, () => splitScreen.matches)
   const inspector = wide ? pinned : temporary
   const handoff = useRef('')
+  // Record focus before the media query removes either pane's controls.
+  useLayoutEffect(
+    () =>
+      subscribe(() => {
+        const active = document.activeElement
+        const visible = wideScreen.matches ? panels.state.pinned : panels.state.temporary
+        if (
+          active?.id === 'resize-sidebar' &&
+          (!splitScreen.matches || (!wideScreen.matches && visible))
+        )
+          handoff.current = visible ? 'hide-inspector' : 'toggle-chat'
+        if (active?.id === 'resize-inspector' && (!splitScreen.matches || !visible))
+          handoff.current = visible ? 'hide-inspector' : 'show-inspector'
+        if (active?.closest('.inspector') && !visible) handoff.current = 'show-inspector'
+        if (
+          visible &&
+          (active?.id === 'show-inspector' ||
+            (!wideScreen.matches && active?.closest('.pane:not(.inspector)')))
+        )
+          handoff.current = 'hide-inspector'
+      }),
+    [],
+  )
   function changePane(update: Parameters<typeof panel>[0], destination: string) {
     const active = document.activeElement
     if (active?.matches('[data-pane-toggle]') || active?.closest('.inspector'))
@@ -175,6 +265,17 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   const [filter, setFilter] = useState('')
   const conversation = useConversation(projectId)
   const sidebar = parts || chat
+  const left = split && sidebar && (wide || !inspector)
+  const layout = usePanelLayout(left, split && inspector)
+  function trackWidth({ inPixels }: { inPixels: number }, id?: string | number) {
+    if (inPixels > 0) main.current?.style.setProperty(`--${id}-width`, `${inPixels}px`)
+  }
+  function newPart() {
+    panel({ chat: true, temporary: false, selected: '' })
+    const focus = () => requestAnimationFrame(() => document.getElementById('composer')?.focus())
+    if (projectId) void navigate({ to: '/' }).then(focus)
+    else focus()
+  }
   useEffect(() => {
     if (wide || !temporary || editor) return
     function escape(event: KeyboardEvent) {
@@ -247,6 +348,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
     onSuccess: async (result, { patch, model, draft: { script } }) => {
       queryClient.setQueryData(readOptions(runtime, result.id).queryKey, result)
       if (model) queryClient.setQueryData(buildKey(result.id, script), model)
+      if (!projectId && edits.state[id] === patch) moveComposer(result.id)
       if (edits.state[id] === patch) edit(id)
       await queryClient.invalidateQueries({ queryKey: listOptions(runtime).queryKey })
     },
@@ -298,7 +400,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
               : 'Ready'
   const saveButton = (
     <button
-      className="action h-compact min-h-0 max-wide:px-2"
+      className="capsule justify-center gap-1.5 text-ui font-bold wide:px-3 max-wide:size-[calc(var(--spacing-compact)+0.5rem)]"
       title="Save"
       disabled={!ready || saving || job.isFetching}
       onClick={() =>
@@ -316,7 +418,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
       }
     >
       <Icon icon={FloppyDiskIcon} size={16} />
-      <span className="max-wide:sr-only">Save</span>
+      <span className="flex h-compact items-center max-wide:sr-only">Save</span>
     </button>
   )
   const header = (
@@ -356,10 +458,11 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
         )}
         <button
           className="tool"
+          id="toggle-chat"
           title="Toggle conversation"
           aria-label="Toggle conversation"
-          aria-pressed={chat}
-          onClick={() => panel({ chat: !chat, temporary: false })}
+          aria-pressed={chat && (wide || !inspector)}
+          onClick={() => panel({ chat: (!wide && inspector) || !chat, temporary: false })}
         >
           <Icon icon={Chat01Icon} size={18} />
         </button>
@@ -380,61 +483,88 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
       ref={main}
       className={`workspace relative isolate flex h-dvh overflow-hidden bg-background text-foreground ${dark ? 'dark' : ''}`}
     >
-      <Pane
-        open={(wide || !inspector) && sidebar}
-        replacing={!wide && inspector}
-        className="pane flex w-sidebar shrink-0 flex-col max-split:absolute max-split:inset-y-0 max-split:z-20 max-split:max-w-full"
-      >
-        <button
-          className="tool absolute top-16 right-3 z-10 bg-sidebar split:hidden"
-          aria-label="Close sidebar"
-          data-pane-toggle
-          onClick={() => changePane({ parts: false, chat: false }, 'show-parts')}
+      <ResizablePanelGroup {...layout} orientation="horizontal" disabled={!split}>
+        <ResizablePanel
+          id="sidebar"
+          className="overflow-visible!"
+          minSize={left ? 320 : 0}
+          maxSize={left ? 480 : 0}
+          defaultSize={left ? defaultSidebar() : 0}
+          disabled={!left}
+          groupResizeBehavior="preserve-pixel-size"
+          onResize={trackWidth}
         >
-          <Icon icon={MultiplicationSignIcon} size={16} />
-        </button>
-        {parts && (
-          <Parts
-            onNewPart={open}
-            hide={() => changePane({ parts: false }, 'show-parts')}
-            filter={filter}
-            setFilter={setFilter}
-            chat={chat}
-            projects={projects}
-            storage={runtime.storage}
-            projectId={projectId}
+          <Pane
+            open={(wide || !inspector) && sidebar}
+            replacing={!wide && inspector}
+            className="pane flex h-full max-split:w-sidebar max-split:left-0 shrink-0 flex-col max-split:absolute max-split:inset-y-0 max-split:z-20 max-split:max-w-full"
+          >
+            <button
+              className="tool absolute top-16 right-3 z-10 bg-sidebar split:hidden"
+              aria-label="Close sidebar"
+              data-pane-toggle
+              onClick={() => changePane({ parts: false, chat: false }, 'show-parts')}
+            >
+              <Icon icon={MultiplicationSignIcon} size={16} />
+            </button>
+            {parts && (
+              <Parts
+                onNewPart={newPart}
+                modelId={
+                  projects.find((p) => p.id === projectId)?.script === script
+                    ? model?.modelId
+                    : undefined
+                }
+                hide={() => changePane({ parts: false }, 'show-parts')}
+                filter={filter}
+                setFilter={setFilter}
+                chat={chat}
+                projects={projects}
+                storage={runtime.storage}
+                projectId={projectId}
+              />
+            )}
+            {chat && (
+              <Chat
+                conversation={conversation}
+                unsaved={!!projectId && !!patch}
+                projectId={projectId}
+                draft={draft}
+                show={open}
+                maxSTL={Math.min(provider?.limits?.maxSTLMB ?? 20, 20)}
+                provider={provider}
+                hasKey={provider?.hasKey || provider?.provider === 'acp'}
+                changed={Boolean(patch || model || original)}
+                saving={saving}
+              />
+            )}
+          </Pane>
+        </ResizablePanel>
+        {left && (
+          <ResizableHandle
+            withHandle
+            disableDoubleClick
+            id="resize-sidebar"
+            aria-label="Resize sidebar"
           />
         )}
-        {chat && (
-          <Chat
-            conversation={conversation}
-            unsaved={!!projectId && !!patch}
-            projectId={projectId}
-            draft={draft}
-            show={open}
-            load={load}
-            modelName={
-              provider?.provider === 'acp'
-                ? provider.profiles?.find((p) => p.id === provider.acpAgentID)?.name
-                : provider?.model
-            }
-            hasKey={provider?.hasKey || provider?.provider === 'acp'}
-            changed={Boolean(patch || model || original)}
-            saving={saving}
-          />
-        )}
-      </Pane>
-      <ModelPanel
-        header={header}
-        runtime={runtime}
-        model={model}
-        draft={draft}
-        editScript={open}
-        inspector={inspector}
-        replacing={!wide && sidebar}
-        toggle={toggle}
-        status={status}
-      />
+        <ModelPanel
+          split={split}
+          trackWidth={trackWidth}
+          header={header}
+          runtime={runtime}
+          model={model}
+          draft={draft}
+          editScript={open}
+          onNewPart={newPart}
+          inspector={inspector}
+          replacing={!wide && sidebar}
+          toggle={toggle}
+          savedName={original?.name}
+          dirty={!!patch}
+          status={error ? 'Error' : status}
+        />
+      </ResizablePanelGroup>
       {error && !editor && (
         <div
           role="alert"
@@ -468,6 +598,23 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
               <Dialog.Title className="grow truncate text-heading font-bold">
                 {name} · Modeling script
               </Dialog.Title>
+              <select
+                aria-label="Load example"
+                value=""
+                disabled={saving || job.isFetching}
+                className="max-w-2/5 rounded-lg border border-border bg-card px-2 py-1 text-ui"
+                onChange={(e) => {
+                  const example = examples.find(([title]) => title === e.target.value)
+                  if (example) load(example[0], example[1])
+                }}
+              >
+                <option disabled value="">
+                  Load example
+                </option>
+                {examples.map(([title]) => (
+                  <option key={title}>{title}</option>
+                ))}
+              </select>
               <Dialog.Close className="tool" aria-label="Close editor">
                 <Icon icon={MultiplicationSignIcon} size={16} />
               </Dialog.Close>
@@ -524,8 +671,8 @@ function Chat({
   projectId,
   draft,
   show,
-  load,
-  modelName,
+  maxSTL,
+  provider,
   hasKey,
   changed,
   saving,
@@ -535,116 +682,185 @@ function Chat({
   projectId?: string
   draft: Draft
   show: () => void
-  load: (name: string, script: string) => void
-  modelName?: string
+  maxSTL: number
+  provider?: Status
   hasKey?: boolean
   changed: boolean
   saving: boolean
 }) {
   const { messages, references, prompt, setPrompt, job, files, setFiles, running, pending } =
     conversation
-  const enabled = conversation.available && !unsaved && !!draft.name.trim()
+  const selecting = useIsMutating({ mutationKey: ['select-model'] }) > 0
+  const showStop = running && (!prompt.trim() || files.length > 0)
+  const stopping = conversation.stopping || pending
+  const enabled =
+    conversation.available &&
+    !unsaved &&
+    !!draft.name.trim() &&
+    !selecting &&
+    !conversation.steering
   const turns = messages.filter((message) => message.role === 'user').length
   const list = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const picker = useRef<HTMLInputElement>(null)
+  const message = useRef<HTMLTextAreaElement>(null)
+  const [fileError, setFileError] = useState('')
+  const [dragging, setDragging] = useState(false)
+  const navigate = useNavigate()
+  const setup = () => navigate({ to: '/settings/providers', search: { project: projectId } })
+  function send(retry = false) {
+    if (running) {
+      if (retry || !conversation.canSteer || !prompt.trim()) return
+      follow.current = true
+      setFileError('')
+      void conversation.steer()
+      return
+    }
+    if (!enabled || saving || (!retry && !prompt.trim())) return
+    if (!hasKey) return void setup()
+    follow.current = true
+    setFileError('')
+    void conversation.submit(draft, maxSTL, retry, provider?.revision)
+  }
+  function addFiles(incoming: FileList) {
+    setDragging(false)
+    if (!conversation.available || pending || running || !incoming.length) return
+    try {
+      conversation.appendFiles(incoming, maxSTL)
+      setFileError('')
+    } catch (error) {
+      setFileError((error as Error).message)
+    }
+  }
+  useLayoutEffect(() => {
+    const node = message.current
+    if (!node) return
+    node.style.height = 'auto'
+    node.style.height = `${node.scrollHeight}px`
+  }, [prompt])
+  const last = messages.at(-1)
+  const failed = job ? job.state === 'failed' : !!last?.error
+  const hasHistory = Boolean(messages.length || references.length || job)
   useLayoutEffect(() => {
     const element = list.current
     if (element && follow.current) element.scrollTop = element.scrollHeight
-  }, [messages, job])
+  }, [messages, job, files, prompt])
+  useLayoutEffect(() => {
+    const element = list.current
+    if (!element) return
+    const resize = new ResizeObserver(() => {
+      if (follow.current) element.scrollTop = element.scrollHeight
+    })
+    resize.observe(element)
+    if (element.firstElementChild) resize.observe(element.firstElementChild)
+    return () => resize.disconnect()
+  }, [hasHistory])
   return (
-    <section aria-label="Chat" className="flex min-h-0 flex-1 flex-col px-3 pb-3">
+    <section
+      aria-label="Chat"
+      className="flex min-h-0 flex-1 flex-col px-3 pb-3"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          setDragging(conversation.available && !pending && !running)
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        addFiles(e.dataTransfer.files)
+      }}
+    >
       <header className="flex items-center justify-between px-1 py-3">
         <h2 className="font-bold">Conversation</h2>
         <span className="text-xs text-muted-foreground">
-          {running
-            ? job?.phase || 'Working'
-            : turns
-              ? `${turns} ${turns === 1 ? 'turn' : 'turns'}`
+          {turns
+            ? `${turns} ${turns === 1 ? 'turn' : 'turns'}`
+            : running
+              ? 'First turn'
               : 'No turns yet'}
         </span>
       </header>
-      {messages.length || references.length || job ? (
+      {hasHistory ? (
         <div
           role="log"
           aria-label="Messages"
-          className="min-h-0 flex-1 space-y-3 overflow-y-auto px-1 pb-2"
+          className={`min-h-0 flex-1 overflow-y-auto px-1 ${running ? 'pb-1' : 'pb-2'}`}
           ref={list}
           onScroll={(event) => {
             const node = event.currentTarget
             follow.current = node.scrollTop + node.clientHeight >= node.scrollHeight - 24
           }}
         >
-          {references.length > 0 && (
-            <div>
-              <h3 className="label">References</h3>
-              <Files items={references} />
-            </div>
-          )}
-          {messages.map(({ role, text, attachments }, index) => (
-            <div
-              key={index}
-              className={role === 'user' ? 'ml-5 rounded-xl bg-secondary p-3' : 'mr-2'}
-            >
-              <h3 className="mb-1 text-xs font-semibold text-muted-foreground">
-                {role === 'user' ? 'You' : 'Pangrupa'}
-              </h3>
-              <p className="whitespace-pre-wrap wrap-anywhere">{text}</p>
-              {attachments && <Files items={attachments} />}
-            </div>
-          ))}
-          {job && job.state !== 'completed' && (
-            <>
-              {!job.recorded && (
+          <div className="flex min-h-full flex-col">
+            <div className="mt-auto shrink-0 space-y-3">
+              {references.length > 0 && (
+                <div>
+                  <h3 className="label">References</h3>
+                  <Files items={references} />
+                </div>
+              )}
+              {messages.map((message, index) => (
+                <Bubble key={index} {...message} />
+              ))}
+              {job && !job.recorded && job.state !== 'completed' && (
                 <>
-                  <p className="ml-5 rounded-xl bg-secondary p-3 whitespace-pre-wrap wrap-anywhere">
-                    {job.message}
-                  </p>
-                  {job.reply && <p className="whitespace-pre-wrap wrap-anywhere">{job.reply}</p>}
+                  <Bubble role="user" text={job.message} files={conversation.sentFiles} />
+                  {conversation.instructions.map(({ id, message }) => (
+                    <Bubble key={id} role="user" text={message} />
+                  ))}
+                  {job.reply && <Bubble role="assistant" text={job.reply} />}
                 </>
               )}
-              {job.state === 'failed' && (!job.recorded || job.error !== messages.at(-1)?.text) && (
-                <p role="alert" className="text-danger wrap-anywhere">
-                  {job.error || 'Request failed.'}
-                </p>
+              {failed && (
+                <>
+                  {job?.error && job.error !== last?.error && job.error !== last?.text && (
+                    <p role="alert" className="text-danger wrap-anywhere">
+                      {job.error}
+                    </p>
+                  )}
+                  {conversation.available && (job?.message || turns > 0) && (
+                    <button
+                      className="action"
+                      disabled={saving || !enabled}
+                      onClick={() => send(true)}
+                    >
+                      Retry
+                    </button>
+                  )}
+                </>
               )}
-              {job.state === 'cancelled' && <p className="text-muted-foreground">Cancelled</p>}
-            </>
-          )}
+              {job?.state === 'cancelled' && <p className="text-muted-foreground">Cancelled</p>}
+            </div>
+          </div>
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-1 pt-1">
           {changed ? (
             <div className="space-y-2">
               <h3 className="text-muted-foreground">Modeling script</h3>
-              <div className="rounded-xl bg-secondary p-3">
-                <pre className="line-clamp-6 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
-                  {draft.script}
-                </pre>
-              </div>
-              <button
-                className="flex w-full items-center justify-between rounded-lg bg-card p-2.5 ring-1 ring-border hover:bg-selection"
-                onClick={show}
-              >
-                <span>PGS · {lineCount(draft.script)}</span>
-                <strong>Show</strong>
-              </button>
+              <CodeBlock code={draft.script} language="PGS" />
             </div>
           ) : (
             <>
               <h3 className="mb-3 text-caption font-semibold text-muted-foreground uppercase">
                 Try a suggestion
               </h3>
-              {examples.map(([title, script]) => (
+              {examples.map(([title]) => (
                 <button
                   key={title}
                   className="mb-2.5 flex min-h-11 w-full items-center gap-2 rounded-lg border border-border bg-card px-2.5 text-left font-medium hover:bg-selection"
                   disabled={saving}
-                  onClick={() => load(title, script)}
+                  onClick={() => {
+                    setPrompt(title)
+                    message.current?.focus()
+                  }}
                 >
                   <Icon icon={SparkleIcon} size={13} className="text-clay" />
                   <span className="grow">{title}</span>
-                  <Icon icon={ArrowRight01Icon} size={12} />
+                  <Icon icon={ArrowRight01Icon} className="chevron" />
                 </button>
               ))}
               <p className="text-xs text-muted-foreground">
@@ -654,7 +870,10 @@ function Chat({
           )}
         </div>
       )}
-      {!hasKey && (
+      {running && job && (
+        <TurnActivity key={`${job.jobId}:${conversation.instructions.length}`} job={job} />
+      )}
+      {!running && !hasKey && (
         <Link
           to="/settings/providers"
           search={{ project: projectId }}
@@ -662,60 +881,86 @@ function Chat({
         >
           <Icon icon={Settings01Icon} size={15} />
           Set up API key
-          <Icon icon={ArrowRight01Icon} size={12} />
+          <Icon icon={ArrowRight01Icon} className="chevron" />
         </Link>
       )}
-      {unsaved && conversation.available && (
+      {!running && unsaved && conversation.available && (
         <p className="p-2 text-xs text-muted-foreground">Save changes before sending.</p>
       )}
-      {conversation.error && (
+      {(conversation.error || fileError) && (
         <p role="alert" className="p-2 text-danger wrap-anywhere">
-          {conversation.error}
+          {fileError || conversation.error}
         </p>
       )}
       <form
-        className="rounded-pane bg-card p-2.5 ring-1 ring-border"
+        className={`composer rounded-pane bg-card p-2.5 ring-1 ${dragging ? 'ring-2 ring-ring' : 'ring-border'}`}
         onSubmit={(e) => {
           e.preventDefault()
-          if (enabled && prompt.trim() && !saving) {
-            follow.current = true
-            conversation.submit(draft)
-          }
+          send()
         }}
       >
-        {files.map((file, index) => (
-          <button
-            key={index}
-            className="flex w-full items-center gap-2 py-1 text-xs"
-            type="button"
-            disabled={pending}
-            onClick={() => setFiles(files.filter((_, i) => i !== index))}
-          >
-            <span className="truncate">{file.name}</span>
-            <Icon icon={MultiplicationSignIcon} size={14} />
-          </button>
-        ))}
+        <div className="max-h-24 overflow-y-auto">
+          {files.map((file, index) => (
+            <button
+              key={`${index}-${file.name}`}
+              aria-label={`Remove ${file.name}`}
+              className="flex w-full items-center gap-2 py-1 text-xs"
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                setFileError('')
+                setFiles(files.filter((_, i) => i !== index))
+              }}
+            >
+              <FilePreview file={file} />
+              <Icon icon={MultiplicationSignIcon} size={14} />
+            </button>
+          ))}
+        </div>
         <textarea
           aria-label="Message"
-          className="block h-9 w-full resize-none py-1"
+          id="composer"
+          ref={message}
+          className="block max-h-28 min-h-9 w-full resize-none overflow-y-auto py-1"
           rows={1}
-          disabled={!conversation.available || pending}
+          disabled={pending}
           title={
-            conversation.available
-              ? undefined
-              : 'Chat unavailable. Use Edit script to model a part.'
+            conversation.available ? undefined : 'Draft only. Use Edit script to model a part.'
           }
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+          onPaste={(event) => {
+            if (event.clipboardData.files.length) {
               event.preventDefault()
-              event.currentTarget.form?.requestSubmit()
+              addFiles(event.clipboardData.files)
             }
           }}
-          placeholder="What would you like to model?"
+          onKeyDown={(event) => {
+            if (
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              event.nativeEvent.keyCode === 229
+            )
+              return
+            if (
+              event.key === 'Escape' &&
+              running &&
+              !event.repeat &&
+              !stopping &&
+              (wideScreen.matches || !panels.state.temporary) &&
+              !document.querySelector('.glass-popup, .sheet, [role="dialog"], [role="menu"]')
+            ) {
+              event.preventDefault()
+              conversation.stop()
+            }
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault()
+              if (!event.repeat) event.currentTarget.form?.requestSubmit()
+            }
+          }}
+          placeholder={running ? 'Add an instruction' : 'What would you like to model?'}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
         />
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             className="tool"
@@ -725,7 +970,7 @@ function Chat({
           >
             <Icon icon={CodeIcon} size={17} />
           </button>
-          {conversation.available && (
+          {conversation.available && !running && (
             <>
               <input
                 type="file"
@@ -735,7 +980,7 @@ function Chat({
                 accept="image/jpeg,image/png,image/webp,.stl"
                 aria-label="Attachments"
                 onChange={(event) => {
-                  setFiles([...files, ...Array.from(event.target.files ?? [])])
+                  if (event.target.files) addFiles(event.target.files)
                   event.target.value = ''
                 }}
               />
@@ -751,49 +996,49 @@ function Chat({
               </button>
             </>
           )}
-          <span className="grow truncate text-xs text-muted-foreground">{modelName}</span>
           {running ? (
-            <button
-              type="button"
-              className="action min-h-7"
-              disabled={conversation.stopping}
-              onClick={conversation.stop}
+            <span
+              role="status"
+              className="min-w-0 grow truncate px-1 text-xs text-muted-foreground"
             >
-              <Icon icon={StopIcon} size={14} />
-              Stop
-            </button>
+              {conversation.stopping
+                ? 'Stopping…'
+                : conversation.steering
+                  ? 'Sending instruction…'
+                  : 'Esc to stop'}
+            </span>
           ) : (
-            <button
-              className="primary min-h-7 gap-1 rounded-md text-ui"
-              disabled={!enabled || !prompt.trim() || saving}
-            >
-              Send
-              <Icon icon={SentIcon} size={14} />
-            </button>
+            <ComposerPicker
+              provider={provider}
+              disabled={pending || conversation.steering || selecting}
+              settings={setup}
+            />
           )}
+          <button
+            key={running ? job?.jobId : 'submit'}
+            type="button"
+            className="primary min-h-7 w-[4.75rem] shrink-0 gap-1 rounded-md px-2 text-ui"
+            title={showStop ? 'Stop (Esc in message)' : running ? 'Send instruction' : 'Send'}
+            disabled={
+              showStop
+                ? stopping
+                : !prompt.trim() || (running ? !conversation.canSteer : !enabled || saving)
+            }
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && event.repeat) event.preventDefault()
+            }}
+            onClick={(event) => {
+              // The second click of a double-click must not cancel the turn just sent.
+              if (event.detail > 1) return
+              if (showStop) conversation.stop()
+              else send()
+            }}
+          >
+            {showStop ? 'Stop' : 'Send'}
+            <Icon icon={showStop ? StopIcon : SentIcon} size={14} aria-hidden />
+          </button>
         </div>
       </form>
     </section>
   )
-}
-function Files({ items }: { items: Attachment[] }) {
-  return items.map(({ name, data, mime }, index) => (
-    <button
-      key={index}
-      type="button"
-      className="flex w-full items-center gap-1 py-1 text-xs text-muted-foreground"
-      disabled={!data}
-      title={data ? 'Download ' + name : 'Original file not stored'}
-      onClick={() => {
-        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
-        download(
-          new Blob([bytes], { type: 'application/octet-stream' }),
-          mime === 'text/plain' ? 'reference.txt' : name,
-        )
-      }}
-    >
-      <Icon icon={Attachment01Icon} size={14} />
-      <span className="truncate">{name}</span>
-    </button>
-  ))
 }

@@ -1,0 +1,172 @@
+import { test, expect, build } from './fixtures'
+
+const hardware = process.env.PANGRUPA_TEST_GPU === '1'
+if (hardware) {
+  test.use({
+    channel: 'chrome',
+    headless: false,
+    launchOptions: { args: ['--enable-features=Vulkan', '--use-angle=vulkan'] },
+  })
+}
+const script = `let part = Box(40, 30, 20)
+guideBox(at: [0, 0, 0], size: [42, 32, 22])
+ruler(from: [-10, 15, 10], to: [10, 15, 10], offset: 5)
+guideLine(from: [0, -20, 10], to: [0, 20, 10], label: "Center")
+dimensions()`
+
+test('View switches face, edge and lens modes and preserves projected annotations', async ({
+  page,
+}) => {
+  const backend = hardware ? 'webgpu' : 'raster'
+  const scene = page.locator('[data-renderer]')
+  const canvas = page.getByLabel('Model viewport', { exact: true })
+  const guides = page.getByLabel('Model guides', { exact: true })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const directory = process.env.PANGRUPA_VIEWPORT_EVIDENCE
+  async function capture(name: string) {
+    if (directory) await page.screenshot({ path: `${directory}/${backend}-${name}.png` })
+  }
+  await page.evaluate((hardware) => {
+    if (!hardware) Object.defineProperty(navigator, 'gpu', { value: undefined })
+    else {
+      const device = GPUAdapter.prototype.requestDevice
+      GPUAdapter.prototype.requestDevice = async function (...args) {
+        const result = await device.apply(this, args)
+        window.addEventListener('lose-device', () => result.destroy(), { once: true })
+        return result
+      }
+    }
+    const proto = CanvasRenderingContext2D.prototype
+    proto.drawImage = new Proxy(proto.drawImage, {
+      apply(target, ctx, args) {
+        const data = ctx.canvas.dataset
+        data.frames = String(Number(data.frames ?? 0) + 1)
+        return Reflect.apply(target, ctx, args)
+      },
+    })
+  }, hardware)
+  await build(page, script)
+  await expect(scene).toHaveAttribute('data-renderer', backend)
+  const ink = () => guides.evaluate((node: HTMLCanvasElement) => node.toDataURL())
+  const original = await ink()
+  expect(original.length).toBeGreaterThan(10000)
+  await capture('guides')
+  const frames = () => canvas.getAttribute('data-frames')
+  async function change(name: string) {
+    const before = await frames()
+    await button(name).click()
+    if (!hardware) await expect.poll(frames).not.toBe(before)
+  }
+  await change('Guides')
+  await expect.poll(ink).toBe('data:,')
+  await capture('guides-off')
+  let previous = await scene.screenshot()
+  await button('View').click()
+  for (const name of ['Shaded', 'Parallel'])
+    await expect(button(name)).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.glass-popup')).toHaveCSS('transform', 'none')
+  await capture('menu')
+  for (const name of [
+    'Wireframe',
+    'Hidden Line',
+    'Monochrome',
+    'Shaded',
+    'Back Edges',
+    'X-Ray',
+    'Perspective',
+    '2-Point',
+    'Parallel',
+  ]) {
+    await expect(button(name)).toHaveAttribute('aria-pressed', 'false')
+    await change(name)
+    await expect(page.locator('.glass-popup')).toHaveCount(0)
+    await expect(scene).toHaveAttribute('data-renderer', backend)
+    const image = await scene.screenshot()
+    expect(image.equals(previous), name).toBe(false)
+    previous = image
+    await capture(name.replaceAll(' ', '-'))
+    await button('View').click()
+    await expect(button(name)).toHaveAttribute('aria-pressed', 'true')
+  }
+  await change('2-Point')
+  await change('Guides')
+  await change('Toggle theme')
+  const box = (await canvas.boundingBox())!
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2
+  const beforeOrbit = await ink()
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 48, y + 25, { steps: 10 })
+  await page.mouse.up()
+  await page.mouse.wheel(0, -60)
+  await expect.poll(ink).not.toBe(beforeOrbit)
+  if (!hardware)
+    await expect
+      .poll(() =>
+        canvas.evaluate(
+          (node: HTMLCanvasElement) => node.width === node.clientWidth * devicePixelRatio,
+        ),
+      )
+      .toBe(true)
+  await expect.poll(ink).not.toBe(original)
+  await capture('guides-moved')
+  if (hardware) {
+    const projected = await ink()
+    const raster = page.waitForRequest((r) => r.url().endsWith('/raster'))
+    await page.evaluate(() => window.dispatchEvent(new Event('lose-device')))
+    expect((await raster).postDataJSON()).toMatchObject({
+      projection: 'twoPointPerspective',
+      xRay: true,
+      showBackEdges: true,
+      showGuides: true,
+      dark: true,
+    })
+    await expect(scene).toHaveAttribute('data-renderer', 'raster')
+    expect(await ink()).toBe(projected)
+    await capture('lost')
+  }
+})
+
+test('manual CPU bypasses WebGPU across reload and Auto restores the hardware renderer', async ({
+  page,
+}) => {
+  test.skip(!hardware, 'Requires windowed Chrome and a Vulkan adapter')
+  const scene = page.locator('[data-renderer]')
+  const dialog = page.getByRole('dialog')
+  const open = () => page.getByRole('link', { name: 'Settings' }).click()
+  const field = dialog.getByLabel('3D renderer')
+  const save = async (value: string) => {
+    await field.selectOption(value)
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+  }
+  await build(page, script)
+  await expect(scene).toHaveAttribute('data-renderer', 'webgpu')
+  await open()
+  await save('cpu')
+  await expect(scene).toHaveAttribute('data-renderer', 'raster')
+  await open()
+  await expect(field).toHaveValue('cpu')
+  await field.scrollIntoViewIfNeeded()
+  const directory = process.env.PANGRUPA_VIEWPORT_EVIDENCE
+  if (directory) await page.screenshot({ path: `${directory}/manual-cpu.png` })
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await page.addInitScript(() => {
+    const original = GPU.prototype.requestAdapter
+    GPU.prototype.requestAdapter = function (...args) {
+      document.documentElement.dataset.adapter = 'requested'
+      return original.apply(this, args)
+    }
+  })
+  await page.reload()
+  await build(page, script)
+  await expect(scene).toHaveAttribute('data-renderer', 'raster')
+  await expect(page.locator('html')).not.toHaveAttribute('data-adapter', 'requested')
+  await open()
+  await expect(field).toHaveValue('cpu')
+  await save('auto')
+  await expect(scene).toHaveAttribute('data-renderer', 'webgpu')
+  await expect(page.locator('html')).toHaveAttribute('data-adapter', 'requested')
+})

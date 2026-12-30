@@ -10,16 +10,29 @@ import {
   PlayIcon,
   PauseIcon,
   Grid2x2Icon,
+  RulerIcon,
   ChevronDownIcon,
 } from '@hugeicons/core-free-icons'
 import type { CADService, Model } from '../runtime'
-import { drag, fit, home, zoom } from './camera'
+import { drag, fit, home, zoom, elevation, type FaceStyle } from './camera'
+import { useRendererPreference } from './preference'
 import { renderer } from './renderer'
 import { Popover } from '@base-ui/react/popover'
 import { Emblem } from '../Emblem'
 import { grid } from './grid'
 import './viewport.css'
 
+const faces = {
+  wireframe: 'Wireframe',
+  hiddenLine: 'Hidden Line',
+  shaded: 'Shaded',
+  monochrome: 'Monochrome',
+}
+const projections = {
+  perspective: 'Perspective',
+  parallel: 'Parallel',
+  twoPointPerspective: '2-Point',
+}
 const views = {
   Iso: [45, 35.264389682754654],
   Top: [-90, 90],
@@ -91,7 +104,7 @@ export function Viewport(props: Props) {
           <div className="text-center">
             <h2 className="text-base font-bold">No model yet.</h2>
             <p className="text-xs text-muted-foreground">
-              Open a script to build your first solid.
+              Describe a part in Conversation or edit a script.
             </p>
           </div>
           {props.onNewPart && (
@@ -108,6 +121,8 @@ export function Viewport(props: Props) {
 function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) {
   const raster = useRef<HTMLCanvasElement>(null)
   const gpu = useRef<HTMLCanvasElement>(null)
+  const overlay = useRef<HTMLCanvasElement>(null)
+  const preference = useRendererPreference()
   const scene = useRef<ReturnType<typeof renderer> | null>(null)
   const pointer = useRef<{ id: number; x: number; y: number; pan: boolean } | null>(null)
   const [camera, setCamera] = useState(home)
@@ -115,6 +130,10 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
   const [status, setStatus] = useState<'loading' | 'webgpu' | 'raster' | 'error'>('loading')
   const [showGrid, setGrid] = useState(true)
   const [showEdges, setEdges] = useState(true)
+  const [faceStyle, setFaceStyle] = useState<FaceStyle>('shaded')
+  const [xRay, setXRay] = useState(false)
+  const [showBackEdges, setBackEdges] = useState(false)
+  const [showGuides, setGuides] = useState(true)
   const [spin, setSpin] = useState(false)
   useLayoutEffect(() => {
     if (!spin) return
@@ -131,8 +150,17 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
   }, [spin])
 
   useLayoutEffect(() => {
+    if (preference === 'loading') return
     const canvas = raster.current!
-    const current = renderer(gpu.current!, canvas, cad, model, setStatus)
+    const current = renderer(
+      gpu.current!,
+      canvas,
+      overlay.current!,
+      preference === 'cpu',
+      cad,
+      model,
+      setStatus,
+    )
     scene.current = current
     function wheel(event: WheelEvent) {
       event.preventDefault()
@@ -149,8 +177,9 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
     return () => {
       canvas.removeEventListener('wheel', wheel)
       current.dispose()
+      scene.current = null
     }
-  }, [model, cad])
+  }, [model, cad, preference])
   useLayoutEffect(() => {
     scene.current?.update({
       ...camera,
@@ -158,8 +187,25 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
       selectedPartId,
       showGrid,
       showEdges,
+      faceStyle,
+      xRay,
+      showBackEdges,
+      showGuides,
     })
-  }, [camera, theme, selectedPartId, model, cad, showGrid, showEdges])
+  }, [
+    camera,
+    theme,
+    selectedPartId,
+    model,
+    cad,
+    showGrid,
+    showEdges,
+    faceStyle,
+    xRay,
+    showBackEdges,
+    showGuides,
+    preference,
+  ])
   const turn = (by: number) => {
     setSpin(false)
     setCamera((c) => ({ ...c, azimuthDegrees: (c.azimuthDegrees + by) % 360 }))
@@ -186,6 +232,22 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
   )
   const nav =
     'glass-button h-compact rounded-full px-2.5 aria-pressed:bg-selection aria-expanded:bg-selection'
+  const option = (name: string, active: boolean, select: () => void, columns: string) => (
+    <Popover.Close
+      key={name}
+      className={`${nav} ${columns} px-1! font-semibold aria-pressed:shadow-[var(--glass-inner)] forced-colors:aria-pressed:outline`}
+      aria-pressed={active}
+      onClick={select}
+    >
+      {name}
+    </Popover.Close>
+  )
+  const section = (title: string, children: ReactNode) => (
+    <div role="group" aria-label={title}>
+      <h3 className="mb-1.5 text-xs font-bold uppercase">{title}</h3>
+      <div className="grid grid-cols-12 gap-1">{children}</div>
+    </div>
+  )
   return (
     <div
       className="absolute inset-0 select-none bg-background text-foreground"
@@ -248,6 +310,11 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
           className={`pointer-events-none absolute inset-0 h-full w-full ${status === 'webgpu' ? '' : 'invisible'}`}
         />
       </Backdrop>
+      <canvas
+        ref={overlay}
+        aria-label="Model guides"
+        className="pointer-events-none absolute inset-0 h-full w-full"
+      />
       <div
         role="group"
         aria-label="Drag mode"
@@ -259,26 +326,69 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
           </Popover.Trigger>
           <Popover.Portal className={theme === 'dark' ? 'dark' : ''}>
             <Popover.Positioner sideOffset={8} className="glass-positioner z-40">
-              <Popover.Popup className="glass-menu glass-popup rounded-2xl p-3 text-ui text-popover-foreground">
-                <h3 className="mb-1.5 text-xs font-bold uppercase">Standard views</h3>
-                <div className="grid grid-cols-12 gap-1">
-                  {Object.entries(views).map(([name, [azimuthDegrees, elevationDegrees]], i) => (
-                    <Popover.Close
-                      key={name}
-                      className={`${nav} ${i < 3 ? 'col-span-4' : 'col-span-3'}`}
-                      aria-pressed={
-                        camera.azimuthDegrees === azimuthDegrees &&
-                        camera.elevationDegrees === elevationDegrees
-                      }
-                      onClick={() => {
+              <Popover.Popup className="glass-menu glass-popup max-h-[var(--available-height)] w-80 max-w-[var(--available-width)] space-y-3 overflow-y-auto rounded-2xl p-3 text-ui text-popover-foreground">
+                {section(
+                  'Face style',
+                  (Object.keys(faces) as FaceStyle[]).map((style) =>
+                    option(
+                      faces[style],
+                      faceStyle === style,
+                      () => setFaceStyle(style),
+                      'col-span-6',
+                    ),
+                  ),
+                )}
+                {section(
+                  'Edge style',
+                  <>
+                    {option('X-Ray', xRay, () => setXRay((v) => !v), 'col-span-6')}
+                    {option(
+                      'Back Edges',
+                      showBackEdges,
+                      () => setBackEdges((v) => !v),
+                      'col-span-6',
+                    )}
+                  </>,
+                )}
+                {section(
+                  'Camera',
+                  (Object.keys(projections) as (keyof typeof projections)[]).map((projection) =>
+                    option(
+                      projections[projection],
+                      camera.projection === projection,
+                      () => {
                         setSpin(false)
-                        setCamera({ ...home, azimuthDegrees, elevationDegrees })
-                      }}
-                    >
-                      {name}
-                    </Popover.Close>
-                  ))}
-                </div>
+                        setCamera((c) => ({
+                          ...c,
+                          projection,
+                          elevationDegrees: elevation(c.elevationDegrees, projection),
+                        }))
+                      },
+                      'col-span-4',
+                    ),
+                  ),
+                )}
+                {section(
+                  'Standard views',
+                  Object.entries(views).map(([name, [azimuthDegrees, elevationDegrees]], i) =>
+                    option(
+                      name,
+                      (camera.azimuthDegrees - azimuthDegrees) % 360 === 0 &&
+                        camera.elevationDegrees === elevationDegrees,
+                      () => {
+                        setSpin(false)
+                        setCamera((c) => ({
+                          ...home,
+                          zoom: c.zoom,
+                          projection: i === 0 ? c.projection : 'parallel',
+                          azimuthDegrees,
+                          elevationDegrees,
+                        }))
+                      },
+                      i < 3 ? 'col-span-4' : 'col-span-3',
+                    ),
+                  ),
+                )}
               </Popover.Popup>
             </Popover.Positioner>
           </Popover.Portal>
@@ -318,6 +428,8 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
         {tool('Edges', ViewIcon, () => setEdges((v) => !v), showEdges)}
         {tool('Auto rotate', spin ? PauseIcon : PlayIcon, () => setSpin((v) => !v), spin)}
         {tool('Grid', Grid2x2Icon, () => setGrid((v) => !v), showGrid)}
+        {!!model.guides?.length &&
+          tool('Guides', RulerIcon, () => setGuides((v) => !v), showGuides)}
       </div>
       {status === 'error' && (
         <p role="alert" className="absolute inset-x-2 bottom-16 text-center text-sm">
@@ -331,6 +443,10 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
                 selectedPartId,
                 showGrid,
                 showEdges,
+                faceStyle,
+                xRay,
+                showBackEdges,
+                showGuides,
               })
             }
           >

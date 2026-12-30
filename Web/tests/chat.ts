@@ -4,6 +4,8 @@ import { localRuntime } from '../src/runtime/local'
 import { webRuntime } from '../src/runtime/web'
 
 const runtime = import.meta.env.MODE === 'native' ? await localRuntime() : webRuntime()
+const read = runtime.settings.read
+runtime.settings.read = async () => ({ ...(await read()), hasKey: true })
 const replies = new Map<string, { prompt: string; reply: string }>()
 runtime.projects.history = async (id) => {
   const pair = replies.get(id)
@@ -31,6 +33,9 @@ runtime.ai.jobs = {
   },
   async cancel() {
     throw new Error('Unexpected cancellation')
+  },
+  async steer() {
+    throw new Error('Unexpected steering on a completed turn')
   },
   watch() {
     return () => {}

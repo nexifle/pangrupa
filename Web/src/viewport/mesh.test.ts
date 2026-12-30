@@ -5,7 +5,11 @@ import { decodeMesh } from './mesh'
 import { drag, home, projection, zoom } from './camera'
 import { featureEdges } from './edges'
 
-const model = fixture.build as Model
+const model: Model = {
+  ...fixture.build,
+  min: fixture.build.min as Model['min'],
+  max: fixture.build.max as Model['max'],
+}
 const bytes = () => Uint8Array.from(atob(fixture.meshBase64), (c) => c.charCodeAt(0)).buffer
 
 describe('Swift PGM1 contract', () => {
@@ -78,7 +82,23 @@ describe('MeshRaster parallel camera', () => {
     expect(zoom(home, 0).zoom).toBe(0.2)
     expect(zoom(home, 2, [0.25, -0.125])).toMatchObject({ panX: -0.25, panY: 0.125 })
   })
+  it('preserves the target with a shifted lens and keeps 2-point verticals parallel', () => {
+    const frame = { ...home, azimuthDegrees: 0, width: 600, height: 800, dark: false, panX: 0.25 }
+    const two = projection(model, { ...frame, projection: 'twoPointPerspective' })
+    const perspective = projection(model, { ...frame, projection: 'perspective' })
+    for (const camera of [two, perspective]) {
+      expect(camera.project(0, 0, 0)).toEqual({ x: 450, y: 400 })
+      expect(camera.project(1, 1, 0)!.x).toBeGreaterThan(camera.project(-1, 1, 0)!.x)
+      expect(camera.project(100, 0, 0)).toBeNull()
+    }
+    expect(two.project(1, 1, 1)!.x).toEqual(two.project(1, 1, -1)!.x)
+    expect(perspective.project(1, 1, 1)!.x).toBeGreaterThan(perspective.project(1, 1, -1)!.x)
+    expect(
+      drag({ ...home, projection: 'twoPointPerspective' }, 0, 200, false, 200, 200)
+        .elevationDegrees,
+    ).toBe(60)
+  })
   it('keeps the 12 box edges but not face diagonals', () => {
-    expect(featureEdges(decodeMesh(bytes(), model))).toHaveLength(24)
+    expect(featureEdges(decodeMesh(bytes(), model))).toHaveLength(12 * 12)
   })
 })

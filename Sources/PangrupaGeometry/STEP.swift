@@ -88,8 +88,8 @@ public enum STEPExport {
         buffer.append(contentsOf: "#7=PRODUCT_DEFINITION('design','',#5,#6);\n".utf8)
         buffer.append(contentsOf: "#8=PRODUCT_DEFINITION_SHAPE('','',#7);\n".utf8)
         buffer.append(contentsOf: "#9=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n".utf8)
-        buffer.append(contentsOf: "#10=NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.);\n".utf8)
-        buffer.append(contentsOf: "#11=NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT();\n".utf8)
+        buffer.append(contentsOf: "#10=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));\n".utf8)
+        buffer.append(contentsOf: "#11=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());\n".utf8)
         buffer.append(contentsOf: "#12=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#9,'distance_accuracy_value','confusion accuracy');\n".utf8)
         buffer.append(contentsOf: "#13=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#12))GLOBAL_UNIT_ASSIGNED_CONTEXT((#9,#10,#11))REPRESENTATION_CONTEXT('',''));\n".utf8)
 
@@ -113,9 +113,9 @@ public enum STEPExport {
 
             appendEntity(base + 3, "POLY_LOOP('',(#", &buffer)
             appendInteger(base, &buffer)
-            buffer.append(0x2C)
+            buffer.append(contentsOf: ",#".utf8)
             appendInteger(base + 1, &buffer)
-            buffer.append(0x2C)
+            buffer.append(contentsOf: ",#".utf8)
             appendInteger(base + 2, &buffer)
             buffer.append(contentsOf: "));\n".utf8)
 

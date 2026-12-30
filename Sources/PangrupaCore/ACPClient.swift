@@ -139,7 +139,7 @@ public struct ProcessACPTransport: ACPTransport {
         for process in children { process.waitUntilExit() }
     }
 
-    fileprivate static func forceStop(_ process: Process) {
+    package static func forceStop(_ process: Process) {
         let pid = process.processIdentifier
         guard pid > 1, process.isRunning else { return }
         // Foundation normally launches a new process group. Never target our own group.
@@ -150,7 +150,7 @@ public struct ProcessACPTransport: ACPTransport {
         _ = registry.lock.withLock { registry.children.removeValue(forKey: ObjectIdentifier(process)) }
     }
 
-    static func allowedEnvironment(_ source: [String: String]) -> [String: String] {
+    package static func allowedEnvironment(_ source: [String: String]) -> [String: String] {
         source.filter { ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME",
             "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
             "DBUS_SESSION_BUS_ADDRESS", "APPDATA", "USERPROFILE", "SystemRoot"].contains($0.key) }
@@ -207,7 +207,7 @@ public struct ProcessACPTransport: ACPTransport {
 
     /// Resolve `command` the way a shell would: a path is taken as-is (with `~`
     /// expanded), a bare name is looked up in the child's `PATH`.
-    static func resolve(_ command: String, environment: [String: String]) -> URL? {
+    package static func resolve(_ command: String, environment: [String: String]) -> URL? {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let fileManager = FileManager.default
@@ -485,8 +485,10 @@ public actor ACPClient {
         public var sessionID: String
         /// Every model id the agent offers (`availableModels`), in server order.
         public var models: [String]
+        var modelNames: [String: String] = [:]
         /// The model the agent selected on its own.
         public var currentModel: String?
+        var configOptions: [JSONValue] = []
 
         public init(sessionID: String, models: [String] = [], currentModel: String? = nil) {
             self.sessionID = sessionID
@@ -550,6 +552,10 @@ public actor ACPClient {
 
     private let onDelta: (@Sendable (String) -> Void)?
     private var ended = false
+    private var plan: PublicSummary?
+    private var lastPlan: String?
+
+    func observePlan(_ summary: PublicSummary) { plan = summary }
 
     public init(pipe: ACPPipe, onDelta: (@Sendable (String) -> Void)? = nil) {
         self.onDelta = onDelta
@@ -684,12 +690,19 @@ public actor ACPClient {
                 kind: .protocolViolation, message: "the ACP server did not return a session id")
         }
         var models: [String] = []
+        var names = [String: String]()
         for entry in result["models"]?["availableModels"]?.arrayValue ?? [] {
-            if let id = entry["modelId"]?.stringValue { models.append(id) }
+            if let id = entry["modelId"]?.stringValue {
+                models.append(id)
+                names[id] = entry["name"]?.stringValue
+            }
         }
-        return Session(
+        var session = Session(
             sessionID: id, models: models,
             currentModel: result["models"]?["currentModelId"]?.stringValue)
+        session.configOptions = result["configOptions"]?.arrayValue ?? []
+        session.modelNames = names
+        return session
     }
 
     /// `session/set_model`: select a model. An unknown id is the server's call —
@@ -710,7 +723,7 @@ public actor ACPClient {
         thoughtText = ""
         streamedInput = nil
         streamedOutput = nil
-        defer { activeSession = nil }
+        defer { activeSession = nil; plan?.finish() }
         let result = try await call(
             "session/prompt",
             params: ["sessionId": .string(sessionID), "prompt": .array(blocks)],
@@ -826,8 +839,16 @@ public actor ACPClient {
                     finishPending(ACPError(kind: .transport, message: "ACP response too large")); return
                 }
                 messageText += text
+                plan?.finish()
                 onDelta?(text)
             }
+        case "plan":
+            // This is a public task list, not the agent's private thoughts.
+            guard plan != nil, messageText.isEmpty,
+                  let entry = update["entries"]?.arrayValue?.first(where: { $0["status"]?.stringValue == "in_progress" }),
+                  let text = entry["content"]?.stringValue, (1...2048).contains(text.utf8.count), text != lastPlan else { return }
+            plan?.append((lastPlan == nil ? "" : "\n") + text)
+            lastPlan = text
         case "agent_thought_chunk":
             if update["content"]?["type"]?.stringValue == "text",
                 let text = update["content"]?["text"]?.stringValue
@@ -845,7 +866,7 @@ public actor ACPClient {
                 if let output = turn["outputTokens"]?.intValue { streamedOutput = output }
             }
         default:
-            // Every other update kind (plan, tool calls, mode changes, …) is
+            // Every other update kind (tool calls, mode changes, …) is
             // ignored here and still handed to the notification handler.
             break
         }

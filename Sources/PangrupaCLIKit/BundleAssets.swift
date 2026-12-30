@@ -25,7 +25,13 @@ public enum PangrupaProduct {
     /// Executable name inside every bundle.
     public static let executableName = "pangrupa"
     /// Headless CLI executable name.
-    public static let cliName = "pangrupa-cli"
+    public static let cliName: String = {
+        switch URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent {
+        case "pangrupa-local": return "pangrupa-local"
+        case "pangrupa": return "pangrupa"
+        default: return "pangrupa-cli"
+        }
+    }()
     /// Icon base name (without extension) used by the desktop entry and the plist.
     public static let iconBaseName = "pangrupa"
     /// Oldest macOS the app supports.

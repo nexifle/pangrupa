@@ -1,14 +1,24 @@
 import Foundation
 import Hummingbird
 import HummingbirdWebSocket
+import PangrupaCore
+import ServiceLifecycle
 
 actor Events {
     private struct Event: Encodable { let jobId, state: String }
     private var subscribers: [UUID: AsyncStream<String>.Continuation] = [:]
+    private var closed = false
+
+    func finish() {
+        closed = true
+        for subscriber in subscribers.values { subscriber.finish() }
+        subscribers.removeAll()
+    }
 
     func subscribe() -> AsyncStream<String> {
         let id = UUID()
         let (stream, continuation) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(64))
+        guard !closed else { continuation.finish(); return stream }
         continuation.onTermination = { _ in Task { await self.remove(id) } }
         subscribers[id] = continuation
         return stream
@@ -35,16 +45,36 @@ actor Session {
 
     nonisolated let host: String
     nonisolated var origin: String { "http://" + host }
-    private var launch: String?
+    private var launches: [String: ContinuousClock.Instant] = [:]
+    private var authenticated = false
+    private var stopping = false
     private(set) var didBind = false
     func bound() { didBind = true }
-    private let deadline = ContinuousClock.now + .seconds(300)
+
+    func issue() -> String? {
+        guard !stopping else { return nil }
+        let now = ContinuousClock.now
+        launches = launches.filter { $0.value > now }
+        if launches.count >= 32, let oldest = launches.min(by: { $0.value < $1.value }) {
+            launches[oldest.key] = nil
+        }
+        let code = Self.token()
+        launches[code] = now + .seconds(300)
+        return origin + "/#code=" + code
+    }
+
+    func stop() -> Bool {
+        guard !stopping else { return false }
+        stopping = true
+        launches.removeAll()
+        return true
+    }
     private let cookie: String
     private let csrf = token()
 
     init(port: Int, code: String) {
         host = "127.0.0.1:\(port)"
-        launch = code
+        launches[code] = .now + .seconds(300)
         cookie = "pangrupa_\(port)=\(Self.token())"
     }
 
@@ -59,14 +89,14 @@ actor Session {
         let mutation = head.method != .get
         try checkOrigin(head, required: mutation || websocket)
         let cookies = head.headerFields[.cookie]?.split(separator: ";") ?? []
-        guard launch == nil, cookies.contains(where: { $0.trimmingCharacters(in: .whitespaces) == cookie }),
+        guard authenticated, !stopping, cookies.contains(where: { $0.trimmingCharacters(in: .whitespaces) == cookie }),
               !mutation || head.headerFields[.init("X-CSRF-Token")!] == csrf else { throw Failure.forbidden }
         return csrf
     }
 
     func redeem(_ code: String) throws -> (cookie: String, csrf: String) {
-        guard launch == code, ContinuousClock.now < deadline else { throw Failure.forbidden }
-        launch = nil
+        guard !stopping, let expiry = launches.removeValue(forKey: code), .now < expiry else { throw Failure.forbidden }
+        authenticated = true
         return (cookie + "; Path=/api/v1; HttpOnly; SameSite=Strict", csrf)
     }
 }
@@ -78,6 +108,13 @@ struct API: Sendable {
     let models = Models()
     let events = Events()
     let assets: [String: Data]
+    private let shutdown = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+
+    func quit() async {
+        guard await session.stop() else { return }
+        shutdown.continuation.yield(())
+        shutdown.continuation.finish()
+    }
 
     private func bytes(_ data: Data, _ type: String, status: HTTPResponse.Status = .ok) -> Response {
         Response(status: status, headers: [.contentType: type, .cacheControl: "no-store", .xContentTypeOptions: "nosniff"],
@@ -150,14 +187,23 @@ struct API: Sendable {
         }
         let csrf = try await session.authenticate(request.head)
         switch (post, path) {
+        case (true, "/api/v1/quit"):
+            await quit()
+            return try json(["quitting": true])
         case (false, "/api/v1/session"): return try json(["csrf": csrf])
         case (false, "/api/v1/projects"): return try await json(projects.all())
         case (true, "/api/v1/projects"): return try await json(projects.save(decode(request, Save.self)))
         case (true, "/api/v1/build"): return try await json(models.build(decode(request, BuildCommand.self), events: events))
         case (false, "/api/v1/provider"): return try await json(providers.status())
         case (true, "/api/v1/provider"): return try await json(providers.save(decode(request, ProviderInput.self)))
+        case (true, "/api/v1/provider/select"):
+            return try await json(providers.select(decode(request, ProviderSelection.self)))
+        case (true, "/api/v1/provider/models"):
+            return try await json(providers.models(decode(request, ProviderInput.self)))
         case (true, "/api/v1/provider/test"):
             return try await json(providers.test(decode(request, ProviderInput.self)))
+        case (true, "/api/v1/provider/vision"), (true, "/api/v1/provider/probe"):
+            return try await json(providers.vision(decode(request, ProviderInput.self), probe: path.hasSuffix("/probe")))
         case (true, "/api/v1/provider/migrate"):
             return try await json(providers.migrate(decode(request, MigrationInput.self)))
         case (true, "/api/v1/projects/import"):
@@ -180,12 +226,17 @@ struct API: Sendable {
         if post, route.count == 5, route[2] == "jobs", route[4] == "cancel" {
             return try await json(projects.cancel(route[3]))
         }
+        if post, route.count == 5, route[2] == "jobs", route[4] == "steer" {
+            let direction = try await decode(request, Direction.self, limit: 200 << 10)
+            return try await json(projects.steer(route[3], direction))
+        }
         guard route.count == 5, route[2] == "models" else { throw Failure.missing }
         switch (post, route[4]) {
         case (false, "mesh"): return try await bytes(models.get(route[3]).mesh, "application/octet-stream")
-        case (false, "stl"):
-            var response = try await bytes(models.get(route[3]).stl, "model/stl")
-            response.headers[.contentDisposition] = "attachment; filename=part.stl"
+        case (false, let extensionName):
+            guard let format = ModelFormat(rawValue: extensionName) else { throw Failure.missing }
+            var response = try await bytes(models.export(route[3], format: format), format.mime)
+            response.headers[.contentDisposition] = "attachment; filename=part.\(format.rawValue)"
             return response
         case (true, "raster"): return try await bytes(models.render(route[3], camera: decode(request, Raster.self)), "image/png")
         default: throw Failure.missing
@@ -215,6 +266,29 @@ struct API: Sendable {
             },
             configuration: .init(address: .hostname("127.0.0.1", port: port)),
             onServerRunning: { _ in await session.bound(); ready() })
-        try await app.runService()
+        var configuration = ServiceGroupConfiguration(services: [app], logger: app.logger)
+        configuration.maximumGracefulShutdownDuration = .seconds(5)
+        let group = ServiceGroup(configuration: configuration)
+        let signals = [SIGTERM, SIGINT].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number)
+            source.setEventHandler { Task { await quit() } }
+            source.resume()
+            return source
+        }
+        let drain = Task {
+            for await _ in shutdown.stream {
+                await events.finish()
+                WorkerPool.shared.stop()
+                ProcessACPTransport.shutdownAll()
+                await projects.shutdown()
+                await group.triggerGracefulShutdown()
+            }
+        }
+        defer {
+            drain.cancel()
+            for source in signals { source.cancel() }
+        }
+        try await group.run()
     }
 }

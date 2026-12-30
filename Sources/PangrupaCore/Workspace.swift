@@ -81,17 +81,18 @@ public final class Workspace: @unchecked Sendable {
     public init(
         paths: AppPaths = AppPaths(), settingsStore: SettingsStore? = nil,
         transport: LLMTransport? = nil, acpTransport: ACPTransport? = nil,
-        acpCapabilityObserver: (@Sendable (ACPAgentCapabilities) -> Void)? = nil
+        acpCapabilityObserver: (@Sendable (ACPAgentCapabilities) -> Void)? = nil,
+        snapshot: (owner: String, index: JournalStore)? = nil
     ) {
         self.paths = paths
         let settingsStore = settingsStore ?? SettingsStore(url: paths.settingsURL)
         self.settingsStore = settingsStore
         let box = SettingsBox(settingsStore.load())
         self.settingsBox = box
-        let persistent = try? JournalStore(dataDir: paths.dataDir)
+        let persistent = snapshot == nil ? try? JournalStore(dataDir: paths.dataDir) : nil
         self.hasPersistentStore = persistent != nil
-        self.ownerID = persistent == nil ? IDs.newID() : Workspace.loadOrCreateOwnerID(paths: paths)
-        let store = persistent ?? (try! JournalStore(dataDir: paths.dataDir, journal: false))
+        self.ownerID = snapshot?.owner ?? (persistent == nil ? IDs.newID() : Workspace.loadOrCreateOwnerID(paths: paths))
+        let store = snapshot?.index ?? persistent ?? (try! JournalStore(dataDir: paths.dataDir, journal: false))
         self.store = store
 
         let transport = transport ?? URLSessionLLMTransport()
@@ -156,6 +157,11 @@ public final class Workspace: @unchecked Sendable {
         }
     }
 
+    /// A one-shot CLI owns a private workspace. Pin its entire turn (including
+    /// repairs) to a value without touching the shared settings or credentials.
+    package func useProcessSettings(_ value: AppSettings) {
+        settingsBox.set(value)
+    }
     /// Mutate the settings, persist them and notify the change handler — the
     /// binding the settings screen uses.
     public func updateSettings(_ transform: (inout AppSettings) -> Void) {

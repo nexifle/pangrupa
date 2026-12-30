@@ -1,6 +1,6 @@
-// Pair equal undirected PGM1 edges once on upload. Indices reference the
-// existing vertex buffer. Keep boundaries and ≥20° creases, not triangulation
-// diagonals. Typed arrays bound memory even at the 500k triangle limit.
+// Pair equal undirected PGM1 edges once on upload. Keep boundaries and ≥20°
+// creases unconditionally. Retain adjacent normals on smooth seams so the GPU
+// can test silhouettes per camera without re-uploading the mesh.
 export function featureEdges(v: Float32Array) {
   const count = v.length / 3,
     normals = new Float32Array(count)
@@ -29,7 +29,7 @@ export function featureEdges(v: Float32Array) {
     return v[i * 3] === v[j * 3] && v[i * 3 + 1] === v[j * 3 + 1] && v[i * 3 + 2] === v[j * 3 + 2]
   }
   const table = new Int32Array(2 ** Math.ceil(Math.log2(count * 2))).fill(-1)
-  const keep = new Uint8Array(count)
+  const adjacent = new Int32Array(count).fill(-1)
   for (let i = 0; i < count; i++) {
     const j = next(i)
     let slot = (hash(i) + hash(j)) & (table.length - 1)
@@ -37,7 +37,7 @@ export function featureEdges(v: Float32Array) {
       const a = table[slot]
       if (a < 0) {
         table[slot] = i
-        keep[i] = 1
+        adjacent[i] = -2 // open boundary
         break
       }
       const b = next(a)
@@ -48,18 +48,30 @@ export function featureEdges(v: Float32Array) {
           normals[p] * normals[q] +
           normals[p + 1] * normals[q + 1] +
           normals[p + 2] * normals[q + 2]
-        keep[a] = Number(dot < cos)
+        adjacent[a] = dot < cos ? -2 : dot < 0.9999999 ? p : -1
         break
       }
       slot = (slot + 1) & (table.length - 1)
     }
   }
-  const indices = new Uint32Array(keep.reduce((a, b) => a + b, 0) * 2)
+  const countEdges = adjacent.reduce((n, other) => n + Number(other !== -1), 0)
+  // Instance = endpoints, then normals (zero pair indicates a permanent line).
+  const edges = new Float32Array(countEdges * 12)
   let k = 0
-  for (let i = 0; i < count; i++)
-    if (keep[i]) {
-      indices[k++] = i
-      indices[k++] = next(i)
+  for (let i = 0; i < count; i++) {
+    const other = adjacent[i]
+    if (other === -1) continue
+    const j = next(i),
+      first = i - (i % 3)
+    for (let d = 0; d < 3; d++) {
+      edges[k + d] = v[3 * i + d]
+      edges[k + 3 + d] = v[3 * j + d]
+      if (other >= 0) {
+        edges[k + 6 + d] = normals[first + d]
+        edges[k + 9 + d] = normals[other + d]
+      }
     }
-  return indices
+    k += 12
+  }
+  return edges
 }

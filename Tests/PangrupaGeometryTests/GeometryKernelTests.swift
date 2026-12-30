@@ -891,7 +891,8 @@ final class GeometryKernelTests: XCTestCase {
         XCTAssertTrue(text.contains("CLOSED_SHELL('',("))
         XCTAssertTrue(text.contains("SI_UNIT(.MILLI.,.METRE.)"))
         XCTAssertTrue(text.contains("FACE_OUTER_BOUND('',#"))
-        XCTAssertTrue(text.contains("POLY_LOOP('',(#"))
+        XCTAssertTrue(text.contains("=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));"))
+        XCTAssertTrue(text.contains("=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());"))
         XCTAssertTrue(text.contains("FACE('',(#"))
         XCTAssertTrue(text.contains("AXIS2_PLACEMENT_3D('',#"))
         XCTAssertTrue(text.contains("SHAPE_REPRESENTATION('bracket',(#"))
@@ -905,7 +906,12 @@ final class GeometryKernelTests: XCTestCase {
         // per triangle, plus the placement origin.
         let triangleCount = mesh.triangles.count
         XCTAssertEqual(text.components(separatedBy: "CARTESIAN_POINT").count - 1, triangleCount * 3 + 1)
-        XCTAssertEqual(text.components(separatedBy: "POLY_LOOP").count - 1, triangleCount)
+        let loops = text.split(separator: "\n").filter { $0.contains("=POLY_LOOP(") }
+        XCTAssertEqual(loops.count, triangleCount)
+        for (index, loop) in loops.enumerated() {
+            let point = 100 + 6 * index
+            XCTAssertEqual(String(loop), "#\(point + 3)=POLY_LOOP('',(#\(point),#\(point + 1),#\(point + 2)));")
+        }
         XCTAssertEqual(text.components(separatedBy: "FACE_OUTER_BOUND").count - 1, triangleCount)
         XCTAssertEqual(text.components(separatedBy: "=FACE('',(").count - 1, triangleCount)
         XCTAssertEqual(text.components(separatedBy: ",.T.);").count - 1, triangleCount)

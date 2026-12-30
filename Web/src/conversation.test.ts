@@ -22,6 +22,17 @@ it('does not replay stale, unrelated or post-terminal stream updates', async () 
     expect(latest(job, { ...next, projectId: 'other' })).toBe(job)
     const stopped = { ...job, state: 'cancelled' as const }
     expect(latest(stopped, next)).toBe(stopped)
+    const live = { ...job, thinkingSummary: 'Checking clearance' }
+    expect(latest(undefined, live).thinkingSummary).toBe('Checking clearance')
+    expect(latest(live, next).thinkingSummary).toBeUndefined()
+    expect(latest(next, live).thinkingSummary).toBeUndefined()
+    for (const state of ['cancelled', 'completed', 'failed'] as const) {
+      const done = { ...live, sequence: 4, state }
+      expect(latest(undefined, done)).not.toHaveProperty('thinkingSummary')
+      const end = latest(live, done)
+      expect(end).not.toHaveProperty('thinkingSummary')
+      expect(latest(end, { ...live, sequence: 5 })).toBe(end)
+    }
   } finally {
     vi.unstubAllGlobals()
   }
@@ -37,7 +48,12 @@ it('validates transfer bounds and reconstructs only allowed nested fields', () =
     references: [note],
   }
   const extra = { ...note, key: 'discard' }
-  const message = { ...copy.messages[0], provider: 'discard', attachments: [extra] }
+  const message = {
+    ...copy.messages[0],
+    provider: 'discard',
+    thinkingSummary: 'live only',
+    attachments: [extra],
+  }
   expect(portable({ ...copy, references: [extra], messages: [message] })).toEqual(copy)
   expect(() => portable({ ...copy, script: 'é'.repeat(40001) })).toThrow()
   expect(() => portable({ ...copy, messages: Array(2001).fill(message) })).toThrow()

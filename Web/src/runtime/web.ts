@@ -1,5 +1,7 @@
 import { defaults, endpointValid, sameDestination, type Configuration, type Runtime } from './index'
 import { browserProjects } from './projects'
+import { checkVision, providerRequest } from './vision'
+import { normalizeReasoning, reasoningError } from './reasoning'
 
 const storageKey = 'pangrupa.provider.v1'
 const utf8 = new TextEncoder()
@@ -45,6 +47,31 @@ async function decrypt(value: string, password: string): Promise<Secret> {
 export function webRuntime(): Runtime {
   let current: Secret = { config: defaults('openai'), key: '' }
   let unlocked: string | null = null
+  let revision = 0
+  function checkRevision(expected: string | undefined) {
+    if (expected !== String(revision) || vault.state() === 'locked')
+      throw new Error('Settings changed elsewhere. Reopen Settings before continuing.')
+  }
+  function status() {
+    return { ...current.config, revision: String(revision), hasKey: Boolean(current.key) }
+  }
+  function validate(config: Configuration, key: string) {
+    if (config.provider === 'acp') throw new Error('Choose an HTTP provider.')
+    if (
+      !config.model.trim() ||
+      [config.model, config.visionModel].some(
+        (id) => utf8.encode(id).length > 256 || /[\r\n]/.test(id),
+      )
+    )
+      throw new Error('Check the model IDs.')
+    if (
+      key &&
+      [config.model, config.visionModel, config.baseURL].some((field) => field.includes(key))
+    )
+      throw new Error('Keep the API key separate from the address and model names.')
+    const problem = reasoningError(config, false)
+    if (problem) throw new Error(problem)
+  }
   const vault: NonNullable<Runtime['credentials']['vault']> = {
     state() {
       try {
@@ -59,7 +86,11 @@ export function webRuntime(): Runtime {
       try {
         const value = localStorage.getItem(storageKey)
         if (!value) throw new Error()
-        current = await decrypt(value, password)
+        const secret = await decrypt(value, password)
+        if (value !== localStorage.getItem(storageKey)) throw new Error()
+        Object.assign(secret.config, normalizeReasoning(secret.config))
+        current = secret
+        revision++
         unlocked = value
       } catch {
         throw new Error('Incorrect password or damaged settings.')
@@ -69,11 +100,35 @@ export function webRuntime(): Runtime {
       localStorage.removeItem(storageKey)
       unlocked = null
       current = { config: defaults('openai'), key: '' }
+      revision++
     },
   }
   function boundKey(config: Configuration, input?: string) {
+    if (config.revision !== undefined) checkRevision(config.revision)
     if (!endpointValid(config.baseURL)) throw new Error('Use a secure API URL without credentials.')
     return input ?? (sameDestination(config, current.config) ? current.key : '')
+  }
+  async function models(config: Configuration, input?: string, signal?: AbortSignal) {
+    const key = boundKey(config, input)
+    const result = await providerRequest(config, key, '/models', undefined, signal)
+    if (!Array.isArray(result?.data)) throw new Error('Expected a model list from this API.')
+    const ids = new Map<string, string>()
+    function valid(value: unknown): value is string {
+      return (
+        typeof value === 'string' &&
+        value.trim() !== '' &&
+        utf8.encode(value).length <= 256 &&
+        !/[\r\n]/.test(value) &&
+        !(key && value.includes(key))
+      )
+    }
+    for (const row of result.data) {
+      if (!valid(row?.id)) continue
+      const name = row.display_name ?? row.name
+      ids.set(row.id, valid(name) ? name : row.id)
+      if (ids.size >= 1000) break
+    }
+    return Array.from(ids, ([id, name]) => ({ id, name }))
   }
   return {
     storage: 'in this browser',
@@ -81,13 +136,31 @@ export function webRuntime(): Runtime {
     credentials: { session: 'Tab memory until you reload or close this page', vault },
     settings: {
       async read() {
-        return { ...current.config, hasKey: Boolean(current.key) }
+        return status()
+      },
+      // Quick edits are scoped to this unlocked tab. Re-encryption belongs to
+      // Settings, where the user can explicitly supply a password.
+      async select(previous, patch) {
+        checkRevision(previous.revision)
+        const changed = patch.model !== undefined && patch.model !== current.config.model
+        const config = {
+          ...current.config,
+          model: patch.model ?? current.config.model,
+          thinking: patch.thinking ?? (changed ? 'default' : current.config.thinking),
+          effort: patch.effort ?? (changed ? 'default' : current.config.effort),
+        }
+        validate(config, current.key)
+        current = { ...current, config }
+        revision++
+        return status()
       },
       async save(config, key, password) {
+        const expected = String(revision)
         const secret = { config: { ...config }, key: boundKey(config, key) }
+        delete secret.config.revision
+        validate(config, secret.key)
         const ciphertext = password === undefined ? null : await encrypt(secret, password)
-        if (vault.state() === 'locked')
-          throw new Error('Unlock or delete the saved settings first.')
+        checkRevision(expected)
         try {
           if (ciphertext !== null) localStorage.setItem(storageKey, ciphertext)
           else if (unlocked !== null) localStorage.removeItem(storageKey)
@@ -96,32 +169,16 @@ export function webRuntime(): Runtime {
         }
         unlocked = ciphertext
         current = secret
+        revision++
       },
     },
     ai: {
+      models,
       async test(config, input) {
-        const key = boundKey(config, input)
-        const headers = new Headers()
-        if (config.provider === 'anthropic') {
-          headers.set('anthropic-version', '2023-06-01')
-          headers.set('anthropic-dangerous-direct-browser-access', 'true')
-          if (key) headers.set('x-api-key', key)
-        } else if (key) headers.set('Authorization', `Bearer ${key}`)
-        const response = await fetch(config.baseURL.replace(/\/+$/, '') + '/models', {
-          headers,
-          signal: AbortSignal.timeout(15000),
-          credentials: 'omit',
-          redirect: 'error',
-          cache: 'no-store',
-          referrerPolicy: 'no-referrer',
-        }).catch(() => {
-          throw new Error(
-            'Connection blocked or unreachable. Check the API URL and browser permissions, or use Local.',
-          )
-        })
-        if (!response.ok) throw new Error(`Provider returned HTTP ${response.status}.`)
-        const result = await response.json().catch(() => null)
-        if (!Array.isArray(result?.data)) throw new Error('Expected a model list from this API.')
+        return { models: (await models(config, input)).map((model) => model.id), vision: 'unknown' }
+      },
+      async vision(config, check, input) {
+        return checkVision(config, boundKey(config, input), check)
       },
     },
   }

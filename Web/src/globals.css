@@ -58,6 +58,9 @@
   --clay-foreground: #493628;
   --viewport-grid: #4936280e;
   --viewport-material: #e5c7b0;
+  --viewport-hidden: #fbfbfb;
+  --viewport-mono: #f2f2f0;
+  --viewport-reverse: #738aab;
   --viewport-selection: #d89962;
   --viewport-edge: #493628;
   --viewport-shadow: #49362842;
@@ -68,9 +71,9 @@
   --glass-light: #fff;
   --glass-low: #bda59077;
   --glass-glint: #fff9;
-  --glass-shadow: #4936281c;
+  --glass-shadow: #49362812;
   --glass-selection: #4936281e;
-  --glass-pane: #f5f1efa8;
+  --glass-pane: #f6f5f4bd;
   --glass-bar: #fffdfd88;
   --glass-pill: #fff9;
   --glass-float: #f8f6f5c9;
@@ -111,13 +114,15 @@
   --overlay: #120d0a60;
   --viewport-grid: #d6c0b30e;
   --viewport-edge: #e4e0e1;
+  --viewport-hidden: #443b35;
+  --viewport-mono: #e0e0de;
   --viewport-shadow: #000;
   --glass-light: #ffffff61;
   --glass-low: #e6c8b443;
   --glass-glint: #ffffff19;
-  --glass-shadow: #0005;
+  --glass-shadow: #0003;
   --glass-selection: #ffffff29;
-  --glass-pane: #272525b8;
+  --glass-pane: #272727c4;
   --glass-bar: #1a1818af;
   --glass-pill: #353130ac;
   --glass-float: #292625d4;
@@ -127,7 +132,7 @@
   --glass-inner: inset 0 1px 1px var(--glass-light), inset 0 -1px 1px var(--glass-low);
   --glass-lift:
     var(--glass-inner), inset 1px 0 1px var(--border), inset -1px 0 1px var(--border),
-    0 2px 4px var(--glass-shadow), 0 5px 16px var(--glass-shadow);
+    0 1px 3px var(--glass-shadow), 0 3px 10px var(--glass-shadow);
 }
 @theme inline {
   --color-selection: var(--sidebar-accent);
@@ -204,7 +209,7 @@
   }
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--ring) transparent;
+    scrollbar-color: color-mix(in srgb, var(--muted-foreground) 35%, transparent) transparent;
   }
   button:not(:disabled),
   summary,
@@ -230,6 +235,17 @@
   }
 }
 @layer components {
+  /* Focus belongs to the writing surface, not to its toolbar siblings. */
+  .composer:has(> textarea:focus) {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+    & > textarea:focus {
+      outline: none;
+    }
+    @media (forced-colors: active) {
+      outline-color: Highlight;
+    }
+  }
   .action {
     @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 min-h-9 text-ui font-semibold bg-panel text-ink border border-line enabled:hover:bg-clay/20;
   }
@@ -250,18 +266,17 @@
     --top-extension: var(--spacing-header);
   }
   @media (width >= 51.25rem) {
-    .workspace:has(> .pane:not(.inspector, [inert])) {
-      --left-extension: var(--spacing-sidebar);
+    .workspace:has(.pane:not(.inspector, [inert])) {
+      --left-extension: var(--sidebar-width, var(--spacing-sidebar));
     }
-  }
-  @media (51.25rem <= width < 68.75rem) {
-    .workspace:has(> .inspector:not([inert])) {
-      --left-extension: var(--spacing-sidebar);
+    .workspace:has(.inspector:not([inert])) {
+      --right-extension: var(--inspector-width, var(--spacing-inspector));
     }
-  }
-  @media (width >= 68.75rem) {
-    .workspace:has(> .inspector:not([inert])) {
-      --right-extension: var(--spacing-inspector);
+    .pane[inert] {
+      width: var(--sidebar-width, var(--spacing-sidebar));
+    }
+    .inspector[inert] {
+      width: var(--inspector-width, var(--spacing-inspector));
     }
   }
   .pane {
@@ -277,14 +292,17 @@
     left: 0;
     pointer-events: none;
   }
-  @media (width >= 68.75rem) {
-    .inspector {
-      --offset: 12px;
-    }
-    .inspector[inert] {
-      left: auto;
-      right: 0;
-    }
+  .inspector {
+    --offset: 12px;
+  }
+  .inspector[inert] {
+    left: auto;
+    right: 0;
+  }
+  .chevron,
+  button[aria-expanded] > svg.group-aria-expanded\:rotate-90 {
+    @apply size-4 shrink-0;
+    stroke-width: 2;
   }
   .model-header {
     @apply relative z-10;
@@ -301,7 +319,7 @@
   .glass-search {
     box-shadow:
       var(--glass-inner),
-      0 1px 5px var(--glass-shadow);
+      0 1px 3px var(--glass-shadow);
   }
   .sheet,
   .glass-menu {
@@ -426,6 +444,31 @@
       & .switch-thumb {
         transition: translate var(--glass-travel) var(--glass-ease);
       }
+    }
+  }
+  /* Paint only the compact text, never the pane or the expanded transcript. */
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) {
+    @supports (background-clip: text) {
+      .activity-sheen {
+        background-image: linear-gradient(
+          105deg,
+          var(--muted-foreground) 34%,
+          var(--foreground) 50%,
+          var(--muted-foreground) 66%
+        );
+        background-size: 260% 100%;
+        background-clip: text;
+        color: transparent;
+        animation: activity-sheen 2.2s linear infinite;
+      }
+    }
+  }
+  @keyframes activity-sheen {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: 0 0;
     }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {

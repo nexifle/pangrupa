@@ -1,9 +1,8 @@
 // Pangrupa — glTF 2.0 binary (GLB) export.
 //
-// Units: millimetres (mm). World frame: right-handed, Z-up. The GLB carries no
-// node transform, so positions are written exactly as stored in the mesh
-// (millimetres, Z-up) — the viewer/BFF layer is responsible for any
-// Y-up conversion.
+// Positions are always stored in millimetres (mm), right-handed, Z-up.
+// By default the viewer supplies the world transform. Standalone downloads
+// can opt in to a glTF node that maps the mesh to metres, Y-up.
 
 import Foundation
 
@@ -30,6 +29,12 @@ public enum GLBExport {
     /// so the same mesh always produces byte-identical output. An empty mesh
     /// produces a valid GLB with zero-count accessors.
     public static func data(_ mesh: Mesh) -> Data {
+        data(mesh, applyGLTFWorldTransform: false)
+    }
+
+    /// The Local download path targets standard glTF readers, which use metres
+    /// and a Y-up scene. Keep raw vertices and accessor bounds in model space.
+    public static func data(_ mesh: Mesh, applyGLTFWorldTransform: Bool) -> Data {
         let triangles = mesh.triangles
         let count = triangles.count
         let vertexCount = count * 3
@@ -84,7 +89,12 @@ public enum GLBExport {
         json += "\"asset\":{\"version\":\"2.0\"},"
         json += "\"scene\":0,"
         json += "\"scenes\":[{\"nodes\":[0]}],"
-        json += "\"nodes\":[{\"mesh\":0}],"
+        if applyGLTFWorldTransform {
+            // Column-major matrix: (x, y, z) mm → (x, z, -y) m, preserving winding.
+            json += "\"nodes\":[{\"mesh\":0,\"matrix\":[0.001,0,0,0,0,0,-0.001,0,0,0.001,0,0,0,0,0,1]}],"
+        } else {
+            json += "\"nodes\":[{\"mesh\":0}],"
+        }
         json += "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":1},\"indices\":0}]}],"
         json += "\"accessors\":["
         json += "{\"bufferView\":0,\"componentType\":5125,\"count\":\(vertexCount),"

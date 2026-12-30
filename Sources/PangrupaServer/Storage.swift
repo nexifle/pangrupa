@@ -15,13 +15,20 @@ struct Failure: Codable, Error, Equatable {
     static let storage = Failure("storage", "Could not read or write local project data.")
 }
 
-/// This directory belongs only to the local web server. Never open the legacy journal.
-/// All file operations are relative to the locked directory descriptor, with no symlink traversal.
+/// The lock inode must be stable across atomic project renames. Never unlink while in use.
+final class FileLease: Sendable {
+    private let fd: Int32
+    init(_ fd: Int32) { self.fd = fd }
+    deinit { close(fd) }
+}
+
+/// One server per workspace. CLI clients bypass only the server election lock;
+/// both writers must acquire an exclusive per-project lease before reading for update.
 final class Vault: Sendable {
     let directory: URL
     private let fd: Int32
 
-    init(_ directory: URL, create: Bool = true) throws {
+    init(_ directory: URL, create: Bool = true, client: Bool = false) throws {
         self.directory = directory.standardizedFileURL
         if create {
             try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true,
@@ -31,7 +38,7 @@ final class Vault: Sendable {
         guard file >= 0 else { throw Failure.storage }
         var info = stat()
         guard fstat(file, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o022 == 0,
-              flock(file, LOCK_EX | LOCK_NB) == 0 else {
+              client || flock(file, LOCK_EX | LOCK_NB) == 0 else {
             close(file)
             throw Failure("locked", "Use a private, writable data directory not in use by another server.")
         }
@@ -40,6 +47,20 @@ final class Vault: Sendable {
 
     deinit { close(fd) }
 
+    func acquire(_ key: String) throws -> FileLease {
+        guard key == "settings" || key == "create" || UUID(uuidString: key)?.uuidString.lowercased() == key else {
+            throw Failure.invalid
+        }
+        let lock = openat(fd, ".\(key).lock", O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
+        guard lock >= 0 else { throw Failure.storage }
+        var info = stat()
+        guard fstat(lock, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(),
+              info.st_nlink == 1, flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+            close(lock)
+            throw Failure("conflict", "Another operation is updating this item. Reopen it and try again.")
+        }
+        return FileLease(lock)
+    }
     func projectNames() throws -> [String] {
         let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         return names.filter { $0.hasSuffix(".json") && UUID(uuidString: String($0.dropLast(5))) != nil }
@@ -58,7 +79,8 @@ final class Vault: Sendable {
         guard file >= 0 else { throw Failure.storage }
         let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
         var info = stat()
-        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+        // Concurrent atomic replacement may already have unlinked this valid snapshot.
+        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink <= 1,
               info.st_size <= limit else { throw Failure.storage }
         let bytes = try handle.read(upToCount: Int(info.st_size) + 1) ?? Data()
         guard bytes.count == info.st_size else { throw Failure.storage }
@@ -98,6 +120,7 @@ struct Save: Decodable {
 
 actor Projects {
     let vault: Vault
+    var stopping = false
     var active: [String: ActiveTurn] = [:] // keyed by project; all edits and admissions on this actor
     init(_ vault: Vault) { self.vault = vault }
 
@@ -120,6 +143,9 @@ actor Projects {
     }
 
     func save(_ input: Save, importing portable: Portable? = nil) throws -> Project {
+        guard !stopping else { throw Failure("busy", "The server is quitting.") }
+        let lease = try vault.acquire(input.id ?? "create")
+        defer { withExtendedLifetime(lease) {} }
         let name = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...128).contains(name.count), name.utf8.count <= 512, input.script.utf8.count <= 80_000,
               input.schemaVersion == nil || input.schemaVersion == 1 else { throw Failure.invalid }
@@ -139,7 +165,9 @@ actor Projects {
         }
         let project = Project(schemaVersion: 1, id: id, name: name, script: input.script, updatedAt: now)
         let document = Document(project: project, messages: prior?.messages ?? portable?.messages ?? [],
-                                references: prior?.references ?? portable?.references ?? [], job: prior?.job)
+                                references: prior?.references ?? portable?.references ?? [], job: prior?.job,
+                                localModel: prior?.project.script == project.script ? prior?.localModel : nil,
+                                createdAt: prior?.createdAt ?? prior?.project.updatedAt ?? now)
         try vault.write(document, to: id + ".json")
         return project
     }

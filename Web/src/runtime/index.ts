@@ -4,6 +4,17 @@ export interface Model {
   min: Point3
   max: Point3
   volume: number
+  builtAt: number
+  buildDurationMS: number
+  guides?: import('../viewport/guides').Guide[]
+  printability: {
+    isWatertight: boolean
+    components: number
+    overhangFraction: number
+    overhangAreaMM2: number
+    baseContactAreaMM2: number
+    restsOnBuildPlate: boolean
+  }
   triangleCount: number
   parts: { id: string; name: string; firstTriangle: number; triangleCount: number }[]
 }
@@ -32,6 +43,10 @@ export interface Message {
   role: 'assistant' | 'user'
   text: string
   attachments?: Attachment[]
+  buildMs?: number
+  repaired?: boolean
+  error?: string
+  errorDetail?: string
 }
 export interface Turn {
   projectId: string
@@ -39,10 +54,17 @@ export interface Turn {
   message: string
   attachments?: Attachment[]
 }
+export interface Direction {
+  id: string
+  message: string
+}
 export interface Job extends Turn {
+  directions?: Direction[]
   sequence: number
   state: 'running' | 'completed' | 'failed' | 'cancelled'
   reply: string
+  /** Public provider summary for this live snapshot only. Never part of a message or archive. */
+  thinkingSummary?: string
   error?: string
   phase?: string
   recorded?: boolean
@@ -57,8 +79,9 @@ export interface Archive extends Pick<Project, 'name' | 'schemaVersion' | 'scrip
   references: Attachment[]
 }
 export interface Jobs {
-  start(turn: Turn & { updatedAt: number }): Promise<Job>
+  start(turn: Turn & { updatedAt: number; providerRevision?: string }): Promise<Job>
   status(jobId: string): Promise<Job>
+  steer(jobId: string, direction: Direction): Promise<Job>
   cancel(jobId: string): Promise<Job>
   watch(listener: (job: Job) => void): () => void
 }
@@ -70,8 +93,9 @@ export interface ProjectService {
   export(id: string): Promise<Archive>
   import(archive: Archive): Promise<Project>
 }
+export type ModelFormat = 'stl' | '3mf' | 'step' | 'glb'
 export interface FileService {
-  stl(modelId: string): Promise<Blob>
+  export(modelId: string, format: ModelFormat): Promise<Blob>
 }
 export const providers = {
   openai: { name: 'OpenAI', baseURL: 'https://api.openai.com/v1', model: 'gpt-4.1' },
@@ -83,30 +107,62 @@ export const providers = {
   },
 }
 export type Provider = keyof typeof providers
-export interface Configuration {
+export const defaultLimits = {
+  maxTokens: 32768,
+  timeoutSeconds: 600,
+  repairMaxRounds: 3,
+  turnBudgetSeconds: 900,
+  maxSTLMB: 20,
+}
+export type Limits = typeof defaultLimits
+export type Capability = 'supported' | 'unsupported' | 'unknown'
+export type VisionCheck = { kind: 'metadata' } | { kind: 'probe'; consent: true }
+export interface Reasoning {
+  thinking: 'default' | 'on' | 'off'
+  effort: 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+}
+export const defaultReasoning: Reasoning = { thinking: 'default', effort: 'default' }
+export interface Configuration extends Partial<Reasoning> {
   provider: Provider | 'acp'
   acpAgentID?: string
+  acpModelID?: string
   remember?: boolean
   confirmDestination?: boolean
   baseURL: string
   model: string
   visionModel: string
+  limits?: Limits
+  revision?: string
+  useGPU?: boolean
 }
 export function defaults(provider: Provider): Configuration {
   const { baseURL, model } = providers[provider]
-  return { provider, baseURL, model, visionModel: '' }
+  return {
+    provider,
+    baseURL,
+    model,
+    visionModel: '',
+    limits: { ...defaultLimits },
+    ...defaultReasoning,
+  }
 }
 export interface Status extends Configuration {
   hasKey: boolean
-  profiles?: { id: string; name: string }[]
+  configPath?: string
+  dataPath?: string
+  profiles?: { id: string; name: string; agy?: boolean; model?: string }[]
   storage?: 'none' | 'secure' | 'session' | 'environment'
   secureAvailable?: boolean
   migrationPending?: boolean
 }
+export type ModelSelection = Partial<
+  Pick<Configuration, 'model' | 'acpModelID' | 'thinking' | 'effort'>
+>
 // Undefined keeps an existing key only for the same destination. Empty string removes it.
 export interface SettingsService {
   read(): Promise<Status>
   save(config: Configuration, apiKey?: string, password?: string): Promise<void>
+  select(status: Status, patch: ModelSelection): Promise<Status>
   migrate?(): Promise<void>
 }
 export interface CredentialService {
@@ -117,7 +173,13 @@ export interface CredentialService {
     remove(): void
   }
 }
+export interface ModelOption {
+  id: string
+  name: string
+}
 export interface AIService {
+  models(config: Configuration, apiKey?: string, signal?: AbortSignal): Promise<ModelOption[]>
+  vision(config: Configuration, check: VisionCheck, apiKey?: string): Promise<Capability>
   test(
     config: Configuration,
     apiKey?: string,
@@ -125,6 +187,7 @@ export interface AIService {
   jobs?: Jobs
 }
 export interface Runtime {
+  quit?(): Promise<void>
   projects: ProjectService
   storage: string
   cad?: CADService

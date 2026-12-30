@@ -9,6 +9,63 @@ private final class TextSink: @unchecked Sendable {
 }
 
 final class StreamingTests: XCTestCase {
+    func testSummaryStillRedactsAfterFirstEightKiB() {
+        let sink = TextSink()
+        var summary = PublicSummary(secret: "key", emit: { sink.append($0) })
+        summary.append(String(repeating: "key🙂", count: 2000))
+        summary.append("latest ke")
+        summary.append("y end")
+        summary.finish()
+        XCTAssertTrue(sink.value.hasSuffix("latest [redacted] end"))
+        XCTAssertFalse(sink.value.contains("key"))
+        XCTAssertFalse(sink.value.contains("�"))
+    }
+    func testSummaryLaneUsesOnlyPublicResponsesDeltas() throws {
+        let summary = TextSink(), answer = TextSink()
+        var stream = ModelStream(shape: .openAIResponses, secret: "sample-key", onSummary: { summary.append($0) }) {
+            answer.append($0)
+        }
+        func event(_ type: String, _ text: String) throws {
+            let data = "data: {\"type\":\"\(type)\",\"delta\":\"\(text)\"}\r\n\r\n"
+            for byte in data.utf8 { try stream.receive(Data([byte])) }
+        }
+        let visible = "response.reasoning_summary_text.delta"
+        try event("response.reasoning_text.delta", "private")
+        try event("response.reasoning_summary_text.done", "duplicate")
+        try event(visible, "Checking fit 🙂 sam")
+        XCTAssertEqual(summary.value, "Checking fit 🙂 ")
+        for text in ["ple", "-key. D", "aT", "a:image/png;", "base64,private"] { try event(visible, text) }
+        XCTAssertEqual(summary.value, "Checking fit 🙂 [redacted]. [redacted]")
+        XCTAssertEqual(answer.value, "")
+        try event("response.output_text.delta", "box")
+        try event(visible, "too late")
+        try event("response.completed", "")
+        let result = try stream.finish()
+        XCTAssertEqual(result.reasoning, "")
+        XCTAssertEqual(result.reply, "box")
+        XCTAssertEqual(answer.value, "box")
+        XCTAssertFalse(summary.value.contains("too late"))
+    }
+
+    func testSummaryOptionOnlyOnExplicitResponsesReasoning() async throws {
+        for (provider, thinking, effort, include) in [("openai-responses", "default", "default", false),
+              ("openai-responses", "off", "default", false), ("openai-responses", "on", "default", true),
+              ("openai-responses", "default", "high", true), ("openai", "on", "high", false),
+              ("anthropic", "on", "high", false)] {
+            let config = LLMSettings(provider: provider, apiKey: "test-key", textModel: "example", thinking: thinking, effort: effort)
+            let transport = FakeLLMTransport([.failure(LLMError("interrupted"))])
+            let client = LLMClient(settings: { AppSettings(llm: config) }, transport: transport,
+                                   onDelta: { _ in XCTFail() }, onSummary: { _ in XCTFail() })
+            _ = await client.generate(message: "cube", vision: false)
+            XCTAssertEqual(transport.body(0)?["reasoning"]?["summary"]?.stringValue, include ? "auto" : nil)
+            var stream = try XCTUnwrap(transport.request(0)?.stream)
+            for event in [#"{"choices":[{"delta":{"reasoning_content":"private"}}]}"#,
+                          #"{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"private"}}"#,
+                          #"{"type":"content_block_delta","delta":{"type":"signature_delta","signature":"private"}}"#] {
+                try stream.receive(Data("data: \(event)\n\n".utf8))
+            }
+        }
+    }
     func testAllShapesSplitAtEveryByte() throws {
         let events: [(LLMClient.ProviderShape, String, String)] = [
             (.openAI, #"{"choices":[{"delta":{"content":"é🙂"}}]}"#, "[DONE]"),
@@ -80,6 +137,8 @@ final class StreamingTests: XCTestCase {
         echo '{"jsonrpc":"2.0","id":44,"method":"session/request_permission","params":{}}'
         read -r denied
         case "$denied" in *cancelled*) :;; *) exit 5;; esac
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"private"}}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"plan","entries":[{"content":"later","status":"pending"},{"content":"Checking fit","status":"in_progress"}]}}}'
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}'
         echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
         read -r cancel
@@ -104,12 +163,15 @@ final class StreamingTests: XCTestCase {
         for mode in ["agy", "generic", "die"] {
             let settings = try fixture(root, mode: mode)
             let sink = TextSink()
-            let provider = ACPProvider(transport: ProcessACPTransport(), scratchRoot: root, onDelta: { sink.append($0) })
+            let summary = TextSink()
+            let provider = ACPProvider(transport: ProcessACPTransport(), scratchRoot: root, onDelta: { sink.append($0) },
+                                       onSummary: { summary.append($0) })
             let result = await provider.generate(message: "box", settings: settings)
             if mode == "die" { XCTAssertThrowsError(try result.get()) }
             else {
                 XCTAssertEqual(try result.get().reply, "ok")
                 XCTAssertEqual(sink.value, "ok")
+                XCTAssertEqual(summary.value, "Checking fit")
             }
         }
     }

@@ -16,54 +16,114 @@ struct ProviderConfig: Codable, Equatable, Sendable {
         acpAgentID = settings.acpAgentId
     }
 
-    func modelsURL() throws -> URL {
+    func modelsURL(discovery: Bool = false) throws -> URL {
         guard ["openai", "openai-responses", "anthropic"].contains(provider),
-              (1...256).contains(model.utf8.count), visionModel.utf8.count <= 256,
-              !model.contains(where: \.isNewline), !visionModel.contains(where: \.isNewline),
-              baseURL.utf8.count <= 2048, !baseURL.contains("\\"), !baseURL.contains("%"),
-              baseURL.utf8.allSatisfy({ (33...126).contains($0) }),
-              let parts = URLComponents(string: baseURL), let host = parts.host, !host.isEmpty,
-              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
-              !parts.path.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }),
-              parts.scheme == "https" || (parts.scheme == "http" && ["127.0.0.1", "[::1]", "localhost"].contains(host)),
-              let url = parts.url else { throw Failure("provider", "Use an HTTPS API base URL without credentials or queries.") }
-        return provider == "anthropic" && !url.path.hasSuffix("/v1")
-            ? url.appendingPathComponent("v1/models") : url.appendingPathComponent("models")
+              model.utf8.count <= 256, visionModel.utf8.count <= 256,
+              discovery || !model.trimmingCharacters(in: .whitespaces).isEmpty,
+              discovery || visionModel.isEmpty || !visionModel.trimmingCharacters(in: .whitespaces).isEmpty,
+              !model.contains(where: \.isNewline), !visionModel.contains(where: \.isNewline) else {
+            throw Failure("provider", "Choose valid model IDs.")
+        }
+        do { return try ModelDiscovery.modelsURL(provider: provider, baseURL: baseURL) }
+        catch { throw Failure("provider", error.localizedDescription) }
     }
 }
 
+/// Optional on input for clients predating the limits editor. A submitted group
+/// must be complete; validate before touching credentials or starting a request.
+struct ProviderLimits: Codable, Equatable, Sendable {
+    let maxTokens, repairMaxRounds: Int
+    let timeoutSeconds, turnBudgetSeconds, maxSTLMB: Double
+
+    init(_ settings: AppSettings) {
+        maxTokens = settings.llm.maxTokens
+        timeoutSeconds = settings.llm.timeoutSeconds
+        repairMaxRounds = settings.llm.repairMaxRounds
+        turnBudgetSeconds = settings.turnBudgetSeconds
+        maxSTLMB = settings.maxSTLMB
+    }
+
+    func apply(to settings: inout AppSettings) throws {
+        guard (256...65536).contains(maxTokens), (0...6).contains(repairMaxRounds),
+              (1...1800).contains(timeoutSeconds), (1...3600).contains(turnBudgetSeconds),
+              (1...200).contains(maxSTLMB) else {
+            throw Failure("limits", "Check token, timeout, repair, turn and STL limits.")
+        }
+        settings.llm.maxTokens = maxTokens
+        settings.llm.timeoutSeconds = timeoutSeconds
+        settings.llm.repairMaxRounds = repairMaxRounds
+        settings.turnBudgetSeconds = turnBudgetSeconds
+        settings.maxSTLMB = maxSTLMB
+    }
+}
 struct ProviderInput: Decodable, Sendable {
     let config: ProviderConfig
     let apiKey: String?
+    let acpModelID: String?
     let remember: Bool?
     let confirmDestination: Bool
-    private enum CodingKeys: String, CodingKey { case apiKey, remember, confirmDestination }
+    let limits: ProviderLimits?
+    let consent: Bool
+    let revision: UUID?
+    let useGPU: Bool?
+    let thinking, effort: String?
+    private enum CodingKeys: String, CodingKey {
+        case apiKey, acpModelID, remember, confirmDestination, limits, consent, revision, useGPU, thinking, effort
+    }
     init(from decoder: Decoder) throws {
         config = try ProviderConfig(from: decoder)
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         apiKey = try fields.decodeIfPresent(String.self, forKey: .apiKey)
+        acpModelID = try fields.decodeIfPresent(String.self, forKey: .acpModelID)
         remember = try fields.decodeIfPresent(Bool.self, forKey: .remember)
         confirmDestination = try fields.decodeIfPresent(Bool.self, forKey: .confirmDestination) ?? false
+        limits = try fields.decodeIfPresent(ProviderLimits.self, forKey: .limits)
+        consent = try fields.decodeIfPresent(Bool.self, forKey: .consent) ?? false
+        revision = try fields.decodeIfPresent(UUID.self, forKey: .revision)
+        useGPU = try fields.decodeIfPresent(Bool.self, forKey: .useGPU)
+        thinking = try fields.decodeIfPresent(String.self, forKey: .thinking)
+        effort = try fields.decodeIfPresent(String.self, forKey: .effort)
     }
 }
 
+/// Composer edits cannot change the destination, credentials or active profile.
+struct ProviderSelection: Decodable, Sendable {
+    let revision: UUID
+    let model, acpModelID, thinking, effort: String?
+}
 struct MigrationInput: Decodable { let consent: Bool }
-struct Profile: Encodable { let id, name: String }
+struct Profile: Encodable { let id, name, model: String; let agy: Bool }
 struct ProviderStatus: Encodable {
     let config: ProviderConfig
     let profiles: [Profile]
     let storage: String
     let secureAvailable, migrationPending: Bool
     var hasKey: Bool { storage != "none" }
-    private enum CodingKeys: String, CodingKey { case hasKey, profiles, storage, secureAvailable, migrationPending }
+    let limits: ProviderLimits
+    let configPath, dataPath: String
+    let revision: UUID
+    let useGPU: Bool
+    let thinking, effort: String
+    private enum CodingKeys: String, CodingKey {
+        case hasKey, acpModelID, profiles, storage, secureAvailable, migrationPending, limits, configPath, dataPath, revision, useGPU
+        case thinking, effort
+    }
     func encode(to encoder: Encoder) throws {
         try config.encode(to: encoder)
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(hasKey, forKey: .hasKey)
         try fields.encode(profiles, forKey: .profiles)
+        try fields.encodeIfPresent(profiles.first { $0.id == config.acpAgentID }?.model, forKey: .acpModelID)
         try fields.encode(storage, forKey: .storage)
         try fields.encode(secureAvailable, forKey: .secureAvailable)
         try fields.encode(migrationPending, forKey: .migrationPending)
+        try fields.encode(limits, forKey: .limits)
+        try fields.encode(configPath, forKey: .configPath)
+        try fields.encode(dataPath, forKey: .dataPath)
+        try fields.encode(revision, forKey: .revision)
+        try fields.encode(useGPU, forKey: .useGPU)
+        try fields.encode(thinking, forKey: .thinking)
+        try fields.encode(effort, forKey: .effort)
     }
 }
 struct ProviderTest: Encodable {
@@ -85,10 +145,38 @@ actor Providers {
     private var settings: AppSettings
     private var sessionOnly = false
     private var checking = false
+    private let vault: Vault
+    private var revision = UUID()
+    private var version: DiskVersion?
+
+    private struct DiskVersion: Equatable {
+        let inode: UInt64
+        let modified: Date
+        init?(_ url: URL) {
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let number = attrs[.systemFileNumber] as? NSNumber,
+                  let date = attrs[.modificationDate] as? Date else { return nil }
+            inode = number.uint64Value
+            modified = date
+        }
+    }
+
+    // Native CLI writes atomically replace settings.json. Do not reuse a stale
+    // in-memory key or let an older browser draft overwrite that update.
+    private func refresh() {
+        let disk = DiskVersion(store.url)
+        guard disk != version else { return }
+        version = disk
+        revision = UUID()
+        settings = store.load()
+        sessionOnly = false
+    }
 
     init(_ vault: Vault, store: SettingsStore? = nil) throws {
         let source = store ?? SettingsStore(url: vault.directory.appendingPathComponent("settings.json"))
         self.store = source
+        self.vault = vault
+        version = DiskVersion(source.url)
         scratch = vault.directory.appendingPathComponent("acp", isDirectory: true)
         var loaded = source.load()
         // Preserve the previous Local provider configuration on first use.
@@ -104,29 +192,62 @@ actor Providers {
     }
 
     func status() -> ProviderStatus {
+        refresh()
         let storage: String
         if settings.llm.provider == "acp" || store.resolveAPIKey(settings) == nil { storage = "none" }
         else if settings.llm.apiKey == nil { storage = "environment" }
         else { storage = sessionOnly ? "session" : "secure" }
         var config = ProviderConfig(settings.llm)
         if config.provider != "acp", (try? config.modelsURL()) == nil { config = ProviderConfig(LLMSettings()) }
-        let profiles = settings.llm.acpAgents.map { Profile(id: $0.id, name: $0.name.isEmpty ? $0.id : $0.name) }
+        let profiles = settings.llm.acpAgents.map {
+            Profile(id: $0.id, name: $0.name.isEmpty ? $0.id : $0.name, model: $0.model, agy: $0.isAgy)
+        }
         return ProviderStatus(config: config, profiles: profiles, storage: storage,
-                              secureAvailable: store.secureAvailable, migrationPending: store.migrationPending)
+                              secureAvailable: store.secureAvailable, migrationPending: store.migrationPending,
+                              limits: ProviderLimits(settings), configPath: store.url.path,
+                              dataPath: vault.directory.path, revision: revision, useGPU: settings.useGPU,
+                              thinking: settings.llm.thinking, effort: settings.llm.effort)
     }
 
-    private func candidate(_ input: ProviderInput) throws -> AppSettings {
+    private func checkRevision(_ expected: UUID?) throws {
+        refresh()
+        if let expected, expected != revision {
+            throw Failure("conflict", "Settings changed elsewhere. Reopen Settings before continuing.")
+        }
+    }
+
+    private func applyReasoning(_ thinking: String?, _ effort: String?, to next: inout LLMSettings) throws {
+        // Older clients omit both fields. Never carry a previous choice to
+        // another model, endpoint or local agent just because it was omitted.
+        let old = settings.llm
+        let same = next.provider == "acp"
+            ? old.provider == "acp" && next.acpAgentId == old.acpAgentId && next.selectedACPAgent?.model == old.selectedACPAgent?.model
+            : next.destination == old.destination && next.textModel == old.textModel
+        next.thinking = thinking ?? (same ? old.thinking : "default")
+        next.effort = effort ?? (same && next.thinking != "off" ? old.effort : "default")
+        if let error = next.reasoningValidationError { throw Failure("provider", error) }
+    }
+
+    private func candidate(_ input: ProviderInput, discovery: Bool = false) throws -> AppSettings {
+        try checkRevision(input.revision)
         let config = input.config
         var next = settings
+        try input.limits?.apply(to: &next)
+        if let useGPU = input.useGPU { next.useGPU = useGPU }
         if config.provider == "acp" {
             guard let id = config.acpAgentID, !id.isEmpty,
-                  next.llm.acpAgents.contains(where: { $0.id == id && !$0.command.isEmpty }),
+                  let index = next.llm.acpAgents.firstIndex(where: { $0.id == id && !$0.command.isEmpty }),
                   (input.apiKey ?? "").isEmpty else { throw Failure("provider", "Choose a configured ACP profile.") }
             next.llm.provider = "acp"
             next.llm.acpAgentId = id
+            if let model = input.acpModelID, !discovery, next.llm.acpAgents[index].isAgy {
+                guard model.isEmpty || AgyDiscovery.validID(model) else { throw Failure("provider", "Choose a valid agy model.") }
+                next.llm.acpAgents[index].model = model
+            }
+            if !discovery { try applyReasoning(input.thinking, input.effort, to: &next.llm) }
             return next
         }
-        _ = try config.modelsURL()
+        _ = try config.modelsURL(discovery: discovery)
         next.llm.provider = config.provider
         next.llm.baseURL = config.baseURL
         let same = next.llm.destination == settings.llm.destination
@@ -136,6 +257,7 @@ actor Providers {
         next.llm.textModel = config.model
         next.llm.visionModel = config.visionModel
         next.llm.separateVisionModel = !config.visionModel.isEmpty
+        if !discovery { try applyReasoning(input.thinking, input.effort, to: &next.llm) }
         let key = input.apiKey ?? (same ? settings.llm.apiKey : nil) ?? ""
         guard key.utf8.count <= 8192, key.utf8.allSatisfy({ (33...126).contains($0) }) else {
             throw Failure("provider", "Invalid API key format.")
@@ -148,6 +270,8 @@ actor Providers {
     }
 
     func save(_ input: ProviderInput) throws -> ProviderStatus {
+        let lease = try vault.acquire("settings")
+        defer { withExtendedLifetime(lease) {} }
         let next = try candidate(input)
         let keepSecure = input.remember ?? (input.apiKey == nil && !sessionOnly)
         if store.migrationPending {
@@ -158,30 +282,70 @@ actor Providers {
             } catch { throw Failure("storage", "Could not save settings. Unlock secure storage or choose session only.") }
         }
         settings = next
+        version = DiskVersion(store.url)
+        revision = UUID()
         sessionOnly = !keepSecure || store.migrationPending
         return status()
     }
 
+    func select(_ input: ProviderSelection) throws -> ProviderStatus {
+        let lease = try vault.acquire("settings")
+        defer { withExtendedLifetime(lease) {} }
+        try checkRevision(input.revision)
+        guard input.model != nil || input.acpModelID != nil || input.thinking != nil || input.effort != nil else {
+            throw Failure.invalid
+        }
+        var next = settings
+        if next.llm.provider == "acp" {
+            guard input.model == nil,
+                  let index = next.llm.acpAgents.firstIndex(where: { $0.id == next.llm.acpAgentId && !$0.command.isEmpty })
+            else { throw Failure.invalid }
+            if let model = input.acpModelID {
+                guard next.llm.acpAgents[index].isAgy, model.isEmpty || AgyDiscovery.validID(model) else {
+                    throw Failure("provider", "Choose a valid agy model.")
+                }
+                next.llm.acpAgents[index].model = model
+            }
+        } else {
+            guard input.acpModelID == nil else { throw Failure.invalid }
+            if let model = input.model {
+                guard model.rangeOfCharacter(from: .controlCharacters) == nil,
+                      !(store.resolveAPIKey(next).map(model.contains) ?? false) else { throw Failure.invalid }
+                next.llm.textModel = model
+            }
+            _ = try ProviderConfig(next.llm).modelsURL()
+        }
+        try applyReasoning(input.thinking, input.effort, to: &next.llm)
+        if !store.migrationPending {
+            // With the destination unchanged, an absent key preserves the
+            // secure account without writing a new one or persisting a session key.
+            var disk = next
+            disk.llm.apiKey = nil
+            do { try store.save(disk, pinEnvironment: true) }
+            catch { throw Failure("storage", "Could not save the model selection.") }
+        }
+        settings = next
+        version = DiskVersion(store.url)
+        revision = UUID()
+        return status()
+    }
     func migrate(_ input: MigrationInput) throws -> ProviderStatus {
+        let lease = try vault.acquire("settings")
+        defer { withExtendedLifetime(lease) {} }
         guard input.consent, store.migrationPending else { return status() }
         do { try store.migrate(consent: true) }
         catch { throw Failure("migration", "Secure storage could not be verified. Original settings unchanged.") }
-        settings = store.load()
-        sessionOnly = false
         return status()
     }
 
     func request(_ input: ProviderInput) throws -> URLRequest {
-        let next = try candidate(input)
-        var request = URLRequest(url: try input.config.modelsURL())
-        request.timeoutInterval = 10
-        let secret = input.apiKey == "" ? nil : store.resolveAPIKey(next)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if input.config.provider == "anthropic" {
-            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-            if let secret { request.setValue(secret, forHTTPHeaderField: "x-api-key") }
-        } else if let secret { request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization") }
-        return request
+        try request(input, next: candidate(input))
+    }
+
+    private func request(_ input: ProviderInput, next: AppSettings) throws -> URLRequest {
+        let key = input.apiKey == "" ? nil : store.resolveAPIKey(next)
+        do { return try ModelDiscovery.request(provider: next.llm.provider, baseURL: input.config.baseURL, key: key) }
+        catch { throw Failure("provider", error.localizedDescription) }
     }
 
     func test(_ input: ProviderInput) async throws -> ProviderTest {
@@ -198,23 +362,74 @@ actor Providers {
             let record = service.recordACPCapability(imageSupported: info.imageSupported)
             return ProviderTest(models: [], vision: record.capability.rawValue)
         }
-        let urlRequest = try request(input)
-        let key = store.resolveAPIKey(next)
-        guard let response = try? await ProviderHTTP.fetch(urlRequest), response.status == 200,
-              let object = try? JSONDecoder().decode(JSONValue.self, from: response.body),
-              let rows = object["data"]?.arrayValue else {
-            throw Failure("connection", "Could not verify the provider's model list. Check the URL and API key.")
+        let (list, vision) = try await httpModels(input, next: next)
+        return ProviderTest(models: list.models.map(\.id), vision: vision)
+    }
+
+    func models(_ input: ProviderInput) async throws -> ModelList {
+        guard !checking else { throw Failure("busy", "A provider check is already running.") }
+        let next = try candidate(input, discovery: true)
+        checking = true
+        defer { checking = false }
+        if next.llm.provider == "acp" {
+            guard let agent = next.llm.selectedACPAgent, agent.isAgy else {
+                throw Failure("provider", "Model discovery requires a configured agy profile.")
+            }
+            return try await AgyModels.list(agent, directory: scratch)
         }
-        let ids = rows.compactMap { $0["id"]?.stringValue }.filter { id in
-            (1...256).contains(id.utf8.count) && !id.contains(where: \.isNewline) && !(key.map(id.contains) ?? false)
+        return try await httpModels(input, next: next).list
+    }
+
+    private func httpModels(_ input: ProviderInput, next: AppSettings) async throws -> (list: ModelList, vision: String) {
+        let urlRequest = try request(input, next: next)
+        do {
+            return try await ModelDiscovery.http(urlRequest, key: store.resolveAPIKey(next),
+                                                 visionModel: next.llm.effectiveVisionModel)
+        } catch { throw Failure("connection", error.localizedDescription) }
+    }
+
+    func vision(_ input: ProviderInput, probe: Bool) async throws -> ProviderTest {
+        if probe {
+            guard input.consent, input.config.provider != "acp" else {
+                throw Failure("consent", "Confirm the synthetic image test for an HTTP model first.")
+            }
+        } else if input.config.provider == "acp" {
+            // A capabilities handshake, not a prompt or an image sent to the agent.
+            return try await test(input)
         }
-        let selected = rows.first { $0["id"]?.stringValue == next.llm.effectiveVisionModel }
-        let vision = selected.map(VisionCapabilityService.parseModelDetails) ?? .unknown
-        return ProviderTest(models: Array(Set(ids).sorted().prefix(1000)), vision: vision.rawValue)
+        guard !checking else { throw Failure("busy", "A provider test is already running.") }
+        var next = try candidate(input)
+        guard input.apiKey != "", let key = store.resolveAPIKey(next) else {
+            throw Failure("provider", LLMClient.missingKeyMessage)
+        }
+        next.llm.apiKey = key
+        let fixed = next
+        let service = VisionCapabilityService(settings: { fixed }, cache: cache, environment: [:])
+        checking = true
+        defer { checking = false }
+        let result = probe ? await service.runSyntheticProbe() : await service.checkMetadata(force: true)
+        return ProviderTest(models: [], vision: result.capability.rawValue)
+    }
+
+    /// Check the browser revision and capture the destination in one actor turn.
+    /// Delayed provider startup cannot pick up another tab's subsequent edit.
+    func turnProvider(revision: UUID?) throws -> TurnProvider {
+        try checkRevision(revision)
+        let captured = settings
+        return { output in
+            let snapshot = try await self.snapshot(captured, onDelta: output.delta, onSummary: output.summary)
+            return (snapshot.settings, snapshot.client)
+        }
     }
 
     func snapshot(onDelta: @escaping @Sendable (String) -> Void) throws -> ProviderSnapshot {
-        var resolved = settings
+        refresh()
+        return try snapshot(settings, onDelta: onDelta)
+    }
+
+    private func snapshot(_ captured: AppSettings, onDelta: @escaping @Sendable (String) -> Void,
+                          onSummary: (@Sendable (String) -> Void)? = nil) throws -> ProviderSnapshot {
+        var resolved = captured
         if resolved.llm.provider != "acp" {
             _ = try ProviderConfig(resolved.llm).modelsURL()
             guard let key = store.resolveAPIKey(resolved) else { throw Failure("provider", LLMClient.missingKeyMessage) }
@@ -223,7 +438,7 @@ actor Providers {
         let fixed = resolved
         let observer = VisionCapabilityService.capabilityObserver(settings: { fixed }, cache: cache, environment: [:])
         let client = LLMClient(settings: { fixed }, environment: [:], acpScratchDir: scratch,
-                               acpCapabilityObserver: observer, onDelta: onDelta)
+                               acpCapabilityObserver: observer, onDelta: onDelta, onSummary: onSummary)
         var publicSettings = fixed
         publicSettings.llm.apiKey = nil
         return ProviderSnapshot(settings: publicSettings, client: client)

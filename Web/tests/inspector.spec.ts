@@ -1,0 +1,188 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { build, expect, test } from './fixtures'
+import type { Model } from '../src/runtime'
+
+const script = 'let part = Box(40, 30, 20).translated(x: 3, y: 7, z: 10)'
+const formats = ['stl', '3mf', 'step', 'glb', 'pgs', 'pangrupa.json']
+
+test('downloads the same build and project from the menu and inspector', async ({ page }, info) => {
+  await page.getByLabel('Part name').fill('Offset')
+  const response = page.waitForResponse('**/api/v1/build')
+  await build(page, script)
+  const model: Model = await (await response).json()
+  expect(model.printability).toMatchObject({
+    isWatertight: true,
+    components: 1,
+    baseContactAreaMM2: 1200,
+    overhangFraction: 0,
+  })
+  const inspector = page.getByRole('complementary', { name: 'Inspector' })
+  await expect(inspector).toContainText('Watertight')
+  await expect(inspector).toContainText('1,200.0 mm²')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Select part').click()
+  await button('Show script and details').click()
+  await expect(inspector).toContainText(model.modelId)
+  await expect(inspector).toContainText('Unsaved')
+  await expect(inspector).toContainText('Not saved yet')
+  await expect(inspector.locator('time')).toHaveAttribute(
+    'datetime',
+    new Date(model.builtAt).toISOString(),
+  )
+  await button('Show measurements and exports').click()
+  await expect(button('Select part')).toHaveAttribute('aria-pressed', 'true')
+  await button('Save').click()
+  await expect(page).toHaveURL(/#\/projects\//)
+  const files = new Map<string, Buffer>()
+  for (const source of ['menu', 'inspector']) {
+    for (const format of formats) {
+      if (source === 'menu') await button('Export').click()
+      const entry = (
+        source === 'menu' ? page.getByRole('menuitem') : inspector.getByRole('button')
+      ).filter({ hasText: 'Offset.' + format })
+      const pending = page.waitForEvent('download')
+      await entry.click()
+      const download = await pending
+      expect(download.suggestedFilename()).toBe('Offset.' + format)
+      const path = join(process.env.PANGRUPA_SHOTS ?? info.outputDir, source + '-Offset.' + format)
+      await download.saveAs(path)
+      const bytes = await readFile(path)
+      if (source === 'menu') files.set(format, bytes)
+      else expect(bytes).toEqual(files.get(format))
+    }
+  }
+  expect(files.get('stl')!.readUInt32LE(80)).toBe(12)
+  expect(files.get('3mf')!.readUInt32LE(0)).toBe(0x04034b50)
+  expect(files.get('step')!.toString()).toContain('SI_UNIT(.MILLI.,.METRE.)')
+  expect(files.get('glb')!.readUInt32LE(0)).toBe(0x46546c67)
+  const glb = files.get('glb')!
+  const scene = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString())
+  expect(scene.nodes[0].matrix).toEqual([
+    0.001, 0, 0, 0, 0, 0, -0.001, 0, 0, 0.001, 0, 0, 0, 0, 0, 1,
+  ])
+  expect(files.get('pgs')!.toString()).toBe(script)
+  expect(JSON.parse(files.get('pangrupa.json')!.toString())).toMatchObject({
+    name: 'Offset',
+    script,
+  })
+})
+
+test('nonmanifold touching boxes, denied clipboard, missing and failed files never claim success', async ({
+  page,
+}) => {
+  const downloads: string[] = []
+  page.on('download', (d) => downloads.push(d.suggestedFilename()))
+  await build(page, 'let part = Box(10,10,10) + Box(10,10,10).translated(x:10,y:10)')
+  const sidebar = page.locator('.inspector')
+  await expect(sidebar).toContainText('Open mesh')
+  await sidebar.getByRole('button', { name: 'Show script and details' }).click()
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }))
+  await sidebar.getByRole('button', { name: 'Copy script' }).click()
+  await expect(sidebar.getByRole('alert')).toContainText('Clipboard unavailable')
+  await sidebar.getByRole('button', { name: 'Show measurements and exports' }).click()
+  await sidebar.getByRole('button', { name: /STEP model/ }).click()
+  await expect(page.getByRole('alert')).toContainText('STEP needs closed')
+  await page.route('**/models/*/step', (route) =>
+    route.continue({
+      url: route
+        .request()
+        .url()
+        .replace(/models\/[^/]+\//, 'models/missing/'),
+    }),
+  )
+  await sidebar.getByRole('button', { name: /STEP model/ }).click()
+  await expect(page.getByRole('alert')).toContainText('not found')
+  await page.route('**/models/*/glb', (route) =>
+    route.fulfill({ status: 500, json: { message: 'Worker failed' } }),
+  )
+  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  await page.getByRole('menuitem', { name: /GLB scene/ }).click()
+  await expect(page.getByRole('alert')).toContainText('Worker failed')
+  await expect(sidebar.getByRole('status')).toContainText('Export failed')
+  expect(downloads).toEqual([])
+})
+
+test('nightstand metrics, reversible presets, copy, model details and Export in both themes', async ({
+  page,
+  browserName,
+  context,
+}, info) => {
+  const shots = process.env.PANGRUPA_SHOTS ?? info.outputDir
+  const name = 'A Scandinavian Nightstand'
+  const script = await readFile('../examples/scandi-nightstand.pgs', 'utf8')
+  await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
+  await page.reload()
+  const raster = () => page.waitForResponse((r) => r.url().endsWith('/raster') && r.ok())
+  const light = raster()
+  await page.getByLabel('Part name').fill(name)
+  await build(page, script)
+  const inspector = page.locator('.inspector')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await expect(inspector).toContainText('10,157,224 mm³')
+  await expect(inspector).toContainText('24.0%')
+  await expect(inspector).toContainText('1,380.9 mm²')
+  await button('Save').click()
+  await expect(page).toHaveURL(/#\/projects\//)
+  await expect(inspector.getByRole('status')).toContainText(/Ready|Saved/)
+  await expect(page.locator('[data-renderer="raster"]')).toBeVisible()
+  const shot = async (file: string) =>
+    page.screenshot({ path: join(shots, file + '.png'), animations: 'disabled' })
+  for (const theme of ['light', 'dark']) {
+    const frame = theme === 'dark' ? raster() : light
+    if (theme === 'dark') {
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await button('Toggle theme').click()
+    }
+    await (await frame).finished()
+    await expect
+      .poll(() =>
+        page
+          .getByLabel('Model viewport', { exact: true })
+          .evaluate(
+            (canvas: HTMLCanvasElement) =>
+              canvas.getContext('2d')!.getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1)
+                .data[3],
+          ),
+      )
+      .toBe(255)
+    await button('Show measurements and exports').click()
+    await expect(button('Select part')).toBeVisible()
+    await shot('summary-' + theme)
+    await button('Export').click()
+    await expect(page.getByRole('menu')).toHaveCSS('opacity', '1')
+    await shot('export-' + theme)
+    await page.keyboard.press('Escape')
+    await expect(button('Export')).toBeFocused()
+    for (let n = 0; n < 5; n++)
+      await button(n % 2 ? 'Show measurements and exports' : 'Show script and details').click()
+    await expect(inspector).toContainText('Last saved')
+    await expect(inspector).toContainText('Build time')
+    await expect(inspector).toContainText('Saved')
+    await shot('details-' + theme)
+    for (const width of [820, 1440]) {
+      if (width === 820) {
+        await page.setViewportSize({ width, height: 760 })
+        await button('Show inspector').click()
+      } else await page.setViewportSize({ width, height: 900 })
+      await button('Show measurements and exports').click()
+      await expect(inspector.getByRole('status')).toBeInViewport()
+      if (width === 820) await shot('narrow-summary-' + theme)
+      await button('Details').scrollIntoViewIfNeeded()
+      await expect(button('Details')).toBeInViewport({ ratio: 0.98 })
+      await button('Show script and details').click()
+      await inspector.getByText('Last saved').scrollIntoViewIfNeeded()
+      await expect(inspector.getByText('Last saved')).toBeInViewport()
+      if (width === 820) {
+        await shot('narrow-details-' + theme)
+        await button('Hide inspector').click()
+      }
+    }
+  }
+  if (browserName === 'chromium') {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await inspector.getByRole('button', { name: 'Copy script' }).click()
+    await expect(inspector).toContainText('Copied')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(script)
+  }
+})

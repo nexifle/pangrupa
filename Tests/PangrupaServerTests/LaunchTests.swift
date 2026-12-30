@@ -1,0 +1,91 @@
+import Foundation
+import XCTest
+@testable import PangrupaServer
+
+extension ServerTests {
+    func testLocalLaunchCodesAreSingleUseAndPreserveOpenTabs() async throws {
+        let session = Session(port: 55000, code: "initial")
+        let first = try await session.redeem("initial")
+        let replay = try? await session.redeem("initial")
+        XCTAssertNil(replay)
+        let url = await session.issue()
+        let second = try await session.redeem(String(try XCTUnwrap(url).suffix(64)))
+        XCTAssertEqual(first.cookie, second.cookie)
+        XCTAssertEqual(first.csrf, second.csrf)
+        let pending = await session.issue()
+        _ = await session.stop()
+        let after = await session.issue()
+        XCTAssertNil(after)
+        let stale = try? await session.redeem(String(try XCTUnwrap(pending).suffix(64)))
+        XCTAssertNil(stale)
+    }
+
+    func testLocalReopenIPC() async throws {
+        let root = try directory()
+        let fifo = root.appendingPathComponent(".open")
+        let received = expectation(description: "Open")
+        let listener = try Reopen(directory: root) { received.fulfill() }
+        defer { withExtendedLifetime(listener) {} }
+        let sent = await Reopen.request(root)
+        XCTAssertTrue(sent)
+        await fulfillment(of: [received], timeout: 2)
+        try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: fifo.path)
+        let insecure = await Reopen.request(root)
+        XCTAssertFalse(insecure)
+        let other = try directory()
+        try FileManager.default.createSymbolicLink(at: other.appendingPathComponent(".open"), withDestinationURL: fifo)
+        XCTAssertThrowsError(try Reopen(directory: other) {})
+        let linked = await Reopen.request(other)
+        XCTAssertFalse(linked)
+    }
+
+    func testLocalCLIAndServerLeasesAndShutdown() async throws {
+        let root = try directory()
+        let cli = LocalCLI(environment: ["PANGRUPA_DATA_DIR": root.path])
+        let vault = try Vault(root)
+        let projects = Projects(vault)
+        let p = try await projects.save(Save(id: nil, name: "Web", script: "let part = Box(1,2,3)", updatedAt: nil))
+        let save = Save(id: p.id, name: "Edit", script: p.script, updatedAt: p.updatedAt)
+        do {
+            let held = try cli.open(id: p.id, writing: true, settings: nil, transport: nil)
+            defer { withExtendedLifetime(held) {} }
+            XCTAssertEqual(held.script, p.script)
+            do { _ = try await projects.save(save); XCTFail("Overwrote CLI turn") }
+            catch let error as Failure { XCTAssertEqual(error.code, "conflict") }
+        }
+        let updated = try await projects.save(save)
+        let turn = TurnCommand(jobId: UUID().uuidString.lowercased(), projectId: p.id, updatedAt: updated.updatedAt, message: "Box")
+        _ = try await projects.start(turn, events: Events()) { _ in
+            try await Task.sleep(for: .seconds(20))
+            throw Failure.invalid
+        }
+        XCTAssertThrowsError(try cli.open(id: p.id, writing: true, settings: nil, transport: nil)) {
+            XCTAssertEqual(($0 as? Failure)?.code, "conflict")
+        }
+        XCTAssertNoThrow(try cli.open(id: p.id, writing: false, settings: nil, transport: nil))
+        await projects.shutdown()
+        let status = try await projects.status(turn.jobId)
+        XCTAssertEqual(status.state, .cancelled)
+        XCTAssertNoThrow(try cli.open(id: p.id, writing: true, settings: nil, transport: nil))
+        do { _ = try await projects.save(save); XCTFail("Accepted save after shutdown") }
+        catch let error as Failure { XCTAssertEqual(error.code, "busy") }
+        do { _ = try await projects.start(turn, events: Events()) { _ in throw Failure.invalid }; XCTFail("Accepted job after shutdown") }
+        catch let error as Failure { XCTAssertEqual(error.code, "busy") }
+    }
+
+    func testLocalReadsDuringAtomicReplacement() async throws {
+        let root = try directory()
+        let writer = try Vault(root)
+        let reader = try Vault(root, client: true)
+        let name = UUID().uuidString.lowercased() + ".json"
+        try writer.write(0, to: name)
+        let replacements = Task.detached {
+            for index in 1...100 { try writer.write(index, to: name) }
+        }
+        for _ in 0..<1000 {
+            let value = try XCTUnwrap(reader.read(name, as: Int.self))
+            XCTAssertTrue((0...100).contains(value))
+        }
+        try await replacements.value
+    }
+}

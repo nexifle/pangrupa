@@ -35,7 +35,15 @@ export async function startGPU(
   context.configure({ device, format, alphaMode: 'premultiplied' })
   const module = device.createShaderModule({ code: shader })
   const base: GPURenderPipelineDescriptor = {
-    layout: 'auto',
+    layout: device.createPipelineLayout({
+      bindGroupLayouts: [
+        device.createBindGroupLayout({
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
+          ],
+        }),
+      ],
+    }),
     multisample: { count: 4 },
     vertex: {
       module,
@@ -54,14 +62,47 @@ export async function startGPU(
       depthBiasSlopeScale: 1,
     },
   }
-  const [pipeline, outline] = await Promise.all([
-    device.createRenderPipelineAsync(base),
+  const blend: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
+  const blended = { format, blend: { color: blend, alpha: blend } }
+  const lines = (behind: boolean) =>
     device.createRenderPipelineAsync({
       ...base,
       primitive: { topology: 'line-list' },
-      fragment: { module, entryPoint: 'outline', targets: [{ format }] },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' },
+      vertex: {
+        module,
+        entryPoint: 'line',
+        buffers: [
+          {
+            arrayStride: 48,
+            stepMode: 'instance',
+            attributes: [0, 1, 2, 3].map((shaderLocation) => ({
+              shaderLocation,
+              offset: shaderLocation * 12,
+              format: 'float32x3' as const,
+            })),
+          },
+        ],
+      },
+      fragment: { module, entryPoint: behind ? 'occluded' : 'outline', targets: [blended] },
+      depthStencil: {
+        format: 'depth24plus',
+        depthWriteEnabled: false,
+        depthCompare: behind ? 'greater' : 'less-equal',
+      },
+    })
+  const [pipeline, depthOnly, translucent, outline, occluded] = await Promise.all([
+    device.createRenderPipelineAsync(base),
+    device.createRenderPipelineAsync({
+      ...base,
+      fragment: { module, entryPoint: 'depthOnly', targets: [{ format, writeMask: 0 }] },
     }),
+    device.createRenderPipelineAsync({
+      ...base,
+      fragment: { module, entryPoint: 'shade', targets: [blended] },
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
+    }),
+    lines(false),
+    lines(true),
   ])
   signal.throwIfAborted()
   const vertices = decodeMesh(await cad.mesh(model.modelId, signal), model)
@@ -71,22 +112,18 @@ export async function startGPU(
     usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
   })
   device.queue.writeBuffer(buffer, 0, vertices)
-  const indices = featureEdges(vertices)
-  const index = device.createBuffer({
-    size: Math.max(indices.byteLength, 4),
-    usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+  const edges = featureEdges(vertices)
+  const instances = device.createBuffer({
+    size: Math.max(edges.byteLength, 4),
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
   })
-  if (indices.length) device.queue.writeBuffer(index, 0, indices)
+  if (edges.length) device.queue.writeBuffer(instances, 0, edges)
   const scene = device.createBuffer({
-    size: 8 * 16,
+    size: 11 * 16,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   })
   const bind = device.createBindGroup({
     layout: pipeline.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: scene } }],
-  })
-  const edgeBind = device.createBindGroup({
-    layout: outline.getBindGroupLayout(0),
     entries: [{ binding: 0, resource: { buffer: scene } }],
   })
   let color: GPUTexture, depth: GPUTexture
@@ -108,7 +145,14 @@ export async function startGPU(
       color = texture(format)
       depth = texture('depth24plus')
     }
-    const { right, up, eye, center, radius, scale } = projection(model, frame)
+    const { right, up, eye, center, radius, scale, invDistance, shift, near } = projection(
+      model,
+      frame,
+    )
+    const { faceStyle, xRay, showBackEdges } = frame
+    const wire = faceStyle === 'wireframe',
+      hidden = faceStyle === 'hiddenLine',
+      mono = faceStyle === 'monochrome'
     const part = model.parts.find((p) => p.id === selectedPartId)
     const start = 3 * (part?.firstTriangle ?? 0)
     // Theme tokens are sRGB hex, shared with the local raster palette.
@@ -133,11 +177,21 @@ export async function startGPU(
         -2 * panY,
         start,
         start + 3 * (part?.triangleCount ?? 0),
-        ...rgb('--viewport-material'),
+        ...rgb(hidden ? '--viewport-hidden' : mono ? '--viewport-mono' : '--viewport-material'),
         1,
-        ...rgb('--viewport-selection'),
+        ...rgb(hidden ? '--viewport-hidden' : mono ? '--viewport-mono' : '--viewport-selection'),
         1,
         ...rgb('--viewport-edge'),
+        1,
+        invDistance,
+        shift,
+        near,
+        Number(!!showBackEdges),
+        hidden ? 1 : mono ? 2 : 0,
+        Number(!!xRay),
+        width,
+        height,
+        ...rgb('--viewport-reverse'),
         1,
       ]),
     )
@@ -159,15 +213,25 @@ export async function startGPU(
         depthStoreOp: 'discard',
       },
     })
-    pass.setPipeline(pipeline)
     pass.setBindGroup(0, bind)
-    pass.setVertexBuffer(0, buffer)
-    pass.draw(model.triangleCount * 3)
-    if (frame.showEdges && indices.length) {
+    if (!wire) {
+      pass.setVertexBuffer(0, buffer)
+      pass.setPipeline(xRay ? depthOnly : pipeline)
+      pass.draw(model.triangleCount * 3)
+      if (xRay) {
+        pass.setPipeline(translucent)
+        pass.draw(model.triangleCount * 3)
+      }
+    }
+    const front = wire || hidden || frame.showEdges
+    pass.setVertexBuffer(0, instances)
+    if (!wire && (showBackEdges || (xRay && front))) {
+      pass.setPipeline(occluded)
+      pass.draw(2, edges.length / 12)
+    }
+    if (front) {
       pass.setPipeline(outline)
-      pass.setBindGroup(0, edgeBind)
-      pass.setIndexBuffer(index, 'uint32')
-      pass.drawIndexed(indices.length)
+      pass.draw(2, edges.length / 12)
     }
     pass.end()
     device.queue.submit([encoder.finish()])

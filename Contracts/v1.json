@@ -20,6 +20,17 @@
       1
     ],
     "volume": 8,
+    "builtAt": 1780000000001,
+    "buildDurationMS": 3,
+    "guides": [],
+    "printability": {
+      "isWatertight": true,
+      "components": 1,
+      "overhangFraction": 0,
+      "overhangAreaMM2": 0,
+      "baseContactAreaMM2": 4,
+      "restsOnBuildPlate": false
+    },
     "parts": [
       {
         "id": "part",

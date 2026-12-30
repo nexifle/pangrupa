@@ -97,7 +97,8 @@ test('fit keeps the nightstand clear of both toolbars at 820×720', async ({ pag
     Object.defineProperty(navigator, 'gpu', { value: undefined })
   })
   await page.setViewportSize({ width: 820, height: 720 })
-  await page.getByRole('button', { name: /Scandinavian nightstand/ }).click()
+  await page.getByRole('button', { name: 'Edit script' }).click()
+  await page.getByLabel('Load example').selectOption({ label: 'Scandinavian nightstand, 350 mm' })
   await page.getByRole('button', { name: 'Build', exact: true }).click()
   await expect(renderer(page)).toHaveAttribute('data-renderer', 'raster')
   const bounds = await canvas(page).evaluate((el: HTMLCanvasElement) => {
@@ -160,7 +161,7 @@ test('View and the drag lens follow input modality, not popup autofocus', async 
   await expect(view).toHaveAttribute('aria-expanded', 'false')
   await expect(view).toBeFocused()
   await trigger()
-  await expect(button('Iso')).toBeFocused()
+  await expect(button('Wireframe')).toBeFocused()
   await expect(popup).toHaveCSS('transition-duration', '0.21s, 0.14s')
   await page.keyboard.press('Escape')
   await expect(popup).toHaveCount(0)

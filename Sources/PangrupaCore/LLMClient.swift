@@ -163,6 +163,7 @@ public final class LLMClient: @unchecked Sendable {
     private let environment: [String: String]
     private let environmentDestination: String
     private let onDelta: (@Sendable (String) -> Void)?
+    private let onSummary: (@Sendable (String) -> Void)?
     /// HTTP transport (injectable for tests).
     public let transport: LLMTransport
     /// Subprocess transport for the `acp` provider (injectable for tests).
@@ -180,11 +181,13 @@ public final class LLMClient: @unchecked Sendable {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         acpTransport: ACPTransport = ProcessACPTransport(), acpScratchDir: URL? = nil,
         acpCapabilityObserver: (@Sendable (ACPAgentCapabilities) -> Void)? = nil,
-        onDelta: (@Sendable (String) -> Void)? = nil
+        onDelta: (@Sendable (String) -> Void)? = nil,
+        onSummary: (@Sendable (String) -> Void)? = nil
     ) {
         self.settingsProvider = settings
         self.environmentDestination = environment["PANGRUPA_BOUND_DESTINATION"] ?? settings().llm.destination
         self.onDelta = onDelta
+        self.onSummary = onSummary
         self.transport = transport
         self.environment = environment
         self.acpTransport = acpTransport
@@ -229,6 +232,7 @@ public final class LLMClient: @unchecked Sendable {
         current: MeshFigures? = nil, vision: Bool
     ) async -> Result<LLMReply, LLMError> {
         let settings = settingsProvider()
+        if let error = settings.llm.reasoningValidationError { return .failure(LLMError(error)) }
         // The `acp` provider runs a local agent process that carries its own
         // sign-in, so there is no key to resolve and no missing-key failure to
         // report for it.
@@ -244,7 +248,7 @@ public final class LLMClient: @unchecked Sendable {
         let first = await attempt(
             message: message, history: history, images: images, current: current, vision: vision,
             settings: settings, apiKey: key, maxTokens: budget)
-        if onDelta == nil, case .failure(let error) = first, error.message == LLMClient.emptyContentMessage,
+        if onDelta == nil, onSummary == nil, case .failure(let error) = first, error.message == LLMClient.emptyContentMessage,
             budget * 2 <= LLMClient.maxBudgetHardCap
         {
             return await attempt(
@@ -295,7 +299,7 @@ public final class LLMClient: @unchecked Sendable {
     ) async -> Result<LLMReply, LLMError> {
         let provider = ACPProvider(
             transport: acpTransport, scratchRoot: acpScratchRoot,
-            capabilityObserver: acpCapabilityObserver, onDelta: onDelta)
+            capabilityObserver: acpCapabilityObserver, onDelta: onDelta, onSummary: onSummary)
         let result = await provider.generate(
             message: message, history: history, images: images, current: current,
             settings: settings)
@@ -326,12 +330,16 @@ public final class LLMClient: @unchecked Sendable {
                 messages.append(["role": .string(entry.role), "content": .string(entry.content)])
             }
             messages.append(["role": "user", "content": anthropicContent(userContent)])
-            let body: JSONValue = [
+            var body: JSONValue = [
                 "model": .string(model),
                 "max_tokens": .number(Double(maxTokens)),
                 "system": .string(system),
                 "messages": .array(messages),
             ]
+            body["thinking"] = settings.llm.anthropicThinking(model: model)
+            if settings.llm.effort != "default" {
+                body["output_config"] = ["effort": .string(settings.llm.effort)]
+            }
             let headers = [
                 "x-api-key": apiKey,
                 "anthropic-version": "2023-06-01",
@@ -357,12 +365,15 @@ public final class LLMClient: @unchecked Sendable {
                 ])
             }
             input.append(["role": "user", "content": responsesContent(userContent)])
-            let body: JSONValue = [
+            var body: JSONValue = [
                 "model": .string(model),
                 "max_output_tokens": .number(Double(maxTokens)),
                 "instructions": .string(system),
                 "input": .array(input),
             ]
+            if let effort = settings.llm.openAIEffort {
+                body["reasoning"] = ["effort": .string(effort)]
+            }
             let headers = [
                 "authorization": "Bearer \(apiKey)",
                 "content-type": "application/json",
@@ -380,11 +391,14 @@ public final class LLMClient: @unchecked Sendable {
                 messages.append(["role": .string(entry.role), "content": .string(entry.content)])
             }
             messages.append(["role": "user", "content": openAIContent(userContent)])
-            let body: JSONValue = [
+            var body: JSONValue = [
                 "model": .string(model),
-                "max_tokens": .number(Double(maxTokens)),
+                settings.llm.openAIEffort == nil ? "max_tokens" : "max_completion_tokens": .number(Double(maxTokens)),
                 "messages": .array(messages),
             ]
+            if let effort = settings.llm.openAIEffort {
+                body["reasoning_effort"] = .string(effort)
+            }
             let headers = [
                 "authorization": "Bearer \(apiKey)",
                 "content-type": "application/json",
@@ -465,22 +479,28 @@ public final class LLMClient: @unchecked Sendable {
         var request = buildRequest(
             message: message, history: history, images: images, current: current, vision: vision,
             settings: settings, apiKey: apiKey, maxTokens: maxTokens)
-        if let onDelta, var body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] {
+        if onDelta != nil || onSummary != nil, var body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] {
+            if onSummary != nil, settings.llm.provider == "openai-responses",
+               var reasoning = body["reasoning"] as? [String: String], reasoning["effort"] != "none" {
+                reasoning["summary"] = "auto"
+                body["reasoning"] = reasoning
+            }
             body["stream"] = true
             guard let bytes = try? JSONSerialization.data(withJSONObject: body) else { return .failure(LLMError("Invalid request.")) }
             request.body = bytes
             request.headers["accept"] = "text/event-stream"
-            request.stream = ModelStream(shape: ProviderShape(settings.llm.provider), secret: apiKey, emit: onDelta)
+            request.stream = ModelStream(shape: ProviderShape(settings.llm.provider), secret: apiKey,
+                                         onSummary: onSummary, emit: onDelta ?? { _ in })
         }
         let response: HTTPResponse
         do {
             response = try await transport.send(request)
         } catch {
-            if onDelta != nil { return .failure(LLMError("Provider request interrupted. Check its status before retrying.")) }
+            if request.stream != nil { return .failure(LLMError("Provider request interrupted. Check its status before retrying.")) }
             return .failure(classify(error, settings: settings))
         }
         guard response.status == 200 else {
-            if onDelta != nil { return .failure(LLMError("Provider returned HTTP \(response.status).")) }
+            if request.stream != nil { return .failure(LLMError("Provider returned HTTP \(response.status).")) }
             let message = Self.httpErrorMessage(status: response.status, body: response.body).replacingOccurrences(of: apiKey, with: "[redacted]")
             return .failure(LLMError(CodeGen.redactDataURLs(message)))
         }
@@ -496,7 +516,7 @@ public final class LLMClient: @unchecked Sendable {
         }
         // Some providers answer 200 with an error envelope.
         if let message = root["error"]?["message"]?.stringValue, !message.isEmpty {
-            if onDelta != nil { return .failure(LLMError("Provider rejected the request.")) }
+            if request.stream != nil { return .failure(LLMError("Provider rejected the request.")) }
             return .failure(LLMError(CodeGen.redactDataURLs(message.replacingOccurrences(of: apiKey, with: "[redacted]"))))
         }
         let shape = ProviderShape(settings.llm.provider)
@@ -548,7 +568,7 @@ public final class LLMClient: @unchecked Sendable {
         if let s = content?.stringValue {
             text = s
         } else if let parts = content?.arrayValue {
-            for part in parts {
+            for part in parts where (part["type"]?.stringValue ?? "text") == "text" {
                 if let t = part["text"]?.stringValue { text += t }
             }
         }
@@ -598,10 +618,9 @@ public final class LLMClient: @unchecked Sendable {
                 switch type {
                 case "thinking":
                     if let t = block["thinking"]?.stringValue { thinking += t }
-                case "text":
+                case "text", "":
                     if let t = block["text"]?.stringValue { text += t }
-                default:
-                    if let t = block["text"]?.stringValue { text += t }
+                default: break
                 }
             }
         } else if let s = root["content"]?.stringValue {

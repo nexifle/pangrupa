@@ -216,6 +216,8 @@ public struct ProjectionCamera: Equatable, Sendable {
 public struct RenderStyle: Equatable, Sendable {
     /// Background colour, 0...1 per channel.
     public var background: Vec3
+    /// Composite onto transparent black, returning straight RGBA for PNG / Canvas.
+    public var transparentBackground = false
     /// Surface colour, 0...1 per channel.
     public var baseColor: Vec3
     /// Optional camera-space diffuse key for a matte material (no specular highlight).
@@ -291,7 +293,7 @@ public enum MeshRaster {
 
         // Working buffers (RGBA bytes + depth).
         var pixels = [UInt8](repeating: 0, count: rw * rh * 4)
-        for i in 0..<(rw * rh) {
+        for i in 0..<(style.transparentBackground ? 0 : rw * rh) {
             pixels[i * 4] = bg.0
             pixels[i * 4 + 1] = bg.1
             pixels[i * 4 + 2] = bg.2
@@ -508,7 +510,19 @@ public enum MeshRaster {
             }
         }
 
-        return downsample(pixels: pixels, width: rw, height: rh, factor: ss, outWidth: w, outHeight: h)
+        var image = downsample(pixels: pixels, width: rw, height: rh, factor: ss, outWidth: w, outHeight: h)
+        if style.transparentBackground {
+            // Accumulate coverage premultiplied, including antialiased edges and
+            // overlapping translucent faces. PNG expects unassociated colour.
+            for i in stride(from: 0, to: image.pixels.count, by: 4) {
+                let alpha = Int(image.pixels[i + 3])
+                if alpha == 0 || alpha == 255 { continue }
+                for c in i..<(i + 3) {
+                    image.pixels[c] = UInt8(clamping: (Int(image.pixels[c]) * 255 + alpha / 2) / alpha)
+                }
+            }
+        }
+        return image
     }
 
     // MARK: Orthographic views (§2 of the analysis spec)
@@ -789,7 +803,7 @@ public enum MeshRaster {
                         pix[p] = UInt8((Double(pix[p]) * invA + Double(r) * alpha).rounded())
                         pix[p + 1] = UInt8((Double(pix[p + 1]) * invA + Double(g) * alpha).rounded())
                         pix[p + 2] = UInt8((Double(pix[p + 2]) * invA + Double(bl) * alpha).rounded())
-                        pix[p + 3] = 255
+                        pix[p + 3] = UInt8((Double(pix[p + 3]) * invA + 255 * alpha).rounded())
                     case .depthOnly:
                         let z: Float?
                         if isOrtho {
@@ -895,6 +909,7 @@ public enum MeshRaster {
                 pix[p] = mix(pix[p], color.0)
                 pix[p + 1] = mix(pix[p + 1], color.1)
                 pix[p + 2] = mix(pix[p + 2], color.2)
+                pix[p + 3] = mix(pix[p + 3], 255)
             }
         }
     }

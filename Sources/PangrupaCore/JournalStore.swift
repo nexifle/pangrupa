@@ -154,6 +154,20 @@ public final class JournalStore: @unchecked Sendable {
         }
     }
 
+    private var snapshotScripts: [String: String] = [:]
+    /// Index a Local project snapshot in memory. No journal or filesystem lease:
+    /// the caller owns the document transaction and persists its result.
+    public convenience init(projects: [(PartSession, [ChatMessage], BuiltModel?)], scripts: [String: String] = [:]) throws {
+        try self.init(dataDir: URL(fileURLWithPath: "/"), journal: false)
+        snapshotScripts = scripts
+        for (session, rows, model) in projects {
+            sessions[session.id] = session
+            messages[session.id] = rows
+            nextSeq[session.id] = rows.count + 1
+            if let model { insertModel(model) }
+        }
+    }
+
     /// Replay an approved copy without ever opening, repairing or appending to its source.
     public convenience init(snapshot: Data) throws {
         try self.init(dataDir: URL(fileURLWithPath: "/"), journal: false)
@@ -343,6 +357,11 @@ public final class JournalStore: @unchecked Sendable {
             }
             out.append(
                 HistoryEntry(role: m.role.rawValue, content: content))
+        }
+        // A web draft may differ from the latest response or have no messages.
+        // Treat it as model context, not user input for reference URL extraction.
+        if let script = snapshotScripts[sessionID], !script.isEmpty {
+            out.append(.assistant("Current project script:\n```pgs\n" + script + "\n```"))
         }
         return out
     }

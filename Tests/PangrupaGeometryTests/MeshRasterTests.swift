@@ -12,6 +12,19 @@ final class MeshRasterTests: XCTestCase {
 
     // MARK: Viewport render
 
+    func testTransparentRasterKeepsStraightColourAndCoverage() {
+        let mesh = GeoImagingFixtures.centredCube(size: 20)
+        for ss in [1, 2] {
+            var style = RenderStyle(showEdges: false, supersample: ss, faceStyle: .hiddenLine, xRay: true)
+            style.transparentBackground = true
+            let image = MeshRaster.render(mesh: mesh, camera: OrbitCamera(), width: 160, height: 120, style: style)
+            XCTAssertEqual(image.pixel(x: 0, y: 0)?.a, 0)
+            let centre = image.pixel(x: 80, y: 60)!
+            XCTAssertGreaterThan(centre.r, 240, "PNG colour must not be premultiplied by X-Ray opacity")
+            XCTAssertGreaterThan(centre.a, 0)
+            XCTAssertLessThan(centre.a, 255)
+        }
+    }
     func testBackgroundPixelAndCentreCoverage() {
         let mesh = GeoImagingFixtures.centredCube(size: 20)
         let camera = OrbitCamera()

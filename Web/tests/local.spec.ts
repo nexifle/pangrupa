@@ -2,20 +2,26 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, expect, build } from './fixtures'
 import fixture from '../../Contracts/v1.json' with { type: 'json' }
-import type { Project, Model } from '../src/runtime'
+import type { Project } from '../src/runtime'
 
-const expected: Model = fixture.build as Model
+const expected = fixture.build
 
 test('native build, rotate, save, reload, reopen and export a binary STL', async ({ page }) => {
   const external: string[] = []
   const origin = new URL(page.url()).origin
   page.on('request', (r) => {
-    if (!r.url().startsWith(origin + '/')) external.push(r.url())
+    // Local thumbnail blob URLs inherit the page origin.
+    if (new URL(r.url()).origin !== origin) external.push(r.url())
   })
   await page.getByLabel('Part name').fill(fixture.project.name)
   const response = page.waitForResponse('**/api/v1/build')
   await build(page, fixture.project.script)
-  expect(await (await response).json()).toEqual({ ...expected, modelId: expect.any(String) })
+  expect(await (await response).json()).toEqual({
+    ...expected,
+    modelId: expect.any(String),
+    builtAt: expect.any(Number),
+    buildDurationMS: expect.any(Number),
+  })
   const canvas = page.locator('canvas[aria-label="Model viewport"]')
   const box = await canvas.boundingBox()
   const x = box!.x + box!.width / 2,
@@ -76,7 +82,8 @@ test('inspector, theme, settings focus and interruption', async ({ page }, info)
   await page.reload()
   await expect(page.getByLabel('Part name')).toBeVisible()
   await capture('empty')
-  await page.getByRole('button', { name: /Scandinavian/ }).click()
+  await page.getByRole('button', { name: 'Edit script' }).click()
+  await page.getByLabel('Load example').selectOption({ label: 'Scandinavian nightstand, 350 mm' })
   await capture('editor')
   await page.getByRole('button', { name: 'Build', exact: true }).click()
   await page.getByRole('button', { name: 'Save', exact: true }).click()

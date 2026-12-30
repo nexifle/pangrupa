@@ -283,7 +283,10 @@ final class TurnPipelineTests: XCTestCase {
             TestSupport.reply(TestSupport.scriptStaticFailure),
             TestSupport.reply(TestSupport.scriptBox, prose: "Fixed the part binding."),
         ])
-        let runner = makeRunner(transport: transport)
+        var settings = TestSupport.testSettings(textModel: "gpt-5.2")
+        settings.llm.thinking = "on"
+        settings.llm.effort = "high"
+        let runner = makeRunner(transport: transport, settings: settings)
         let recorder = EventRecorder()
         let result = await runner.requestTurn(
             session: session, message: "make a box", onEvent: { recorder.append($0) })
@@ -291,6 +294,10 @@ final class TurnPipelineTests: XCTestCase {
         XCTAssertTrue(result.ok, result.error ?? "")
         XCTAssertTrue(result.repaired)
         XCTAssertEqual(result.repairRounds, 1)
+        for i in 0...1 {
+            XCTAssertEqual(transport.body(i)?["reasoning_effort"], "high")
+            XCTAssertEqual(transport.body(i)?["max_completion_tokens"], 32768)
+        }
         XCTAssertEqual(result.codeFailed, TestSupport.scriptStaticFailure)
         XCTAssertEqual(result.code, TestSupport.scriptBox)
         XCTAssertNil(result.error)

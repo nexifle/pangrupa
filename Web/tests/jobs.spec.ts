@@ -72,7 +72,8 @@ test('Local streaming without CORS: one paid request across navigation, disconne
     await sheet.getByRole('checkbox', { name: /Allow/ }).check()
     await sheet.getByRole('button', { name: 'Test connection' }).click()
     await expect(field).toHaveValue('')
-    await sheet.getByLabel('Available models').selectOption('gpt-4o')
+    await sheet.getByRole('combobox', { name: 'Choose model', exact: true }).click()
+    await page.getByRole('option', { name: 'gpt-4o' }).click()
     await expect(sheet.getByLabel('Model', { exact: true })).toHaveValue('gpt-4o')
     await capture(page, 'provider-models')
     await field.fill(key)
@@ -320,6 +321,16 @@ test('Local: migrate only with consent, use a configured ACP profile without bro
         baseURL: '',
         model: '',
         visionModel: '',
+        thinking: 'default',
+        effort: 'default',
+        limits: {
+          maxTokens: 32768,
+          timeoutSeconds: 600,
+          repairMaxRounds: 3,
+          turnBudgetSeconds: 900,
+          maxSTLMB: 20,
+        },
+        useGPU: true,
       })
       return route.fulfill({ json: { ok: true } })
     }

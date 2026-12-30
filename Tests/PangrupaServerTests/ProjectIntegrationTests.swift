@@ -82,8 +82,8 @@ extension ServerTests {
             let project = try await projects.save(Save(id: nil, name: "Plate", script: "let part = Box(8,4,2)", updatedAt: nil))
             command = TurnCommand(jobId: UUID().uuidString.lowercased(), projectId: project.id,
                                   updatedAt: project.updatedAt, message: "Describe http://127.0.0.1:1/never-fetch")
-            let first = try await projects.start(command, events: events) { delta in
-                let fake = OfflineProvider(delta: delta)
+            let first = try await projects.start(command, events: events) { output in
+                let fake = OfflineProvider(delta: output.delta)
                 return (settings, LLMClient(settings: settings, transport: fake, environment: ["PANGRUPA_API_KEY": "test-only"]))
             }
             let repeated = try await projects.start(command, events: events) { _ in XCTFail("duplicate"); throw Failure.invalid }
@@ -146,6 +146,139 @@ extension ServerTests {
         } catch let failure as Failure { XCTAssertEqual(failure, .storage) }
     }
 
+    func testSteerSerializesRestartsAndRecordsOnlyLatestReply() async throws {
+        let root = try directory()
+        let projects = try Projects(Vault(root))
+        let project = try await projects.save(Save(id: nil, name: "Plate", script: "", updatedAt: nil))
+        let id = UUID().uuidString.lowercased()
+        let command = TurnCommand(jobId: id, projectId: project.id, updatedAt: project.updatedAt, message: "Build")
+        let first = Direction(id: UUID().uuidString.lowercased(), message: "Taller")
+        let second = Direction(id: UUID().uuidString.lowercased(), message: "Round")
+        let fake = SteeringProvider()
+        _ = try await projects.start(command, events: Events()) { output in
+            await fake.observe(output.delta)
+            return (AppSettings(), LLMClient(settings: AppSettings(), transport: fake, environment: ["PANGRUPA_API_KEY": "test-only"]))
+        }
+        let partial = try await waitFor(projects, id) { $0.reply == "partial1" }
+        for direction in [Direction(id: first.id, message: "  "), Direction(id: first.id, message: String(repeating: "x", count: 32768))] {
+            do { _ = try await projects.steer(id, direction); XCTFail("Accepted invalid direction") } catch is Failure {}
+        }
+        let steered = try await projects.steer(id, first)
+        XCTAssertGreaterThan(steered.sequence, partial.sequence)
+        XCTAssertEqual(steered.reply, "")
+        let duplicate = try await projects.steer(id, first)
+        XCTAssertEqual(duplicate.directions, [first])
+        do { _ = try await projects.steer(id, Direction(id: first.id, message: "Changed")); XCTFail("Reused ID") }
+        catch let failure as Failure { XCTAssertEqual(failure.code, "conflict") }
+        let partial2 = try await waitFor(projects, id) { $0.reply == "partial2" }
+        let again = try await projects.steer(id, second)
+        XCTAssertGreaterThan(again.sequence, partial2.sequence)
+        let done = try await waitFor(projects, id) { $0.state != .running }
+        XCTAssertEqual(done.state, .completed, done.error ?? "")
+        XCTAssertEqual(done.directions, [first, second])
+        let history = try await projects.history(project.id)
+        XCTAssertEqual(history.messages.map(\.text), ["Build\n\nTaller\n\nRound", "Final"])
+        let payloads = await fake.payloads
+        XCTAssertEqual(payloads.count, 3)
+        XCTAssertTrue(payloads.last?.contains("Build\\n\\nTaller\\n\\nRound") == true)
+        let peak = await fake.peak
+        XCTAssertEqual(peak, 1)
+        let receipt = try await projects.steer(id, first)
+        XCTAssertEqual(receipt.sequence, done.sequence)
+        do { _ = try await projects.steer(id, Direction(id: UUID().uuidString.lowercased(), message: "Late")); XCTFail("Late steering") }
+        catch let failure as Failure { XCTAssertEqual(failure.code, "conflict") }
+    }
+
+    func testStopFencesAnAlreadyAcceptedRestart() async throws {
+        let projects = try Projects(Vault(directory()))
+        let project = try await projects.save(Save(id: nil, name: "Plate", script: "", updatedAt: nil))
+        let id = UUID().uuidString.lowercased()
+        let command = TurnCommand(jobId: id, projectId: project.id, updatedAt: project.updatedAt, message: "Build")
+        let fake = SteeringProvider()
+        _ = try await projects.start(command, events: Events()) { output in
+            await fake.observe(output.delta)
+            return (AppSettings(), LLMClient(settings: AppSettings(), transport: fake, environment: ["PANGRUPA_API_KEY": "test-only"]))
+        }
+        _ = try await waitFor(projects, id) { $0.reply == "partial1" }
+        let first = Direction(id: UUID().uuidString.lowercased(), message: "Taller")
+        _ = try await projects.steer(id, first)
+        _ = try await projects.cancel(id)
+        do { _ = try await projects.steer(id, Direction(id: UUID().uuidString.lowercased(), message: "Late")); XCTFail("Restarted after Stop") }
+        catch let failure as Failure { XCTAssertEqual(failure.code, "conflict") }
+        await projects.shutdown()
+        let history = try await projects.history(project.id)
+        XCTAssertTrue(history.messages.isEmpty)
+        XCTAssertEqual(history.job?.state, .cancelled)
+        XCTAssertEqual(history.job?.directions, [first])
+    }
+
+    func testSummaryFlushClearsOnAnswerAndNeverPersists() async throws {
+        let root = try directory()
+        let projects = try Projects(Vault(root))
+        let project = try await projects.save(Save(id: nil, name: "Plate", script: "", updatedAt: nil))
+        let id = UUID().uuidString.lowercased()
+        let command = TurnCommand(jobId: id, projectId: project.id, updatedAt: project.updatedAt, message: "Build")
+        let events = Events()
+        let stream = await events.subscribe()
+        let observer = Task { () -> [Job] in
+            var jobs = [Job]()
+            for await text in stream {
+                if let job = try? JSONDecoder().decode(Job.self, from: Data(text.utf8)) { jobs.append(job) }
+            }
+            return jobs
+        }
+        _ = try await projects.start(command, events: events) { output in
+            (AppSettings(), LLMClient(settings: AppSettings(), transport: SummaryProvider(output: output),
+                                      environment: ["PANGRUPA_API_KEY": "test-only"]))
+        }
+        let live = try await waitFor(projects, id) { $0.thinkingSummary?.hasSuffix("latest ✓") == true }
+        XCTAssertGreaterThan(live.thinkingSummary?.utf8.count ?? 0, 8188)
+        XCTAssertFalse(live.thinkingSummary?.contains("preview-marker") ?? true)
+        XCTAssertLessThanOrEqual(live.thinkingSummary?.utf8.count ?? 0, 8192)
+        XCTAssertFalse(live.thinkingSummary?.contains("�") ?? true)
+        let reply = try await waitFor(projects, id) { $0.reply == "Final" }
+        XCTAssertNil(reply.thinkingSummary)
+        let done = try await waitFor(projects, id) { $0.state != .running }
+        XCTAssertNil(done.thinkingSummary)
+        await events.finish()
+        let updates = await observer.value
+        XCTAssertTrue(updates.contains { $0.thinkingSummary == live.thinkingSummary })
+        XCTAssertTrue(updates.allSatisfy { $0.reply.isEmpty || $0.thinkingSummary == nil })
+        XCTAssertEqual(updates.map(\.sequence), Array(Set(updates.map(\.sequence))).sorted())
+        try assertNoSummary(root: root, project: project.id, job: done)
+    }
+
+    func testSummaryClearsOnSteerAndStopBeforeDrain() async throws {
+        let root = try directory()
+        let projects = try Projects(Vault(root))
+        let project = try await projects.save(Save(id: nil, name: "Plate", script: "", updatedAt: nil))
+        let id = UUID().uuidString.lowercased()
+        let command = TurnCommand(jobId: id, projectId: project.id, updatedAt: project.updatedAt, message: "Build")
+        _ = try await projects.start(command, events: Events()) { output in
+            (AppSettings(), LLMClient(settings: AppSettings(), transport: SummaryProvider(output: output),
+                                      environment: ["PANGRUPA_API_KEY": "test-only"]))
+        }
+        let before = try await waitFor(projects, id) { $0.thinkingSummary != nil }
+        let steered = try await projects.steer(id, Direction(id: UUID().uuidString.lowercased(), message: "Wider"))
+        XCTAssertNil(steered.thinkingSummary)
+        XCTAssertGreaterThan(steered.sequence, before.sequence)
+        let next = try await waitFor(projects, id) { $0.thinkingSummary != nil }
+        try assertNoSummary(root: root, project: project.id, job: next)
+        let stopped = try await projects.cancel(id)
+        XCTAssertGreaterThan(stopped.sequence, next.sequence)
+        XCTAssertNil(stopped.thinkingSummary)
+        let done = try await waitFor(projects, id) { $0.state != .running }
+        XCTAssertNil(done.thinkingSummary)
+        try assertNoSummary(root: root, project: project.id, job: done)
+    }
+
+    private func assertNoSummary(root: URL, project: String, job: Job) throws {
+        for file in [project + ".json", job.filename] {
+            let data = try Data(contentsOf: root.appendingPathComponent(file))
+            XCTAssertNil(data.range(of: Data("thinkingSummary".utf8)))
+            XCTAssertNil(data.range(of: Data("preview-marker".utf8)))
+        }
+    }
     func testTurnAndManualBuildApplyIdenticalMeshLimits() throws {
         let script = "let part = Box(8,4,2).translated(x: 1000000)"
         let engine = ScriptCadEngine(modelsDir: try directory())
@@ -167,5 +300,46 @@ extension ServerTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         throw Failure("timeout", "No matching job update")
+    }
+}
+
+private actor SteeringProvider: LLMTransport {
+    private(set) var payloads = [String]()
+    private(set) var peak = 0
+    private var running = 0
+    private var observer: @Sendable (String) -> Void = { _ in }
+    func observe(_ delta: @escaping @Sendable (String) -> Void) { observer = delta }
+
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+        running += 1
+        peak = max(peak, running)
+        defer { running -= 1 }
+        payloads.append(String(decoding: request.body, as: UTF8.self))
+        let delta = observer
+        if payloads.count < 3 {
+            delta("partial\(payloads.count)")
+            do { try await Task.sleep(for: .seconds(10)) } catch {
+                // Simulate a provider that briefly continues streaming after cancellation.
+                await Task.detached { try? await Task.sleep(for: .milliseconds(80)) }.value
+                delta("obsolete")
+            }
+            return HTTPResponse(status: 200, body: Data(#"{"choices":[{"message":{"content":"Obsolete"}}]}"#.utf8))
+        }
+        return HTTPResponse(status: 200, body: Data(#"{"choices":[{"message":{"content":"Final"}}]}"#.utf8))
+    }
+}
+
+private struct SummaryProvider: LLMTransport {
+    let output: TurnOutput
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+        output.summary("preview-marker")
+        output.summary(String(repeating: "🛠", count: 3000))
+        output.summary(String(repeating: "🛠", count: 2200))
+        output.summary("latest ✓")
+        try await Task.sleep(for: .milliseconds(350))
+        output.delta("Final")
+        output.summary("late preview-marker")
+        try await Task.sleep(for: .milliseconds(100))
+        return HTTPResponse(status: 200, body: Data(#"{"choices":[{"message":{"content":"Final"}}]}"#.utf8))
     }
 }

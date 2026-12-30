@@ -21,6 +21,10 @@ struct Message: Codable, Sendable {
     let role: Role
     let text: String
     var attachments: [Attachment]? = nil
+    var buildMs: Int? = nil
+    var repaired: Bool? = nil
+    var error: String? = nil
+    var errorDetail: String? = nil
 }
 
 /// Whitelist the portable fields. Never serialize provider, job, path or owner metadata.
@@ -35,7 +39,9 @@ struct Portable: Codable, Sendable {
               messages.count <= 2_000, references.count <= 2_000 else { throw Failure.invalid }
         for item in references { try item.validate() }
         for message in messages {
-            guard message.text.utf8.count <= 512 << 10, (message.attachments?.count ?? 0) <= 16 else {
+            guard message.text.utf8.count <= 512 << 10, (message.attachments?.count ?? 0) <= 16,
+                  (message.buildMs ?? 0) >= 0, (message.error?.utf8.count ?? 0) <= 16 << 10,
+                  (message.errorDetail?.utf8.count ?? 0) <= 64 << 10 else {
                 throw Failure.invalid
             }
             for file in message.attachments ?? [] { try file.validate() }
@@ -51,12 +57,15 @@ struct Document: Codable, Sendable {
     var messages: [Message]
     let references: [Attachment]
     var job: Job?
+    // Private artifact index, not part of a portable document.
+    var localModel: BuiltModel?
+    var createdAt: Int64?
     var portable: Portable {
         Portable(schemaVersion: 1, name: project.name, script: project.script,
                  messages: messages, references: references)
     }
 
-    private enum Keys: CodingKey { case messages, references, job }
+    private enum Keys: CodingKey { case messages, references, job, localModel, createdAt }
 
     func encode(to encoder: Encoder) throws {
         try project.encode(to: encoder)
@@ -64,6 +73,8 @@ struct Document: Codable, Sendable {
         try c.encode(messages, forKey: .messages)
         try c.encode(references, forKey: .references)
         try c.encodeIfPresent(job, forKey: .job)
+        try c.encodeIfPresent(localModel, forKey: .localModel)
+        try c.encodeIfPresent(createdAt, forKey: .createdAt)
     }
 }
 
@@ -74,6 +85,8 @@ extension Document {
         messages = try c.decodeIfPresent([Message].self, forKey: .messages) ?? []
         references = try c.decodeIfPresent([Attachment].self, forKey: .references) ?? []
         job = try c.decodeIfPresent(Job.self, forKey: .job)
+        localModel = try c.decodeIfPresent(BuiltModel.self, forKey: .localModel)
+        createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt)
     }
 }
 
@@ -127,7 +140,10 @@ extension Projects {
                     references.append(Attachment(name: "Reference \(references.count + 1).txt", mime: "text/plain",
                                                  data: Data((url + "\n" + text).utf8)))
                 }
-                return Message(role: row.role == .assistant ? .assistant : .user, text: row.content, attachments: files)
+                return Message(role: row.role == .assistant ? .assistant : .user, text: row.content,
+                               attachments: files, buildMs: row.meta["exec_ms"]?.intValue,
+                               repaired: row.meta["repaired"]?.boolValue, error: row.meta["error"]?.stringValue,
+                               errorDetail: row.meta["error_detail"]?.stringValue)
             }
             let copy = Portable(schemaVersion: 1, name: session.title.isEmpty ? "New part" : session.title,
                                 script: script, messages: messages, references: references)

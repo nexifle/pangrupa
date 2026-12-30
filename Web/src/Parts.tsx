@@ -1,7 +1,9 @@
-import { useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Link, useNavigate, useRouteContext } from '@tanstack/react-router'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { RelativeTime } from './RelativeTime'
+import { home } from './viewport/camera'
 import { readArchive } from './runtime/portable'
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
 import {
@@ -15,6 +17,35 @@ import {
 import type { Project } from './runtime'
 import { panel } from './state'
 
+// A list row may reuse an already built part, never trigger a script build.
+function Thumbnail({ project, modelId }: { project: Project; modelId?: string }) {
+  const { runtime } = useRouteContext({ from: '__root__' })
+  const { data } = useQuery({
+    queryKey: ['thumbnail', project.id, project.script],
+    queryFn: () =>
+      runtime.cad!.raster(modelId!, {
+        ...home,
+        width: 96,
+        height: 96,
+        dark: false,
+        showEdges: true,
+      }),
+    enabled: !!modelId && !!runtime.cad,
+    gcTime: 15 * 60 * 1000,
+  })
+  const [src, setSrc] = useState('')
+  useEffect(() => {
+    if (!data) return
+    const url = URL.createObjectURL(data)
+    setSrc(url)
+    return () => URL.revokeObjectURL(url)
+  }, [data])
+  return (
+    <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-md bg-background">
+      {data && src ? <img alt="" src={src} /> : <Icon icon={CubeIcon} size={19} />}
+    </span>
+  )
+}
 export function Rows<T>({
   items,
   render,
@@ -53,6 +84,7 @@ export function Rows<T>({
 export function Parts({
   projects,
   projectId,
+  modelId,
   storage,
   onNewPart,
   hide,
@@ -62,6 +94,7 @@ export function Parts({
 }: {
   projects: Project[]
   projectId?: string
+  modelId?: string
   storage: string
   onNewPart: () => void
   hide: () => void
@@ -118,10 +151,9 @@ export function Parts({
             aria-label="New part"
             title="New part"
             onClick={(event) => {
-              if (!projectId) {
-                event.preventDefault()
-                onNewPart()
-              } else panel({ selected: '' })
+              if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+              event.preventDefault()
+              onNewPart()
             }}
             className="tool"
           >
@@ -192,13 +224,11 @@ export function Parts({
             onClick={() => panel({ selected: '' })}
             className={`flex items-center gap-2 rounded-lg p-1.5 hover:bg-selection ${projectId === p.id ? 'bg-selection' : ''}`}
           >
-            <span className="grid size-8 shrink-0 place-items-center rounded-md bg-background">
-              <Icon icon={CubeIcon} size={19} />
-            </span>
+            <Thumbnail key={p.id} project={p} modelId={p.id === projectId ? modelId : undefined} />
             <span className="min-w-0 leading-4">
               <span className="line-clamp-2 font-bold wrap-anywhere">{p.name}</span>
               <span className="text-xs text-muted-foreground">
-                {new Date(p.updatedAt).toLocaleDateString()}
+                <RelativeTime timestamp={p.updatedAt} />
               </span>
             </span>
           </Link>

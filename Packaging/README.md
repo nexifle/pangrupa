@@ -23,6 +23,64 @@ Packaging/
 `Packaging/out/` is generated: every script clears and rebuilds its own staging
 folder, so re-running is safe and never mixes old and new files.
 
+## Local trial package (Mode B, separate from the desktop installers)
+
+```sh
+sh Packaging/build-local.sh release
+sh Packaging/out/local/install-local.sh     # optional, per-user shortcut
+Packaging/out/local/bin/pangrupa            # open the browser
+Packaging/out/local/bin/pangrupa --help     # terminal commands
+Packaging/out/local/bin/pangrupa serve --help
+```
+
+Keep `Packaging/out/local` together or move it before installing the shortcut.
+The Linux launcher uses GTK 3 and an XEmbed tray host when available; quit from
+web Settings on desktops with no tray. The macOS installer creates a linked
+accessory app under `~/Applications` (not validated here). The Local server
+uses POSIX file locks and IPC; there is no Windows Local package yet.
+
+For existing scripts, `bin/pangrupa-cli` is a symlink to the same executable.
+Replace the command name with `pangrupa` when passing subcommands. Invoking the
+alias without arguments still prints CLI usage and exits 2. Don't put the trial
+package ahead of the desktop install in your system PATH. The CLI and browser
+share `~/.pangrupa-local/v1`; see [local API](../docs/api-local.md) for isolated
+settings and workspace selection.
+
+From `Packaging/out/local/bin`, use the saved provider without a desktop session:
+
+```sh
+./pangrupa models
+./pangrupa models --json
+./pangrupa settings set thinking on
+./pangrupa settings set effort high
+./pangrupa ask 'Make a 40 mm cube' --model gemini-4-neon --effort high
+./pangrupa ask 'Make a 40 mm cube' --model gemini-4-neon-high
+```
+
+The last two examples require an agy profile advertising that variant. `models`
+queries HTTP `/models` or the configured ACP agent without sending a prompt.
+The table groups agy variants; `-` means no reported effort levels. JSON keeps
+full IDs under `models` (`id`, `base`, `efforts`, `name`). Model options apply
+only to this turn and its repairs, ahead of saved choices and provider defaults.
+`--vision-model ID` selects the HTTP route for image requests. `--thinking`
+accepts `on`, `off` or `default`; `--effort` accepts `low`, `medium`, `high`,
+`xhigh`, `max` or `default` where supported. Reset effort to `default` before
+disabling thinking. Incompatible explicit choices fail. Changing the active
+provider, agent or HTTP model via `settings set` resets reasoning choices.
+`--offline-demo` rejects provider overrides and never contacts the provider.
+
+To check an extracted package with the Web Playwright dependencies and Chrome installed:
+
+```sh
+PANGRUPA_BROWSER=chrome node Packaging/check-local.mjs Packaging/out/local/bin/pangrupa
+node Packaging/check-models.mjs Packaging/out/local/bin/pangrupa
+```
+
+The smoke test uses a fresh directory under `PANGRUPA_TEST_DIR` (default
+`~/.cache/pangrupa-tests`), no real provider or desktop session, and keeps
+screenshots and command output files there for review.
+The model check runs a loopback HTTP fixture and a disposable ACP agent,
+including a failed first build that forces a repair with the same overrides.
 ## What the user does
 
 | Platform | Artifact | Steps |

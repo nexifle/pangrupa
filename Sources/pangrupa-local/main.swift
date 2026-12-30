@@ -9,5 +9,8 @@ if arguments == ["--cad-worker"] {
 } else if !alias && (arguments.isEmpty || arguments.first == "serve") {
     exit(await LocalServer.run(Array(arguments.dropFirst())))
 } else {
-    exit(CLI.run(arguments: arguments))
+    if !alias && (arguments == ["--help"] || arguments == ["-h"]) {
+        print("Start Local without arguments, or use `\(PangrupaProduct.cliName) serve --help` for server options.\n")
+    }
+    exit(CLI.run(arguments: arguments, backend: LocalCLI()))
 }

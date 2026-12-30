@@ -18,15 +18,38 @@ function attachment({ name, mime, data }: Attachment): Attachment {
   if (data) atob(data)
   return { name, mime, data }
 }
-function message({ role, text, attachments = [] }: Message): Message {
+function message({
+  role,
+  text,
+  attachments = [],
+  buildMs,
+  repaired,
+  error,
+  errorDetail,
+}: Message): Message {
   if (
     (role !== 'user' && role !== 'assistant') ||
     typeof text !== 'string' ||
     attachments.length > 16 ||
+    (buildMs !== undefined && (!Number.isSafeInteger(buildMs) || buildMs < 0)) ||
+    (repaired !== undefined && typeof repaired !== 'boolean') ||
+    (error !== undefined &&
+      (typeof error !== 'string' || new TextEncoder().encode(error).length > 16 * 1024)) ||
+    (errorDetail !== undefined &&
+      (typeof errorDetail !== 'string' ||
+        new TextEncoder().encode(errorDetail).length > 64 * 1024)) ||
     new TextEncoder().encode(text).length > 512 * 1024
   )
     invalid()
-  return { role, text, attachments: attachments.map(attachment) }
+  return {
+    role,
+    text,
+    attachments: attachments.map(attachment),
+    buildMs,
+    repaired,
+    error,
+    errorDetail,
+  }
 }
 // Reconstruct the portable fields on both sides. Never copy a source ID, job,
 // provider config or arbitrary extension into another workspace.
@@ -50,14 +73,14 @@ export function portable({ schemaVersion, name, script, messages, references }: 
   }
 }
 export async function readArchive(file: File) {
-  if (file.size > 64 * MiB) throw new Error('Project files must be 64 MB or smaller.')
+  if (file.size > 64 * MiB) throw new Error('Project files must be 64 MiB or smaller.')
   try {
     return portable(JSON.parse(await file.text()))
   } catch {
     invalid()
   }
 }
-export async function attachments(files: File[]): Promise<Attachment[]> {
+export function validateFiles(files: File[], maxSTL = 20) {
   if (files.some((file) => !file.size)) throw new Error('Choose a non-empty attachment.')
   const images = files.filter((file) => !file.name.toLowerCase().endsWith('.stl'))
   if (
@@ -68,9 +91,16 @@ export async function attachments(files: File[]): Promise<Attachment[]> {
     ) ||
     images.reduce((sum, file) => sum + file.size, 0) > 8 * MiB
   )
-    throw new Error('Choose up to three PNG, JPEG or WebP images (4 MB each, 8 MB total).')
-  if (files.length - images.length > 1 || files.some((file) => file.size > 20 * MiB))
-    throw new Error('Choose one STL up to 20 MB.')
+    throw new Error('Choose up to three PNG, JPEG or WebP images (4 MiB each, 8 MiB total).')
+  if (
+    files.length - images.length > 1 ||
+    files.some((file) => !images.includes(file) && file.size > maxSTL * MiB)
+  )
+    throw new Error(`Choose one STL up to ${maxSTL} MiB.`)
+  return images
+}
+export async function attachments(files: File[], maxSTL = 20): Promise<Attachment[]> {
+  const images = validateFiles(files, maxSTL)
   return Promise.all(
     files.map(
       (file) =>

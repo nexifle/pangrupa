@@ -85,20 +85,12 @@ public final class ProviderHTTP: NSObject, URLSessionDataDelegate, @unchecked Se
     }
 }
 
-/// Parse bytes rather than converting arbitrary network fragments to strings:
-/// both CRLF and a single UTF-8 scalar can span callbacks.
-struct ModelStream: Sendable {
-    let shape: LLMClient.ProviderShape
+/// Hold back a possible credential prefix until the next provider event.
+private struct CredentialFilter: Sendable {
     private let key: [UInt8], fallback: [Int]
-    let emit: @Sendable (String) -> Void
-    private var line = Data(), event = Data()
-    private var afterCR = false, completed = false
-    private var matched = 0, reply = ""
-    private var reason: String?
-    private let invalid = LLMError("Incomplete or invalid model stream.")
+    private(set) var matched = 0
 
-    init(shape: LLMClient.ProviderShape, secret: String, emit: @escaping @Sendable (String) -> Void) {
-        self.shape = shape; self.emit = emit
+    init(_ secret: String) {
         let bytes = Array(secret.utf8)
         var table = [Int](repeating: 0, count: bytes.count)
         for i in bytes.indices.dropFirst() {
@@ -108,6 +100,98 @@ struct ModelStream: Sendable {
             table[i] = n
         }
         key = bytes; fallback = table
+    }
+
+    mutating func consume(_ text: String) -> String {
+        guard !key.isEmpty else { return text }
+        // Prefix fallback keeps repeated-prefix keys linear across arbitrary splits.
+        var bytes = [UInt8]()
+        for byte in text.utf8 {
+            while matched > 0 && key[matched] != byte {
+                let keep = fallback[matched - 1]
+                bytes.append(contentsOf: key.prefix(matched - keep))
+                matched = keep
+            }
+            if key[matched] != byte { bytes.append(byte); continue }
+            matched += 1
+            if matched == key.count {
+                bytes.append(contentsOf: "[redacted]".utf8)
+                matched = 0
+            }
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    mutating func finish() -> String {
+        defer { matched = 0 }
+        return String(decoding: key.prefix(matched), as: UTF8.self)
+    }
+}
+
+/// Only explicitly public summary events enter this independent, bounded lane.
+/// Stop at a data URI rather than guessing where an inline payload ends.
+struct PublicSummary: Sendable {
+    private var credential: CredentialFilter
+    private let emit: @Sendable (String) -> Void
+    private var stopped = false
+    private var pending = [UInt8]()
+    private static let marker = Array("data:".utf8)
+
+    init(secret: String, emit: @escaping @Sendable (String) -> Void) {
+        credential = CredentialFilter(secret)
+        self.emit = emit
+    }
+
+    mutating func append(_ text: String) {
+        guard !stopped else { return }
+        process(credential.consume(text))
+    }
+
+    private mutating func process(_ text: String) {
+        var out = [UInt8]()
+        for byte in text.utf8 {
+            let lower = (65...90).contains(byte) ? byte + 32 : byte
+            if lower != Self.marker[pending.count] {
+                out += pending
+                pending.removeAll(keepingCapacity: true)
+            }
+            if lower != Self.marker[pending.count] { out.append(byte); continue }
+            pending.append(byte)
+            if pending.count == Self.marker.count {
+                stopped = true
+                out += "[redacted]".utf8
+                break
+            }
+        }
+        if !out.isEmpty { emit(String(decoding: out, as: UTF8.self)) }
+    }
+
+    mutating func finish() {
+        guard !stopped else { return }
+        process(credential.finish())
+        if !stopped, !pending.isEmpty { emit(String(decoding: pending, as: UTF8.self)) }
+        stopped = true
+    }
+}
+
+/// Parse bytes rather than converting arbitrary network fragments to strings:
+/// both CRLF and a single UTF-8 scalar can span callbacks.
+struct ModelStream: Sendable {
+    let shape: LLMClient.ProviderShape
+    private var credential: CredentialFilter
+    private var summary: PublicSummary?
+    let emit: @Sendable (String) -> Void
+    private var line = Data(), event = Data()
+    private var afterCR = false, completed = false
+    private var reply = ""
+    private var reason: String?
+    private let invalid = LLMError("Incomplete or invalid model stream.")
+
+    init(shape: LLMClient.ProviderShape, secret: String, onSummary: (@Sendable (String) -> Void)? = nil,
+         emit: @escaping @Sendable (String) -> Void) {
+        self.shape = shape; self.emit = emit
+        credential = CredentialFilter(secret)
+        summary = onSummary.map { PublicSummary(secret: secret, emit: $0) }
     }
 
     mutating func receive(_ data: Data) throws {
@@ -137,16 +221,25 @@ struct ModelStream: Sendable {
                     reason = finish == "length" ? "length" : "stop"; completed = true
                 }
             case .openAIResponses:
+                if !completed, type == "response.reasoning_summary_text.delta", let delta = root["delta"]?.stringValue {
+                    summary?.append(delta)
+                }
                 if type == "response.output_text.delta" { text = root["delta"]?.stringValue }
                 if type == "response.completed" || type == "response.incomplete" {
                     completed = true; reason = type == "response.incomplete" ? "length" : "stop"
-                    if reply.isEmpty, matched == 0, let response = root["response"] {
+                    if reply.isEmpty, credential.matched == 0, let response = root["response"] {
                         text = LLMClient.parseResponses(response).reply
                     }
                 }
             case .anthropic:
-                if type == "content_block_delta" { text = root["delta"]?["text"]?.stringValue }
-                if type == "content_block_start" { text = root["content_block"]?["text"]?.stringValue }
+                if type == "content_block_delta", let delta = root["delta"],
+                   (delta["type"]?.stringValue ?? "text_delta") == "text_delta" {
+                    text = delta["text"]?.stringValue
+                }
+                if type == "content_block_start", let block = root["content_block"],
+                   (block["type"]?.stringValue ?? "text") == "text" {
+                    text = block["text"]?.stringValue
+                }
                 if type == "message_delta" { reason = root["delta"]?["stop_reason"]?.stringValue == "max_tokens" ? "length" : "stop" }
                 if type == "message_stop" { completed = true }
             case .acp: throw invalid
@@ -159,26 +252,9 @@ struct ModelStream: Sendable {
         }
     }
 
-    /// Hold back only a suffix that could become an echoed credential in the
-    /// next event, so ordinary tokens are visible before the request finishes.
     private mutating func append(_ text: String) {
-        guard !key.isEmpty else { reply += text; emit(text); return }
-        // Prefix fallback keeps repeated-prefix keys linear across arbitrary splits.
-        var bytes = [UInt8]()
-        for byte in text.utf8 {
-            while matched > 0 && key[matched] != byte {
-                let keep = fallback[matched - 1]
-                bytes.append(contentsOf: key.prefix(matched - keep))
-                matched = keep
-            }
-            if key[matched] != byte { bytes.append(byte); continue }
-            matched += 1
-            if matched == key.count {
-                bytes.append(contentsOf: "[redacted]".utf8)
-                matched = 0
-            }
-        }
-        let safe = String(decoding: bytes, as: UTF8.self)
+        summary?.finish()
+        let safe = credential.consume(text)
         if !safe.isEmpty { reply += safe; emit(safe) }
     }
 
@@ -186,10 +262,9 @@ struct ModelStream: Sendable {
         if !line.isEmpty { try consumeLine() }
         try consumeLine()
         guard completed else { throw invalid }
-        if matched > 0 {
-            let tail = String(decoding: key.prefix(matched), as: UTF8.self)
-            reply += tail; emit(tail); matched = 0
-        }
+        summary?.finish()
+        let tail = credential.finish()
+        if !tail.isEmpty { reply += tail; emit(tail) }
         return LLMReply(reply: reply.trimmingCharacters(in: .whitespacesAndNewlines), finishReason: reason)
     }
 }

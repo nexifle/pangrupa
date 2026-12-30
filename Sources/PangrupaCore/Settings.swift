@@ -130,11 +130,13 @@ public struct ACPAgent: Codable, Equatable, Sendable {
         return id
     }
 
+    /// Discovery only supports a configured agy command, never its display name,
+    /// profile ID, wrappers, or a relative path inside an untrusted working directory.
+    public var isAgy: Bool {
+        command == "agy" || ((command.hasPrefix("/") || command.hasPrefix("~/")) && command.hasSuffix("/agy"))
+    }
+
     /// The profile a fresh install starts with.
-    ///
-    /// This is the one place an agent's name appears: the app never branches on
-    /// it. Editing or deleting this profile, or adding another one, is ordinary
-    /// settings data.
     public static let seed = ACPAgent(
         id: "antigravity", name: "Antigravity (agy)", command: "agy", args: "acp --stdio")
 }
@@ -165,10 +167,15 @@ public struct LLMSettings: Codable, Equatable, Sendable {
     public var maxTokens: Int
     /// Maximum automatic repair rounds per turn (default 3).
     public var repairMaxRounds: Int
+    /// `default` leaves the provider's own reasoning behavior unchanged.
+    public var thinking: String
+    public var effort: String
     /// The ACP agent profiles the app can run (default: one seeded profile).
     public var acpAgents: [ACPAgent]
     /// The profile the `acp` provider uses.
     public var acpAgentId: String
+    /// One-turn explicit CLI choice. Not persisted in the settings document.
+    var requireACPModelSelection = false
 
     /// The selected ACP profile, when the id resolves.
     public var selectedACPAgent: ACPAgent? {
@@ -200,6 +207,8 @@ public struct LLMSettings: Codable, Equatable, Sendable {
         timeoutSeconds: Double = 600,
         maxTokens: Int = 32768,
         repairMaxRounds: Int = 3,
+        thinking: String = "default",
+        effort: String = "default",
         acpAgents: [ACPAgent] = [ACPAgent.seed],
         acpAgentId: String = ACPAgent.seed.id
     ) {
@@ -212,6 +221,8 @@ public struct LLMSettings: Codable, Equatable, Sendable {
         self.timeoutSeconds = timeoutSeconds
         self.maxTokens = maxTokens
         self.repairMaxRounds = repairMaxRounds
+        self.thinking = thinking
+        self.effort = effort
         self.acpAgents = acpAgents
         self.acpAgentId = acpAgentId
     }
@@ -225,6 +236,7 @@ public struct LLMSettings: Codable, Equatable, Sendable {
         case timeoutSeconds = "timeout_seconds"
         case maxTokens = "max_tokens"
         case repairMaxRounds = "repair_max_rounds"
+        case thinking, effort
         case acpAgents = "acp_agents"
         case acpAgentId = "acp_agent_id"
     }
@@ -260,6 +272,8 @@ public struct LLMSettings: Codable, Equatable, Sendable {
         maxTokens = try c.decodeIfPresent(Int.self, forKey: .maxTokens) ?? defaults.maxTokens
         repairMaxRounds =
             try c.decodeIfPresent(Int.self, forKey: .repairMaxRounds) ?? defaults.repairMaxRounds
+        thinking = try c.decodeIfPresent(String.self, forKey: .thinking) ?? defaults.thinking
+        effort = try c.decodeIfPresent(String.self, forKey: .effort) ?? defaults.effort
         acpAgents = try c.decodeIfPresent([ACPAgent].self, forKey: .acpAgents) ?? defaults.acpAgents
         acpAgentId = try c.decodeIfPresent(String.self, forKey: .acpAgentId) ?? defaults.acpAgentId
     }
@@ -380,6 +394,9 @@ public enum SettingsValidation {
                 FieldError(
                     field: "llm.provider",
                     message: "provider must be openai, openai-responses, anthropic or acp"))
+        }
+        if let message = s.llm.reasoningValidationError {
+            errors.append(FieldError(field: "llm.thinking", message: message))
         }
         // The ACP rules only apply while `acp` is selected: the settings sheet
         // draws those rows only for that provider, and an error on a row the

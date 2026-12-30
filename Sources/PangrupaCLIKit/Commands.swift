@@ -42,16 +42,33 @@ struct AskOutcome: Sendable {
     var stderr: String = ""
 }
 
-/// The mutable result of the async `ask` half, filled before the semaphore is
-/// signalled.
-final class ResultBox: @unchecked Sendable {
-    let done = DispatchSemaphore(value: 0)
-    var outcome = AskOutcome()
+/// The one-shot CLI entry point is synchronous. Inherit its task-local backend
+/// and publish the result only after the async command has finished.
+private final class ResultBox<Value: Sendable>: @unchecked Sendable {
+    private let done = DispatchSemaphore(value: 0)
+    private var result: Result<Value, Error>?
+
+    static func wait(_ action: @escaping @Sendable () async throws -> Value) throws -> Value {
+        let box = ResultBox()
+        Task {
+            do { box.result = .success(try await action()) }
+            catch { box.result = .failure(error) }
+            box.done.signal()
+        }
+        box.done.wait()
+        return try box.result!.get()
+    }
 }
 
 // MARK: - The CLI
 
 public enum CLI {
+    @TaskLocal private static var backend: (any CLIBackend)?
+    private static var paths: AppPaths { backend?.paths ?? AppPaths() }
+
+    public static func run(arguments: [String], backend: any CLIBackend) -> Int32 {
+        $backend.withValue(backend) { run(arguments: arguments) }
+    }
     /// Run one command line and return the exit status.
     public static func run(arguments: [String]) -> Int32 {
         guard let command = arguments.first else {
@@ -63,6 +80,7 @@ public enum CLI {
             switch command {
             case "run": return try commandRun(rest)
             case "ask": return try commandAsk(rest)
+            case "models": return try commandModels(rest)
             case "profile": return try commandProfile(rest)
             case "render": return try commandRender(rest)
             case "sessions": return try commandSessions(rest)
@@ -126,7 +144,7 @@ public enum CLI {
         let name = parsed.value("name") ?? defaultName
         let outDir = fileURL(parsed.value("out") ?? ".").standardizedFileURL
 
-        let settings = SettingsStore(url: AppPaths().settingsURL).load()
+        let settings = SettingsStore(url: paths.settingsURL).load()
         let scratch = FileManager.default.temporaryDirectory
             .appendingPathComponent("pangrupa-run-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
@@ -177,11 +195,29 @@ public enum CLI {
         return 0
     }
 
+    private static var discovery: ModelDiscovery {
+        ModelDiscovery(scratch: paths.dataDir.appendingPathComponent("acp", isDirectory: true))
+    }
+
+    static func commandModels(_ argv: [String]) throws -> Int32 {
+        let parsed = try CLIParser.parse(argv, valueOptions: [], flagOptions: ["json"])
+        if parsed.flag("help") { Output.out(Help.models); return 0 }
+        guard parsed.positionals.isEmpty else { throw CLIUsage("models takes no arguments") }
+        let store = SettingsStore(url: paths.settingsURL)
+        var settings = store.load()
+        settings.llm.apiKey = store.resolveAPIKey(settings)
+        let models = try ResultBox.wait { [settings] in
+            do { return try await discovery.list(settings) }
+            catch { throw CLIError.failure(error.localizedDescription) }
+        }
+        Output.out(try CLIModels.format(models, json: parsed.flag("json")))
+        return 0
+    }
     // MARK: ask
 
     static func commandAsk(_ argv: [String]) throws -> Int32 {
         let parsed = try CLIParser.parse(
-            argv, valueOptions: ["out", "session"],
+            argv, valueOptions: ["out", "session"] + CLIModels.flags,
             flagOptions: ["new", "offline-demo", "json", "verbose"])
         if parsed.flag("help") {
             Output.out(Help.ask)
@@ -193,28 +229,16 @@ public enum CLI {
             throw CLIError.usage("give either --session or --new, not both")
         }
 
-        // Blocking wrapper for the async turn: the CLI is a one-shot process.
-        let box = ResultBox()
+        let overrides = try CLIModels(parsed)
         let offline = parsed.flag("offline-demo")
         let verbose = parsed.flag("verbose")
         let outArg = parsed.value("out")
         let jsonOut = parsed.flag("json")
 
-        Task.detached {
-            do {
-                box.outcome = try await runAsk(
-                    prompt: prompt, sessionID: sessionID, offline: offline, outArg: outArg,
-                    jsonOut: jsonOut, verbose: verbose)
-            } catch let error as CLIError {
-                box.outcome = AskOutcome(status: error.code, stderr: error.message)
-            } catch {
-                box.outcome = AskOutcome(status: 1, stderr: describe(error))
-            }
-            box.done.signal()
+        let outcome = try ResultBox.wait {
+            try await runAsk(prompt: prompt, sessionID: sessionID, offline: offline, outArg: outArg,
+                             jsonOut: jsonOut, verbose: verbose, overrides: overrides)
         }
-        box.done.wait()
-
-        let outcome = box.outcome
         if !outcome.stdout.isEmpty { Output.out(outcome.stdout) }
         if !outcome.stderr.isEmpty {
             Output.err("\(PangrupaProduct.cliName) ask: " + outcome.stderr)
@@ -225,10 +249,9 @@ public enum CLI {
     /// The async half of `ask`: one `Workspace.send` plus the reporting.
     private static func runAsk(
         prompt: String, sessionID: String?, offline: Bool, outArg: String?, jsonOut: Bool,
-        verbose: Bool
+        verbose: Bool, overrides: CLIModels
     ) async throws -> AskOutcome {
         let environment = ProcessInfo.processInfo.environment
-        let paths = AppPaths(environment: environment)
 
         // Offline mode never opens the user's credentials, runs an ACP profile or writes a settings copy.
         let settingsStore: SettingsStore
@@ -244,11 +267,15 @@ public enum CLI {
             transport = nil
         }
 
-        let workspace = Workspace(paths: paths, settingsStore: settingsStore, transport: transport)
-        guard workspace.hasPersistentStore else { throw CLIError.failure("Journal locked or unavailable.") }
+        let transaction = try backend?.open(id: sessionID, writing: true, settings: settingsStore, transport: transport)
+        let workspace = transaction?.workspace ?? Workspace(paths: paths, settingsStore: settingsStore, transport: transport)
+        guard transaction != nil || workspace.hasPersistentStore else { throw CLIError.failure("Journal locked or unavailable.") }
+        if !overrides.isEmpty {
+            workspace.useProcessSettings(try await overrides.apply(workspace.settings, using: discovery))
+        }
 
         let session: PartSession
-        if let sessionID {
+        if let sessionID = sessionID ?? transaction?.id {
             guard let existing = workspace.session(id: sessionID) else {
                 throw CLIError.failure("no such part: \(sessionID) (see `\(PangrupaProduct.cliName) sessions`)")
             }
@@ -262,6 +289,7 @@ public enum CLI {
             Output.err("· " + eventLine(event))
         }
         let result = await workspace.send(sessionID: session.id, message: prompt, onEvent: events)
+        try transaction?.commit(result)
 
         // Where the artifacts live for this run.
         let workspaceFiles = ArtifactFiles(
@@ -433,7 +461,7 @@ public enum CLI {
             }
         } else {
             let source = try String(contentsOf: url, encoding: .utf8)
-            let settings = SettingsStore(url: AppPaths().settingsURL).load()
+            let settings = SettingsStore(url: paths.settingsURL).load()
             do {
                 mesh = try ScriptEngine.run(
                     source, timeoutSeconds: max(1, settings.execTimeoutSeconds)).mesh
@@ -475,14 +503,19 @@ public enum CLI {
 
     // MARK: sessions
 
+    private static func reader(id: String?) throws -> Workspace {
+        if let backend { return try backend.open(id: id, writing: false, settings: nil, transport: nil).workspace }
+        let workspace = Workspace(paths: paths)
+        guard workspace.hasPersistentStore else { throw CLIError.failure("Journal locked or unavailable.") }
+        return workspace
+    }
     static func commandSessions(_ argv: [String]) throws -> Int32 {
         let parsed = try CLIParser.parse(argv, valueOptions: [], flagOptions: ["json"])
         if parsed.flag("help") {
             Output.out(Help.sessions)
             return 0
         }
-        let workspace = Workspace(paths: AppPaths())
-        guard workspace.hasPersistentStore else { throw CLIError.failure("Journal locked or unavailable.") }
+        let workspace = try reader(id: nil)
         let sessions = workspace.sessions().sorted { $0.updatedAt > $1.updatedAt }
 
         if parsed.flag("json") {
@@ -538,8 +571,8 @@ public enum CLI {
         }
         let id = try parsed.requiredPositional(
             0, "a part id (see `\(PangrupaProduct.cliName) sessions`)")
-        let workspace = Workspace(paths: AppPaths())
-        guard workspace.hasPersistentStore else { throw CLIError.failure("Journal locked or unavailable.") }
+        let local = try backend?.open(id: id, writing: false, settings: nil, transport: nil)
+        let workspace = try local?.workspace ?? reader(id: id)
         guard let session = workspace.session(id: id) else {
             throw CLIError.failure(
                 "no such part: \(id) (see `\(PangrupaProduct.cliName) sessions`)")
@@ -554,7 +587,7 @@ public enum CLI {
             pgs: model.flatMap { workspace.modelFileURL(modelID: $0.id, filename: "model.pgs") })
 
         if parsed.flag("json") {
-            let payload: JSONValue = [
+            var payload: [String: JSONValue] = [
                 "session": sessionValue(session),
                 "messages": .array(messages.map(messageValue)),
                 "model": model.map { modelValue($0) } ?? .null,
@@ -562,7 +595,8 @@ public enum CLI {
                 "files": files.json,
                 "artifacts": TurnJSON.artifacts(modelID: model?.id, files: files),
             ]
-            Output.out(CLIFormat.json(payload))
+            if let source = local?.script { payload["script"] = .string(source) }
+            Output.out(CLIFormat.json(.object(payload)))
             return 0
         }
 
@@ -574,6 +608,9 @@ public enum CLI {
                 ("updated", CLIFormat.timestamp(session.updatedAt)),
                 ("messages", String(messages.count)),
             ]))
+        if let script = local?.script, !script.isEmpty, !messages.contains(where: { $0.code == script }) {
+            Output.out("script:\n" + CLIFormat.indent(script))
+        }
         for message in messages {
             Output.out("")
             Output.out(
@@ -622,7 +659,8 @@ public enum CLI {
     // MARK: settings
 
     static func commandSettings(_ argv: [String]) throws -> Int32 {
-        let paths = AppPaths()
+        let lock = ["set", "migrate"].contains(argv.first ?? "") ? try backend?.lockSettings() : nil
+        defer { withExtendedLifetime(lock) {} }
         let store = SettingsStore(url: paths.settingsURL)
 
         if argv.first == "migrate" {
@@ -656,7 +694,17 @@ public enum CLI {
                 value = input
             }
             var settings = store.load()
-            try key.apply(value, to: &settings)
+            if [.textModel, .visionModel, .baseURL].contains(key) {
+                try CLIModels.rejectKeyEcho([value], settings: settings)
+            }
+            if key == .effort, settings.llm.provider == "acp", settings.llm.selectedACPAgent?.isAgy == true {
+                settings = try ResultBox.wait { [settings, value] in
+                    do { return try await discovery.resolve(settings, model: nil, effort: value) }
+                    catch { throw CLIError.failure(error.localizedDescription) }
+                }
+            } else {
+                try key.apply(value, to: &settings)
+            }
             let candidate = SettingsValidation.sanitized(settings)
             let errors = SettingsValidation.validate(candidate)
             if !errors.isEmpty {
@@ -718,7 +766,6 @@ public enum CLI {
             return 0
         }
         let environment = ProcessInfo.processInfo.environment
-        let paths = AppPaths(environment: environment)
         let store = SettingsStore(url: paths.settingsURL, environment: environment)
         let settings = store.load()
         let fileManager = FileManager.default
@@ -757,7 +804,7 @@ public enum CLI {
             ? settings.llm.selectedACPAgent : nil
         let acpCommand: String? = acpAgent.map { agent in
             let command = agent.command.trimmingCharacters(in: .whitespacesAndNewlines)
-            let args = agent.args.trimmingCharacters(in: .whitespacesAndNewlines)
+            let args = agent.args.isEmpty ? "" : "(hidden)"
             return args.isEmpty ? command : command + " " + args
         }
         let acpModel: String? = acpAgent.map { agent in

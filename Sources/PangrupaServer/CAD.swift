@@ -22,12 +22,16 @@ struct Build: Codable, Equatable {
     let triangleCount: Int
     let min, max: [Double]
     let volume: Double
+    var builtAt, buildDurationMS: Int64
+    let printability: PrintabilityReport
+    let guides: [Guide]
     let parts: [Part]
 }
 
 struct Model: Sendable {
     let build: Build
-    let mesh, stl: Data
+    let mesh, coordinates: Data
+    let packetSize: Int
     static let limit = 500_000
     private static let coordinateLimit = 1_000_000.0
 
@@ -46,13 +50,18 @@ struct Model: Sendable {
     }
 
     init(script: String, id: String = UUID().uuidString.lowercased()) throws {
-        let solid: Mesh
-        do { solid = try ScriptEngine.run(script, timeoutSeconds: 25).mesh }
+        let started = ContinuousClock.now
+        let result: ScriptRunResult
+        do { result = try ScriptEngine.run(script, timeoutSeconds: 25) }
         catch let error as ScriptError { throw Failure("script", error.description) }
+        let solid = result.mesh
         let count = solid.triangles.count
         if let error = Self.validationError(solid) { throw error }
         var bytes = Data("PGM1".utf8)
         bytes.reserveCapacity(8 + count * 36)
+        // PGM1 rounds coordinates to Float for display. Keep originals for every
+        // exporter so fine features and normals survive without re-running the script.
+        var precise = Data(capacity: count * 72)
         func append(_ bits: UInt32) {
             withUnsafeBytes(of: bits.littleEndian) { bytes.append(contentsOf: $0) }
         }
@@ -61,29 +70,37 @@ struct Model: Sendable {
             for p in [t.a, t.b, t.c] {
                 for value in [p.x, p.y, p.z] {
                     append(Float(value).bitPattern)
+                    withUnsafeBytes(of: value.bitPattern.littleEndian) { precise.append(contentsOf: $0) }
                 }
             }
         }
         let box = solid.bbox
+        let report = MeshProfiler.printability(for: solid)
+        let elapsed = started.duration(to: .now).components
         build = Build(modelId: id, triangleCount: count,
                       min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z],
                       volume: solid.volume,
+                      builtAt: Int64(Date().timeIntervalSince1970 * 1000),
+                      buildDurationMS: elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000,
+                      printability: report, guides: result.guides,
                       parts: [.init(id: "part", name: "part", firstTriangle: 0, triangleCount: count)])
         mesh = bytes
-        // Preserve double-precision normals. Never rebuild the script for export.
-        stl = STLExport.binaryData(solid)
+        coordinates = precise
+        packetSize = bytes.count + precise.count
     }
 
-    // Private pipe framing: one compact JSON line, then PGM1 and binary STL.
+    // Private pipe framing: one compact JSON line, then PGM1 and nine Doubles per triangle.
     init(packet: Data) throws {
-        guard let split = packet.firstIndex(of: 10) else { throw Failure.worker }
+        guard packet.count <= 64 << 20, let split = packet.firstIndex(of: 10),
+              split - packet.startIndex <= 10 << 20 else { throw Failure.worker }
+        packetSize = packet.count
         build = try JSONDecoder().decode(Build.self, from: packet.prefix(upTo: split))
         let start = split + 1
         guard (1...Self.limit).contains(build.triangleCount),
-              packet.count == start + 92 + 86 * build.triangleCount else { throw Failure.worker }
+              packet.endIndex == start + 8 + 108 * build.triangleCount else { throw Failure.worker }
         let end = start + 8 + 36 * build.triangleCount
         mesh = packet.subdata(in: start..<end)
-        stl = packet.subdata(in: end..<packet.endIndex)
+        coordinates = packet.subdata(in: end..<packet.endIndex)
     }
 }
 
@@ -93,11 +110,17 @@ struct Raster: Codable {
     let dark: Bool
     let selectedPartId: String?
     var showEdges: Bool? = nil
+    var projection: String? = nil
+    var faceStyle: String? = nil
+    var xRay: Bool? = nil
+    var showBackEdges: Bool? = nil
 
     func validate() throws {
         guard (1...2048).contains(width), (1...2048).contains(height),
               abs(azimuthDegrees) <= 1_000_000, abs(elevationDegrees) <= 90,
               (0.01...100).contains(zoom), abs(panX) <= 10, abs(panY) <= 10,
+              CameraProjection(rawValue: projection ?? "parallel") != nil,
+              FaceStyle(rawValue: faceStyle ?? "shaded") != nil,
               selectedPartId == nil || selectedPartId == "part" else { throw Failure.invalid }
     }
 
@@ -117,21 +140,22 @@ struct Raster: Codable {
             return Mesh(triangles: (0..<count).map { _ in Tri(point(), point(), point()) })
         }
         var camera = OrbitCamera(azimuthDegrees: azimuthDegrees, elevationDegrees: elevationDegrees,
-                                 zoom: zoom, target: solid.bbox.center, projection: .parallel)
+                                 zoom: zoom, target: solid.bbox.center,
+                                 projection: CameraProjection(rawValue: projection ?? "") ?? .parallel)
         camera.panX = panX
         camera.panY = panY
         // Match ViewportRenderer's linen/clay/white matte mix without importing the desktop UI.
         let color = selectedPartId != nil ? Vec3(216, 153, 98) : Vec3(228.54258, 199.2632, 176.12216)
         let edge = dark ? Vec3(228, 224, 225) : Vec3(73, 54, 40)
         var style = RenderStyle(background: .zero, baseColor: color * (1.0 / 255),
-                                showEdges: showEdges ?? true, edgeColor: edge * (1.0 / 255), supersample: 1)
+                                showEdges: showEdges ?? true, edgeColor: edge * (1.0 / 255), supersample: 1,
+                                faceStyle: FaceStyle(rawValue: faceStyle ?? "") ?? .shaded,
+                                xRay: xRay ?? false, showBackEdges: showBackEdges ?? false,
+                                hiddenLineColor: (dark ? Vec3(68, 59, 53) : Vec3(251, 251, 251)) * (1.0 / 255),
+                                frontFaceColor: dark ? Vec3(0.88, 0.88, 0.87) : Vec3(0.95, 0.95, 0.94))
+        style.transparentBackground = true
         style.matteKey = Vec3(-0.43, 0.69, 0.58)
-        var image = MeshRaster.render(mesh: solid, camera: camera, width: width, height: height, style: style)
-        // Matte shading never produces black; remove the background for the web grid.
-        for i in stride(from: 0, to: image.pixels.count, by: 4) where image.pixels[i] == 0 {
-            image.pixels[i + 3] = 0
-        }
-        return image.pngData()
+        return MeshRaster.render(mesh: solid, camera: camera, width: width, height: height, style: style).pngData()
     }
 }
 
@@ -164,9 +188,11 @@ public enum CADWorker {
             let input = FileHandle.standardInput.readDataToEndOfFile()
             if input.first == 1 {
                 let model = try Model(script: String(decoding: input.dropFirst(), as: UTF8.self))
-                try output.write(contentsOf: JSONEncoder().encode(model.build) + Data([10]))
+                let metadata = try JSONEncoder().encode(model.build)
+                guard metadata.count <= 10 << 20 else { throw Failure.worker }
+                try output.write(contentsOf: metadata + Data([10]))
                 try output.write(contentsOf: model.mesh)
-                try output.write(contentsOf: model.stl)
+                try output.write(contentsOf: model.coordinates)
             } else if input.first == 2, let split = input.firstIndex(of: 10) {
                 let raster = try JSONDecoder().decode(Raster.self, from: input[1..<split])
                 try output.write(contentsOf: raster.render(input[(split + 1)...]))
@@ -176,6 +202,9 @@ public enum CADWorker {
                 let engine = ScriptCadEngine(modelsDir: root, timeoutSeconds: 25)
                 let run = engine.execute(code: code, ownerID: "turn", validate: { Model.validationError($0)?.message })
                 try output.write(contentsOf: JSONEncoder().encode(run))
+            } else if input.first == 4, let split = input.firstIndex(of: 10),
+                      let format = ModelFormat(rawValue: String(decoding: input[1..<split], as: UTF8.self)) {
+                try output.write(contentsOf: format.encode(input[(split + 1)...]))
             } else { return 1 }
             return 0
         } catch let error as Failure {
@@ -204,7 +233,8 @@ public enum CADWorker {
         process.standardInput = source
         process.standardOutput = sink
         process.standardError = FileHandle.nullDevice
-        try process.run()
+        try WorkerPool.shared.launch(process)
+        defer { WorkerPool.shared.remove(process) }
         let watchdog = DispatchWorkItem {
             if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) }
         }
@@ -250,7 +280,7 @@ actor Models {
             let packet = try await CADWorker.execute(Data([1]) + Data(command.script.utf8))
             let model = try Model(packet: packet)
             cache.append(model)
-            while cache.count > 8 || cache.reduce(0, { $0 + $1.mesh.count + $1.stl.count }) > 64 << 20 {
+            while cache.count > 8 || cache.reduce(0, { $0 + $1.packetSize }) > 64 << 20 {
                 cache.removeFirst()
             }
             await events.send(command.jobId, "completed")
@@ -264,6 +294,15 @@ actor Models {
     func get(_ id: String) throws -> Model {
         guard let model = cache.first(where: { $0.build.modelId == id }) else { throw Failure.missing }
         return model
+    }
+
+    func export(_ id: String, format: ModelFormat) async throws -> Data {
+        let model = try get(id)
+        try admit()
+        defer { active -= 1 }
+        let bytes = try await CADWorker.execute(Data([4]) + Data(format.rawValue.utf8) + Data([10]) + model.coordinates)
+        guard !bytes.isEmpty else { throw Failure.worker }
+        return bytes
     }
 
     func render(_ id: String, camera: Raster) async throws -> Data {

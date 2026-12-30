@@ -168,8 +168,13 @@ local(
     const height = await sheet.evaluate((node: HTMLElement) => node.offsetHeight)
     await page.keyboard.press('Escape')
     await trigger.click()
-    await model.fill('current-model')
+    // Compare the initial form, before a model edit adds reasoning controls.
+    await expect(model).toBeVisible()
+    await expect(model).toHaveValue('gpt-4.1')
     expect(await sheet.evaluate((node: HTMLElement) => node.offsetHeight)).toBe(height)
+    await model.fill('current-model')
+    await expect(sheet.getByRole('combobox', { name: 'Thinking' })).toBeVisible()
+    await expect(sheet.getByRole('combobox', { name: 'Effort' })).toBeVisible()
     release.resolve()
     await late.promise
     await expect(model).toBeFocused()

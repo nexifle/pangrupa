@@ -25,6 +25,18 @@ it('switches destination, clears a typed key and leaves only the selected provid
   await waitFor(() => expect(save).toHaveBeenCalledWith(defaults('anthropic'), '', undefined))
 })
 
+it('does not submit stale saved thinking overrides hidden for a non-reasoning model', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  const { ProviderForm } = await import('./Settings')
+  const runtime = webRuntime()
+  const save = vi.spyOn(runtime.settings, 'save')
+  const initial = { ...defaults('openai'), hasKey: false, thinking: 'on', effort: 'high' } as const
+  render(<ProviderForm initial={initial} runtime={runtime} refresh={() => {}} close={() => {}} />)
+  expect(screen.queryByLabelText('Thinking')).toBeNull()
+  expect(screen.queryByLabelText('Effort')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith(defaults('openai'), '', undefined))
+})
 it('routes completed saves separately from immediate Cancel actions', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const { ProviderForm } = await import('./Settings')
@@ -60,7 +72,7 @@ it('clears a replacement before a slow Local save, even if secure storage fails'
   const runtime = {
     ...webRuntime(),
     credentials: { session: 'Server memory' },
-    settings: { read: async () => initial, migrate: async () => {}, save },
+    settings: { read: async () => initial, migrate: async () => {}, save, select: vi.fn() },
   }
   const close = vi.fn()
   render(<ProviderForm initial={initial} runtime={runtime} refresh={() => {}} close={close} />)

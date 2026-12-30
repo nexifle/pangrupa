@@ -20,6 +20,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.30.0"),
         .package(url: "https://github.com/hummingbird-project/hummingbird-websocket.git", exact: "2.8.2"),
+        .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", exact: "2.13.0"),
         // Pinned so the graph resolves on every platform the UI backends cover.
         .package(url: "https://github.com/swift-android-sdk/swift-android-native.git", exact: "2.0.1"),
         .package(url: "https://github.com/moreSwift/AndroidKit", exact: "0.8.1"),
@@ -33,9 +34,10 @@ let package = Package(
         .executableTarget(name: "PangrupaAssetCompiler"),
         .plugin(name: "EmbedAssets", capability: .buildTool(), dependencies: ["PangrupaAssetCompiler"]),
         .target(name: "PangrupaServer", dependencies: [
-            "PangrupaCore", "PangrupaScript", "PangrupaGeometry",
+            "PangrupaCLIKit", "PangrupaCore", "PangrupaScript", "PangrupaGeometry",
             .product(name: "Hummingbird", package: "hummingbird"),
             .product(name: "HummingbirdWebSocket", package: "hummingbird-websocket"),
+            .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
         ], plugins: ["EmbedAssets"]),
         .executableTarget(name: "pangrupa-local", dependencies: ["PangrupaServer", "PangrupaCLIKit"]),
         .testTarget(name: "PangrupaServerTests", dependencies: ["PangrupaServer", "PangrupaCore"]),

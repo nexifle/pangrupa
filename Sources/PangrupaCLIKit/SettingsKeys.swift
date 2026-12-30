@@ -15,6 +15,8 @@ public enum SettingsKey: String, CaseIterable, Sendable {
     case apiKey
     case textModel
     case visionModel
+    case thinking
+    case effort
     /// Opt-in switch: use a separate model for turns with images.
     case separateVisionModel
     case timeoutSeconds
@@ -50,7 +52,7 @@ public enum SettingsKey: String, CaseIterable, Sendable {
     public var fieldPath: String {
         switch self {
         case .provider, .baseURL, .apiKey, .textModel, .visionModel, .separateVisionModel,
-            .timeoutSeconds, .maxTokens, .repairMaxRounds, .acpAgentId, .acpAgents:
+            .thinking, .effort, .timeoutSeconds, .maxTokens, .repairMaxRounds, .acpAgentId, .acpAgents:
             return "llm." + snakeName
         case .turnBudgetSeconds, .execTimeoutSeconds, .maxSTLMB:
             return snakeName
@@ -65,6 +67,8 @@ public enum SettingsKey: String, CaseIterable, Sendable {
         case .baseURL: return "base_url"
         case .apiKey: return "api_key"
         case .textModel: return "text_model"
+        case .thinking: return "thinking"
+        case .effort: return "effort"
         case .visionModel: return "vision_model"
         case .separateVisionModel: return "separate_vision_model"
         case .timeoutSeconds: return "timeout_seconds"
@@ -90,6 +94,8 @@ public enum SettingsKey: String, CaseIterable, Sendable {
             let key = llm.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return key.isEmpty ? "(not set)" : "(set, hidden)"
         case .textModel: return llm.effectiveModel(vision: false)
+        case .thinking: return llm.thinking
+        case .effort: return llm.effort
         // The model a turn with images actually sends: the separate vision
         // model when one is enabled, otherwise the primary text model.
         case .visionModel: return llm.effectiveVisionModel
@@ -107,7 +113,7 @@ public enum SettingsKey: String, CaseIterable, Sendable {
             let agents = llm.acpAgents
             guard !agents.isEmpty else { return "(no agents)" }
             let described = agents.map { agent -> String in
-                let args = agent.args.isEmpty ? "" : " " + agent.args
+                let args = agent.args.isEmpty ? "" : " (arguments hidden)"
                 return "\(agent.id) (\(agent.command)\(args))"
             }.joined(separator: " · ")
             return "\(agents.count) agent\(agents.count == 1 ? "" : "s"): \(described)"
@@ -132,6 +138,8 @@ public enum SettingsKey: String, CaseIterable, Sendable {
             let key = llm.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return key.isEmpty ? .null : .string("(set, hidden)")
         case .textModel: return .string(llm.effectiveModel(vision: false))
+        case .thinking: return .string(llm.thinking)
+        case .effort: return .string(llm.effort)
         case .visionModel: return .string(llm.effectiveVisionModel)
         case .separateVisionModel: return .bool(llm.separateVisionModel)
         case .timeoutSeconds: return .number(llm.timeoutSeconds)
@@ -146,7 +154,7 @@ public enum SettingsKey: String, CaseIterable, Sendable {
                 llm.acpAgents.map { agent in
                     [
                         "id": .string(agent.id), "name": .string(agent.name),
-                        "command": .string(agent.command), "args": .string(agent.args),
+                        "command": .string(agent.command), "args": .string(agent.args.isEmpty ? "" : "(hidden)"),
                         "model": .string(agent.model),
                     ]
                 })
@@ -159,6 +167,7 @@ public enum SettingsKey: String, CaseIterable, Sendable {
     /// validates and saves (or reports the validation errors and writes nothing).
     public func apply(_ raw: String, to settings: inout AppSettings) throws {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prior = settings.llm
         switch self {
         case .provider:
             settings.llm.provider = text
@@ -168,6 +177,10 @@ public enum SettingsKey: String, CaseIterable, Sendable {
             settings.llm.apiKey = text.isEmpty ? nil : text
         case .textModel:
             settings.llm.textModel = text
+        case .thinking:
+            settings.llm.thinking = text
+        case .effort:
+            settings.llm.effort = text
         case .visionModel:
             // Setting a different vision model opts in to separate mode; the
             // primary model again (or empty) puts it back to one model.
@@ -210,6 +223,15 @@ public enum SettingsKey: String, CaseIterable, Sendable {
             throw CLIUsage(
                 "acp_agents is edited in the app's Settings screen — pick a profile with `settings set acpAgent <id>`"
             )
+        }
+        // Reasoning options belong to the active destination, not to a new model.
+        let next = settings.llm
+        let changed = next.provider == "acp"
+            ? prior.acpAgentId != next.acpAgentId
+            : prior.baseURL != next.baseURL || prior.textModel != next.textModel || prior.visionModel != next.visionModel || prior.separateVisionModel != next.separateVisionModel
+        if prior.provider != next.provider || changed {
+            settings.llm.thinking = "default"
+            settings.llm.effort = "default"
         }
     }
 

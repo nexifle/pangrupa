@@ -2,6 +2,9 @@ import { useRef, useLayoutEffect, useState } from 'react'
 import { Switch } from '@base-ui/react/switch'
 import { Dialog } from '@base-ui/react/dialog'
 import { panels } from './state'
+import { ModelPicker } from './ModelPicker'
+import { Thinking } from './Thinking'
+import { normalizeReasoning, reasoningError } from './runtime/reasoning'
 import { useForm, useSelector } from '@tanstack/react-form'
 import { useNavigate, useRouteContext } from '@tanstack/react-router'
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
@@ -16,6 +19,12 @@ import {
 import {
   providers,
   defaults,
+  defaultLimits,
+  type Limits,
+  type ModelOption,
+  type ModelSelection,
+  defaultReasoning,
+  type VisionCheck,
   sameDestination,
   endpointValid,
   type Provider,
@@ -33,6 +42,7 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
   const [version, setVersion] = useState(0)
   const [loaded, setLoaded] = useState<{ data: Status; signal: AbortSignal }>()
   const [error, setError] = useState(false)
+  const [stopped, setStopped] = useState(false)
   const wasOpen = useRef(false)
   const data = loaded?.data
 
@@ -93,6 +103,22 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
       ? navigate({ to: '/projects/$projectId', params: { projectId }, replace: true })
       : navigate({ to: '/', replace: true }))
   }
+  if (stopped)
+    return (
+      <Dialog.Root open>
+        <Dialog.Portal className={dark ? 'dark' : ''}>
+          <Dialog.Backdrop className="sheet-backdrop fixed inset-0 z-40 bg-overlay" />
+          <Dialog.Popup className="sheet h-fit p-5">
+            <Dialog.Title className="text-heading font-bold">
+              Pangrupa Local is shutting down
+            </Dialog.Title>
+            <Dialog.Description className="mt-2">
+              You can close this tab. Launch Pangrupa to open a new session.
+            </Dialog.Description>
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
+    )
   const skipMotion = (!open && instant) || undefined
   return (
     <Dialog.Root
@@ -136,6 +162,7 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
               initial={data}
               runtime={runtime}
               close={close}
+              onQuit={() => setStopped(true)}
               onSaved={() => {
                 void queryClient.invalidateQueries({ queryKey: ['provider'] })
                 if (loaded.signal.aborted) return
@@ -154,7 +181,7 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
             </div>
           ) : (
             <div aria-busy="true" inert>
-              <div className="h-dvh sm:h-auto sm:min-h-134" />
+              <div className="h-dvh sm:h-auto sm:min-h-155" />
               <div className="border-t border-line py-3">
                 <div className="h-compact" />
               </div>
@@ -172,12 +199,14 @@ export function ProviderForm({
   close,
   onSaved = close,
   refresh,
+  onQuit,
 }: {
   runtime: Runtime
   initial: Status
   close: () => void
   onSaved?: () => void
   refresh: () => void
+  onQuit?: () => void
 }) {
   const vault = runtime.credentials.vault
   const status = vault?.state()
@@ -187,10 +216,15 @@ export function ProviderForm({
   const [vision, setVision] = useState(Boolean(initial.visionModel))
   const [busy, setBusy] = useState(false)
   const [remember, setRemember] = useState(initial.storage === 'secure')
-  const [models, setModels] = useState<string[]>([])
+  const [models, setModels] = useState<ModelOption[]>([])
+  const discovery = useRef<AbortController | null>(null)
+  const [fetching, setFetching] = useState(false)
+  useLayoutEffect(() => () => discovery.current?.abort(), [])
   const [confirmed, setConfirmed] = useState(false)
   const profiles = initial.profiles ?? []
   const [agent, setAgent] = useState(initial.acpAgentID || profiles[0]?.id)
+  const profile = profiles.find((p) => p.id === agent)
+  const [agentModel, setAgentModel] = useState(initial.acpModelID ?? profile?.model ?? '')
   const localKeys = Boolean(runtime.settings.migrate)
   const [message, setMessage] = useState('')
   const [failure, setFailure] = useState(false)
@@ -202,6 +236,9 @@ export function ProviderForm({
       baseURL: initial.baseURL,
       model: initial.model,
       visionModel: initial.visionModel,
+      limits: initial.limits ?? defaultLimits,
+      useGPU: initial.useGPU ?? true,
+      ...normalizeReasoning(initial),
     },
     validators: {
       onSubmit: ({ value }) =>
@@ -216,6 +253,10 @@ export function ProviderForm({
           : 'Check the API URL and model names.',
     },
     onSubmit: async () => {
+      const problem = reasoningError(configuration(), acp && !!profile?.agy)
+      if (problem) throw new Error(problem)
+      discovery.current?.abort()
+      setFetching(false)
       await runtime.settings.save(
         configuration(),
         secret(),
@@ -228,10 +269,34 @@ export function ProviderForm({
   const changed = !sameDestination(initial, value)
   const acp = value.provider === 'acp'
   const needsConsent = localKeys && !acp && changed
+  function updateReasoning(patch: ModelSelection) {
+    setMessage('')
+    if (patch.thinking !== undefined) form.setFieldValue('thinking', patch.thinking)
+    if (patch.effort !== undefined) form.setFieldValue('effort', patch.effort)
+    if (patch.acpModelID !== undefined) setAgentModel(patch.acpModelID)
+  }
   function configuration() {
     if (needsConsent && !confirmed) throw new Error('Confirm the new destination first.')
-    if (acp) return { ...value, acpAgentID: agent }
-    return localKeys ? { ...value, remember, confirmDestination: confirmed } : value
+    if (acp)
+      return {
+        ...value,
+        acpAgentID: agent,
+        acpModelID: profile?.agy ? agentModel : undefined,
+        revision: initial.revision,
+      }
+    if (localKeys)
+      return { ...value, remember, confirmDestination: confirmed, revision: initial.revision }
+    const { provider, baseURL, model, visionModel, limits, thinking, effort } = value
+    return {
+      provider,
+      baseURL,
+      model,
+      visionModel,
+      limits,
+      thinking,
+      effort,
+      revision: initial.revision,
+    }
   }
   const retained = initial.hasKey && !remove && !changed
   function secret() {
@@ -241,12 +306,18 @@ export function ProviderForm({
     if (localKeys && apiKey.current) apiKey.current.value = ''
     return key || (retained ? undefined : '')
   }
+  function discardModels() {
+    discovery.current?.abort()
+    discovery.current = null
+    setFetching(false)
+    setModels([])
+    setMessage('')
+  }
   function clear() {
     if (apiKey.current) apiKey.current.value = ''
     setRemove(false)
-    setMessage('')
     setConfirmed(false)
-    setModels([])
+    discardModels()
   }
   async function run(task: () => Promise<void>) {
     setBusy(true)
@@ -260,6 +331,123 @@ export function ProviderForm({
     } finally {
       setBusy(false)
     }
+  }
+  const cannotDiscover = acp
+    ? !profile?.agy
+    : !endpointValid(value.baseURL) || (needsConsent && !confirmed)
+  const testDisabled =
+    fetching ||
+    (acp
+      ? !profile
+      : cannotDiscover || !value.model.trim() || (vision && !value.visionModel.trim()))
+  async function discover() {
+    discardModels()
+    const controller = new AbortController()
+    discovery.current = controller
+    setFetching(true)
+    setFailure(false)
+    try {
+      // Only this explicit action authorizes a request. Don't submit a draft model ID,
+      // or retain a typed credential in React state, a cache or query parameters.
+      const config = { ...configuration(), model: '', visionModel: '' }
+      const key = acp ? undefined : apiKey.current?.value.trim() || (retained ? undefined : '')
+      const options = await runtime.ai.models(config, key, controller.signal)
+      if (controller.signal.aborted) return
+      setModels(options)
+      if (!options.length)
+        setMessage(
+          acp
+            ? 'No models returned. You can use the agent default.'
+            : 'No models returned. Enter a model ID manually.',
+        )
+    } catch (error) {
+      if (controller.signal.aborted) return
+      setFailure(true)
+      setMessage(error instanceof Error ? error.message : 'Unable to fetch models.')
+    } finally {
+      if (!controller.signal.aborted) setFetching(false)
+    }
+  }
+  const fetchButton = (
+    <button
+      className="text-ui font-semibold text-ink"
+      type="button"
+      disabled={cannotDiscover || fetching}
+      onClick={() => void discover()}
+    >
+      {fetching
+        ? 'Fetching models'
+        : models.length
+          ? `Refresh models (${models.length})`
+          : 'Fetch models'}
+    </button>
+  )
+  function changeModel(field: 'model' | 'visionModel', id: string) {
+    if (value[field].trim() !== id.trim()) updateReasoning(defaultReasoning)
+    form.setFieldValue(field, id)
+  }
+  function modelInput(field: 'model' | 'visionModel') {
+    const label = field === 'model' ? 'Model' : 'Vision model'
+    const update = (id: string) => changeModel(field, id)
+    return (
+      <div className="relative">
+        <input
+          required
+          aria-label={label}
+          placeholder={field === 'model' ? 'Enter model ID' : 'Vision model'}
+          className={`field ${models.length ? 'pr-10' : ''}`}
+          value={value[field]}
+          onChange={(e) => update(e.target.value)}
+        />
+        {!!models.length && (
+          <ModelPicker
+            models={models}
+            value={value[field]}
+            onChange={update}
+            label={`Choose ${label.toLowerCase()}`}
+          />
+        )}
+      </div>
+    )
+  }
+  function test(check?: VisionCheck) {
+    const target = value.visionModel.trim() || value.model.trim()
+    if (
+      check?.kind === 'probe' &&
+      !confirm(
+        `Send a generated color chart and one question to ${target} at ${value.baseURL}? This request may incur a charge. No project data or personal images are sent.`,
+      )
+    )
+      return
+    void run(async () => {
+      const reenter =
+        apiKey.current?.value.trim() && localKeys ? ' Re-enter the key to save it.' : ''
+      const config = configuration()
+      if (check) {
+        const result = await runtime.ai.vision(config, check, secret())
+        const label = acp ? 'Agent' : check.kind === 'probe' ? 'Image test' : 'Metadata'
+        const outcome =
+          result === 'supported'
+            ? 'Image input supported.'
+            : result === 'unsupported'
+              ? 'Image input not supported.'
+              : 'Image support unknown.'
+        setMessage(`${label}: ${outcome}${reenter}`)
+      } else {
+        const result = await runtime.ai.test(config, secret())
+        if (!acp) setModels([...new Set(result?.models ?? [])].map((id) => ({ id, name: id })))
+        const handshake = acp && result?.vision === 'supported' ? ' Image input supported.' : ''
+        setMessage(`Connected to provider.${handshake}${reenter}`)
+      }
+    })
+  }
+  function reset() {
+    clear()
+    setVision(false)
+    form.reset(
+      { ...defaults('openai'), ...defaultReasoning, limits: defaultLimits, useGPU: true },
+      { keepDefaultValues: true },
+    )
   }
   const notice = message && (
     <p className={`text-sm ${failure ? 'text-danger' : ''}`} role={failure ? 'alert' : 'status'}>
@@ -314,13 +502,14 @@ export function ProviderForm({
       autoComplete="off"
       onSubmit={(e) => {
         e.preventDefault()
+        if (busy) return
         void run(async () => {
           await form.handleSubmit()
           if (!form.state.isValid) throw new Error('Check the API URL and model names.')
         })
       }}
     >
-      <fieldset disabled={busy} className="grid gap-8 px-5 py-3 sm:grid-cols-2 sm:min-h-134">
+      <fieldset disabled={busy} className="grid gap-5 px-5 py-3 sm:grid-cols-2 sm:min-h-155">
         <div className="flex min-w-0 flex-col gap-2">
           <h2 className="label">Provider</h2>
           <div className="flex rounded-lg bg-track p-1">
@@ -329,10 +518,11 @@ export function ProviderForm({
                 key={p}
                 aria-pressed={value.provider === p}
                 type="button"
-                className="min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-card aria-pressed:shadow-xs"
+                className="min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-accent aria-pressed:text-on-accent"
                 onClick={() => {
                   if (p !== value.provider) {
                     clear()
+                    updateReasoning(defaultReasoning)
                     const next = defaults(p)
                     form.setFieldValue('provider', p)
                     form.setFieldValue('baseURL', next.baseURL)
@@ -349,9 +539,11 @@ export function ProviderForm({
               <button
                 type="button"
                 aria-pressed={acp}
-                className="min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-card aria-pressed:shadow-xs"
+                className="min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-accent aria-pressed:text-on-accent"
                 onClick={() => {
+                  if (acp) return
                   clear()
+                  updateReasoning(defaultReasoning)
                   form.setFieldValue('provider', 'acp')
                   form.setFieldValue('baseURL', '')
                   form.setFieldValue('model', '')
@@ -371,8 +563,10 @@ export function ProviderForm({
                   className="field mt-1.5"
                   value={agent ?? ''}
                   onChange={(event) => {
+                    discardModels()
                     setAgent(event.target.value)
-                    setMessage('')
+                    updateReasoning(defaultReasoning)
+                    setAgentModel(profiles.find((p) => p.id === event.target.value)?.model ?? '')
                   }}
                   required
                 >
@@ -386,6 +580,34 @@ export function ProviderForm({
                   ))}
                 </select>
               </label>
+              {profile?.agy && (
+                <div className="grid min-w-0 gap-1.5">
+                  <div className="flex justify-between font-semibold">
+                    <span>Agent model</span>
+                    {fetchButton}
+                  </div>
+                  {models.length ? (
+                    <ModelPicker
+                      models={models}
+                      value={agentModel}
+                      onChange={(id) => updateReasoning({ ...defaultReasoning, acpModelID: id })}
+                      label="Choose agent model"
+                      agent
+                    />
+                  ) : (
+                    <span className="wrap-anywhere">{agentModel || 'Agent default'}</span>
+                  )}
+                  {agentModel && (
+                    <button
+                      className="justify-self-start font-semibold"
+                      type="button"
+                      onClick={() => updateReasoning({ ...defaultReasoning, acpModelID: '' })}
+                    >
+                      Use agent default
+                    </button>
+                  )}
+                </div>
+              )}
               <p className="text-muted-foreground">
                 Only agents configured on this computer are available. Tool permissions are denied
                 by default.
@@ -426,7 +648,7 @@ export function ProviderForm({
                     className="field mt-1.5"
                     onInput={() => {
                       setRemove(false)
-                      setMessage('')
+                      discardModels()
                     }}
                   />
                 </label>
@@ -451,21 +673,14 @@ export function ProviderForm({
                     </button>
                   )}
                 </div>
-                <form.Field name="model">
-                  {(f) => (
-                    <label className="font-semibold">
-                      <Icon icon={Chat01Icon} size={15} className="mr-2 inline" />
-                      Model
-                      <input
-                        required
-                        list={models.length ? 'available-models' : undefined}
-                        className="field mt-1.5"
-                        value={f.state.value}
-                        onChange={(e) => f.handleChange(e.target.value)}
-                      />
-                    </label>
-                  )}
-                </form.Field>
+                <div className="flex items-center justify-between gap-2 font-semibold">
+                  <span>
+                    <Icon icon={Chat01Icon} size={15} className="mr-2 inline" />
+                    Model
+                  </span>
+                  {fetchButton}
+                </div>
+                {modelInput('model')}
               </div>
               <div className="tile grid gap-3">
                 <label className="flex items-center justify-between font-semibold">
@@ -480,39 +695,72 @@ export function ProviderForm({
                     disabled={busy}
                     onCheckedChange={(checked) => {
                       setVision(checked)
-                      if (!checked) form.setFieldValue('visionModel', '')
+                      setMessage('')
+                      if (!checked) changeModel('visionModel', '')
                     }}
                   >
                     <Switch.Thumb className="switch-thumb" />
                   </Switch.Root>
                 </label>
                 {vision ? (
-                  <form.Field name="visionModel">
-                    {(f) => (
-                      <input
-                        aria-label="Vision model"
-                        list={models.length ? 'available-models' : undefined}
-                        className="field"
-                        required
-                        placeholder="Vision model"
-                        value={f.state.value}
-                        onChange={(e) => f.handleChange(e.target.value)}
-                      />
-                    )}
-                  </form.Field>
+                  modelInput('visionModel')
                 ) : (
                   <p className="-mt-1 text-ui text-muted-foreground">Images use the text model.</p>
                 )}
               </div>
-              <datalist id="available-models">
-                {models.map((model) => (
-                  <option key={model} value={model} />
-                ))}
-              </datalist>
             </>
           )}
+          {needsConsent && (
+            <label className="flex items-start gap-2 wrap-anywhere font-semibold">
+              <input
+                type="checkbox"
+                className="mt-0.5 accent-primary"
+                checked={confirmed}
+                onChange={(e) => {
+                  discardModels()
+                  setConfirmed(e.target.checked)
+                }}
+              />
+              Allow {providers[value.provider as Provider].name} requests and new keys to go to{' '}
+              {value.baseURL || 'this endpoint'}
+            </label>
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              disabled={testDisabled}
+              className="action px-2"
+              onClick={() => test()}
+            >
+              Test connection
+            </button>
+            <button
+              type="button"
+              disabled={testDisabled}
+              className="action px-2"
+              onClick={() => test({ kind: 'metadata' })}
+            >
+              {acp ? 'Check agent' : 'Check metadata'}
+            </button>
+            {!acp && (
+              <button
+                type="button"
+                disabled={testDisabled}
+                className="action px-2"
+                onClick={() => test({ kind: 'probe', consent: true })}
+              >
+                Test with image
+              </button>
+            )}
+          </div>
+          <p className="text-muted-foreground">
+            {acp
+              ? 'Check the agent’s image support without sending a prompt.'
+              : 'Connection lists models. Metadata checks image support without sending an image.'}
+          </p>
+          {notice}
         </div>
-        <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-2">
           <h2 className="label">Storage</h2>
           {localKeys ? (
             <>
@@ -624,71 +872,87 @@ export function ProviderForm({
             </label>
           )}
           {!encrypt && status === 'unlocked' && <p>Saving removes the encrypted copy.</p>}
-          <h2 className="label mt-3 border-t border-line pt-4">Connection</h2>
-          <p className="text-ui leading-5 text-muted-foreground">
-            {acp
-              ? 'Test starts the selected agent and checks the connection without sending a prompt.'
-              : 'Testing requests the model list from this endpoint using the API key. It sends no chats, scripts or images.'}
-          </p>
-          {needsConsent && (
-            <label className="flex items-start gap-2 wrap-anywhere font-semibold">
-              <input
-                type="checkbox"
-                className="mt-0.5 accent-primary"
-                checked={confirmed}
-                onChange={(e) => setConfirmed(e.target.checked)}
-              />
-              Allow {providers[value.provider as Provider].name} requests and new keys to go to{' '}
-              {value.baseURL || 'this endpoint'}
-            </label>
-          )}
-          <button
-            type="button"
-            disabled={
-              acp
-                ? !profiles.some((p) => p.id === agent)
-                : !endpointValid(value.baseURL) || (needsConsent && !confirmed)
-            }
-            className="action self-start"
-            onClick={() =>
-              void run(async () => {
-                const typed = Boolean(apiKey.current?.value.trim())
-                const result = await runtime.ai.test(configuration(), secret())
-                setModels([...new Set(result?.models ?? [])])
-                const capability =
-                  result?.vision === 'supported'
-                    ? ' Image input supported.'
-                    : result?.vision === 'unsupported'
-                      ? ' Image input not supported.'
-                      : ''
-                const reenter = typed && localKeys ? ' Re-enter the key to save it.' : ''
-                setMessage(`Connected to provider.${capability}${reenter}`)
-              })
-            }
-          >
-            Test connection
-          </button>
-          {notice}
-          {!!models.length && (
-            <label className="font-semibold">
-              Available models
-              <select
-                className="field mt-1"
-                value={models.includes(value.model) ? value.model : ''}
-                onChange={(e) => form.setFieldValue('model', e.target.value)}
-              >
-                <option value="" disabled>
-                  Choose a model
-                </option>
-                {models.map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
-              </select>
-            </label>
+          <Thinking
+            config={{ ...value, acpModelID: acp ? agentModel : undefined }}
+            onChange={updateReasoning}
+            disabled={busy}
+            agy={!!profile?.agy && acp}
+            models={models}
+          />
+          <h2 className="label">Limits</h2>
+          <div className="tile grid grid-cols-2 gap-3">
+            {limitRows.map(([key, label, min, max]) => (
+              <label key={key} className="font-semibold">
+                {label}
+                <input
+                  type="number"
+                  className="field mt-1 tabular-nums"
+                  min={min}
+                  max={max}
+                  required
+                  step={key === 'maxTokens' || key === 'repairMaxRounds' ? 1 : 'any'}
+                  value={Number.isFinite(value.limits[key]) ? value.limits[key] : ''}
+                  onChange={(event) =>
+                    form.setFieldValue('limits', {
+                      ...value.limits,
+                      [key]: event.target.valueAsNumber,
+                    })
+                  }
+                />
+              </label>
+            ))}
+            {runtime.cad && (
+              <label className="font-semibold">
+                3D renderer
+                <select
+                  className="field mt-1"
+                  value={value.useGPU ? 'auto' : 'cpu'}
+                  onChange={(event) => form.setFieldValue('useGPU', event.target.value === 'auto')}
+                >
+                  <option value="auto">Auto · prefer GPU</option>
+                  <option value="cpu">CPU · MeshRaster</option>
+                </select>
+              </label>
+            )}
+            <p className="col-span-full text-muted-foreground">
+              {localKeys
+                ? `Effective STL limit: ${Math.min(value.limits.maxSTLMB || 20, 20)} MiB (Local cap: 20 MiB).`
+                : 'Available memory may further limit file size.'}
+            </p>
+          </div>
+          {initial.dataPath && initial.configPath && (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 wrap-anywhere text-muted-foreground">
+              <dt className="font-semibold">Data</dt>
+              <dd>{initial.dataPath}</dd>
+              <dt className="font-semibold">Config</dt>
+              <dd>{initial.configPath}</dd>
+            </dl>
           )}
         </div>
       </fieldset>
-      <footer className="flex items-center justify-end gap-5 border-t border-line px-5 py-3 font-semibold">
+      <footer className="flex flex-wrap items-center justify-end gap-4 border-t border-line px-5 py-3 font-semibold">
+        {runtime.quit && (
+          <button
+            type="button"
+            className="text-danger"
+            onClick={() => {
+              if (
+                confirm(
+                  'Quit Pangrupa Local? This stops the server for all tabs, cancels active jobs and discards unsaved settings.',
+                )
+              )
+                void run(async () => {
+                  await runtime.quit!()
+                  onQuit?.()
+                })
+            }}
+          >
+            Quit
+          </button>
+        )}
+        <button type="button" className="mr-auto" disabled={busy} onClick={reset}>
+          Reset to defaults
+        </button>
         <button type="button" onClick={close}>
           Cancel
         </button>
@@ -704,3 +968,11 @@ export function ProviderForm({
     </form>
   )
 }
+
+const limitRows: [keyof Limits, string, number, number][] = [
+  ['maxTokens', 'Max tokens', 256, 65536],
+  ['timeoutSeconds', 'AI timeout (s)', 1, 1800],
+  ['repairMaxRounds', 'Repair rounds', 0, 6],
+  ['turnBudgetSeconds', 'Turn budget (s)', 1, 3600],
+  ['maxSTLMB', 'STL limit (MiB)', 1, 200],
+]
