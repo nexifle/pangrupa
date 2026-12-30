@@ -93,14 +93,43 @@ public enum CADWorker {
         }
     }
 
+    #if os(Windows)
+    private static func moduleURL(_ module: HMODULE?) throws -> URL {
+        var buffer = [WCHAR](repeating: 0, count: 32_768)
+        let length = buffer.withUnsafeMutableBufferPointer { GetModuleFileNameW(module, $0.baseAddress, DWORD($0.count)) }
+        guard length > 0, Int(length) < buffer.count else { throw Failure.worker }
+        return URL(fileURLWithPath: String(decoding: buffer.prefix(Int(length)), as: UTF16.self))
+    }
+
+    static func configureWindowsWorker(_ process: Process, directory: URL?, environment: [String: String]) throws {
+        let executable = try moduleURL(nil)
+        process.executableURL = executable
+        process.currentDirectoryURL = directory ?? executable.deletingLastPathComponent()
+        // The Windows installer supplies Swift separately. Foundation 6.4 injects
+        // the parent's exact-case "Path" when omitted, missing uppercase PATH or
+        // inheriting unrelated search locations. Use only already-loaded runtimes.
+        var directories = [String]()
+        for name in ["swiftCore.dll", "Foundation.dll", "dispatch.dll"] {
+            guard let module = name.withCString(encodedAs: UTF16.self, { GetModuleHandleW($0) }) else { continue }
+            let path = try moduleURL(module).deletingLastPathComponent().path.replacingOccurrences(of: "/", with: "\\")
+            guard !path.contains(";") else { throw Failure.worker }
+            if !directories.contains(path) { directories.append(path) }
+        }
+        var child = ["SWIFT_BACKTRACE": "enable=no", "Path": directories.joined(separator: ";")]
+        child["SystemRoot"] = environment.first { $0.key.uppercased() == "SYSTEMROOT" }?.value
+        process.environment = child
+    }
+    #endif
+
     fileprivate static func invoke(_ input: Data, directory: URL? = nil) throws -> Data {
         let process = Process()
+        process.arguments = ["--cad-worker"]
+        #if os(Windows)
+        try configureWindowsWorker(process, directory: directory, environment: ProcessInfo.processInfo.environment)
+        #else
         process.executableURL = Bundle.main.executableURL
         process.currentDirectoryURL = directory
-        process.arguments = ["--cad-worker"]
         process.environment = ["SWIFT_BACKTRACE": "enable=no"]
-        #if os(Windows)
-        process.environment?["SystemRoot"] = ProcessInfo.processInfo.environment.first { $0.key.uppercased() == "SYSTEMROOT" }?.value
         #endif
         let source = Pipe(), sink = Pipe()
         process.standardInput = source

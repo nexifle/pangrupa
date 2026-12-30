@@ -80,6 +80,14 @@ assert.equal(json('sessions').length, 1)
 assert(!existsSync(join(env.PANGRUPA_DATA_DIR, '.open')))
 console.log('Headless commands passed')
 
+// Distinguish a missing worker runtime from a failed server subprocess launch.
+const worker = spawnSync(bin, ['--cad-worker'], {
+  cwd, env: { SWIFT_BACKTRACE: 'enable=no', ...(windows && { SystemRoot: process.env.SystemRoot, Path: process.env.PATH }) },
+  input: Buffer.concat([Buffer.of(1), Buffer.from('let part = Box(8,4,2)')]), timeout: 30000,
+})
+console.log(`Direct CAD worker: status ${worker.status ?? worker.signal}, bytes ${worker.stdout?.length ?? 0}`)
+assert.equal(worker.status, 0)
+assert(worker.stdout.length > 0)
 // Elevated Windows runners can assign Administrators ownership to Node-created
 // directories. The CLI has already created and verified its private data root.
 const launch = join(windows ? env.PANGRUPA_DATA_DIR : cwd, 'launch')
@@ -100,6 +108,36 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(30000)
   const external = []
+  // Log fixed route labels and known codes only. URLs, headers, response text
+  // and browser console messages may contain one-time codes or credentials.
+  const stage = label => console.log(`Smoke: ${label}`)
+  const routeLabel = request => {
+    const { origin, pathname } = new URL(request.url())
+    if (origin !== url.origin) return
+    const method = ['GET', 'POST', 'DELETE', 'PUT', 'PATCH'].includes(request.method()) ? request.method() : 'other'
+    if (['document', 'script'].includes(request.resourceType())) return `${method} ${request.resourceType()}`
+    if (!pathname.startsWith('/api/v1/')) return
+    const [, , , resource, , action] = pathname.split('/')
+    if (resource === 'models' && ['mesh', 'raster'].includes(action)) return `${method} ${action}`
+    const known = ['session', 'projects', 'models', 'provider', 'build', 'jobs']
+    return `${method} ${known.includes(resource) ? resource : 'other'}`
+  }
+  const codes = new Set(['cad', 'storage', 'invalid', 'forbidden', 'not_found', 'locked', 'script',
+    'busy', 'timeout', 'capacity', 'conflict', 'limits', 'too_large', 'temp_path', 'connection'])
+  page.on('response', response => {
+    const label = routeLabel(response.request())
+    if (!label) return
+    console.log(`HTTP ${label}: ${response.status()}`)
+    if (!response.ok()) response.json().then(({ code }) => {
+      console.error(`HTTP ${label} error: ${codes.has(code) ? code : 'unknown'}`)
+    }).catch(() => console.error(`HTTP ${label} error: unreadable`))
+  })
+  page.on('requestfailed', request => {
+    const label = routeLabel(request)
+    const error = request.failure()?.errorText
+    if (label) console.error(`HTTP ${label} failed: ${/^net::ERR_[A-Z_]+$/.test(error) ? error : 'network'}`)
+  })
+  page.on('pageerror', () => console.error('Smoke: browser script error'))
   await page.route('**/*', route => {
     if (new URL(route.request().url()).origin === url.origin) return route.continue()
     external.push(route.request().resourceType())
@@ -124,31 +162,46 @@ try {
     return page.waitForEvent('requestfinished', async request =>
       started.has(request) && (await request.response())?.ok()).finally(() => page.off('request', track))
   }
+  // Observe rejection immediately, but let a failing click or dimensions wait
+  // report its own error before checking the concurrently armed raster wait.
+  const observe = wait => wait.then(() => null, error => error)
   const painted = async completed => {
-    await completed
+    stage('waiting for completed raster')
+    const error = await completed
+    if (error) throw error
+    stage('checking canvas opacity')
     await page.waitForFunction(() => {
       const c = document.querySelector('canvas[aria-label="Model viewport"]')
       return c?.getContext('2d')?.getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3] === 255
     })
   }
-  await page.goto(url.href)
-  const sampleFrame = raster()
+  stage('opening Local')
+  await page.goto(url.href).catch(() => { throw new Error('Local launch navigation failed') })
+  stage('opening CLI project')
+  const sampleFrame = observe(raster())
   await page.getByRole('link', { name: /CLI test/i }).click()
+  stage('waiting for CLI project dimensions')
   await page.getByTestId('dimensions').waitFor()
   await painted(sampleFrame)
   await page.screenshot({ path: join(cwd, 'from-cli.png') })
+  stage('creating React project')
   await page.getByRole('link', { name: 'New part' }).click()
   await page.getByLabel('Part name').fill('From React')
   const click = name => page.getByRole('button', { name, exact: true }).click()
   await click('Edit script')
   await page.getByLabel('Script', { exact: true }).fill(script)
-  const cubeFrame = raster()
+  stage('building React project')
+  const cubeFrame = observe(raster())
   await click('Build')
+  stage('waiting for React project dimensions')
   await page.getByTestId('dimensions').waitFor()
   await painted(cubeFrame)
-  const stored = page.waitForResponse(r => r.url().endsWith('/projects') && r.request().method() === 'POST')
-  await click('Save')
-  const project = await (await stored).json()
+  stage('saving React project')
+  const [stored] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/projects') && r.request().method() === 'POST'),
+    click('Save'),
+  ])
+  const project = await stored.json()
   const fromReact = json('show', project.id)
   assert.equal(fromReact.script, script)
   assert.equal(fromReact.session.title, 'From React')
@@ -156,14 +209,16 @@ try {
   await page.waitForURL(`${url.origin}/#/projects/${project.id}`)
   // Start observing at document commit, before the application issues its
   // first request but after speculative paints from the prior page.
-  const reloaded = page.waitForRequest(request =>
+  stage('reloading saved project')
+  const reloaded = observe(page.waitForRequest(request =>
     request.isNavigationRequest() && request.frame() === page.mainFrame())
     .then(() => page.waitForEvent('framenavigated', frame => frame === page.mainFrame()))
-    .then(raster)
+    .then(raster))
   await page.reload()
   await painted(reloaded)
   await page.screenshot({ path: join(cwd, 'from-react.png') })
   assert.deepEqual(external, [], 'Packaged UI tried to access a non-Local resource')
+  stage('checking continuation, authentication and shutdown')
   assert(json('ask', 'Continue', '--session', project.id, '--offline-demo').ok)
   const api = url.origin + '/api/v1/'
   const client = page.request

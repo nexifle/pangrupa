@@ -99,6 +99,25 @@ jobs:
           writeFileSync('Packaging/out/SHA256SUMS', `${hash}  ${name}\n`, { flag: 'wx' })
           appendFileSync(process.env.GITHUB_OUTPUT, `file=${file}\nsha256=${hash}\n`)
           NODE
+      - name: Prepare private Windows test directory
+        id: windows_temp
+        if: runner.os == 'Windows'
+        run: |
+          # SwiftNIO appends a wakeup socket name to TMP (108 bytes including NUL).
+          $env:PANGRUPA_TEST_DIR = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName())
+          New-Item -ItemType Directory -Path $env:PANGRUPA_TEST_DIR | Out-Null
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          icacls $env:PANGRUPA_TEST_DIR /setowner "*$sid"
+          if ($LASTEXITCODE) { throw 'Cannot set test directory owner' }
+          icacls $env:PANGRUPA_TEST_DIR /inheritance:r /grant:r "*${sid}:(OI)(CI)F"
+          if ($LASTEXITCODE) { throw 'Cannot secure test directory' }
+          $acl = Get-Acl -LiteralPath $env:PANGRUPA_TEST_DIR
+          if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid -or !$acl.AreAccessRulesProtected) {
+            throw 'Expected current user ownership and a protected test directory ACL'
+          }
+          "PANGRUPA_TEST_DIR=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
+          "TEMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
+          "TMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
       - name: Install browser
         working-directory: Web
         run: npx playwright install chromium
@@ -122,22 +141,6 @@ jobs:
       - name: Exercise the Windows ZIP, shortcut, CLI and browser
         if: runner.os == 'Windows'
         run: |
-          # SwiftNIO appends a wakeup socket name to TMP (108 bytes including NUL).
-          $env:PANGRUPA_TEST_DIR = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName())
-          New-Item -ItemType Directory -Path $env:PANGRUPA_TEST_DIR | Out-Null
-          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-          icacls $env:PANGRUPA_TEST_DIR /setowner "*$sid"
-          if ($LASTEXITCODE) { throw 'Cannot set test directory owner' }
-          icacls $env:PANGRUPA_TEST_DIR /inheritance:r /grant:r "*${sid}:(OI)(CI)F"
-          if ($LASTEXITCODE) { throw 'Cannot secure test directory' }
-          $acl = Get-Acl -LiteralPath $env:PANGRUPA_TEST_DIR
-          if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid -or !$acl.AreAccessRulesProtected) {
-            throw 'Expected current user ownership and a protected test directory ACL'
-          }
-          $env:TEMP = $env:PANGRUPA_TEST_DIR
-          $env:TMP = $env:PANGRUPA_TEST_DIR
-          "TEMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
-          "TMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
           $dir = Join-Path $env:RUNNER_TEMP 'Local check'
           Expand-Archive -LiteralPath '${{ steps.trial.outputs.file }}' -DestinationPath $dir
           & "$dir/local/install-local.ps1" -Programs "$dir/Programs"
@@ -148,7 +151,7 @@ jobs:
         if: runner.os == 'Linux'
         run: swift test --package-path .build/local-package --disable-automatic-resolution
       - name: Launch, reopen IPC, leases and native storage
-        if: runner.os != 'Linux'
+        if: ${{ !cancelled() && ((runner.os == 'Windows' && steps.windows_temp.outcome == 'success') || (runner.os == 'macOS' && success())) }}
         run: swift test --package-path .build/local-package --disable-automatic-resolution --filter 'ServerTests.testLocal|WindowsStorageTests'
       - name: Confirm tested package is unchanged
         shell: bash

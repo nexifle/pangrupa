@@ -3,6 +3,28 @@ import XCTest
 @testable import PangrupaServer
 
 extension ServerTests {
+    #if os(Windows)
+    func testLocalWindowsCADWorkerRuntime() throws {
+        let parent = ["SYSTEMROOT": "C:\\Windows", "PATH": "C:\\unrelated", "PANGRUPA_API_KEY": "secret"]
+        let worker = Process()
+        try CADWorker.configureWindowsWorker(worker, directory: nil, environment: parent)
+        let executable = try XCTUnwrap(worker.executableURL)
+        XCTAssertEqual(worker.currentDirectoryURL?.path, executable.deletingLastPathComponent().path)
+        let child = try XCTUnwrap(worker.environment)
+        XCTAssertEqual(Set(child.keys), ["Path", "SystemRoot", "SWIFT_BACKTRACE"])
+        XCTAssertEqual(child["SystemRoot"], parent["SYSTEMROOT"])
+        let path = try XCTUnwrap(child["Path"])
+        XCTAssertFalse(path.contains("unrelated"))
+        XCTAssertTrue(path.split(separator: ";").contains { directory in
+            let dll = URL(fileURLWithPath: String(directory)).appendingPathComponent("swiftCore.dll")
+            return FileManager.default.fileExists(atPath: dll.path)
+        })
+        let scratch = try directory()
+        try CADWorker.configureWindowsWorker(worker, directory: scratch, environment: parent)
+        XCTAssertEqual(worker.currentDirectoryURL?.path, scratch.path)
+    }
+    #endif
+
     func testLocalWindowsWakeupPathBudget() throws {
         // Worst case: 58 bytes for the filename plus the terminating NUL.
         let directory = "C:\\" + String(repeating: "a", count: 45) + "\\"
