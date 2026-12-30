@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"
+     role="img" aria-labelledby="title">
+  <title id="title">Pangrupa logo symbol (white, thinned)</title>
+  <g id="symbol" fill="#FFFFFF">
+    <path fill-rule="evenodd" d="M 96.9 183.8 L 130.7 203.4 L 130.7 126.5 L 201.7 167.4 L 201.7 85.5 L 96.9 25.1 Z M 129.7 102.6 L 170.6 126.2 L 170.6 92.2 L 129.7 68.6 Z"/>
+    <path d="M 83.4 176.0 L 54.3 192.8 L 54.3 49.6 L 83.4 32.9 Z"/>
+    <path d="M 83.4 191.6 L 117.2 211.2 L 88.2 227.9 L 54.3 208.4 Z"/>
+    <path d="M 144.2 149.9 L 188.2 175.2 L 159.1 192.0 L 144.2 183.4 Z"/>
+  </g>
+</svg>

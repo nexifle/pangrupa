@@ -18,6 +18,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import type { Project } from './runtime'
 import { draftRename, edits, panel } from './state'
+import { Emblem } from './Emblem'
 
 // A list row may reuse an already built part, never trigger a script build.
 function Thumbnail({ project, modelId }: { project: Project; modelId?: string }) {
@@ -147,6 +148,7 @@ export function Parts({
       className={`flex flex-col px-3 ${chat ? 'h-navigator shrink-0 border-b border-border' : 'min-h-0 flex-1'}`}
     >
       <header className="flex h-header shrink-0 items-center gap-2">
+        <Emblem size={22} />
         <h2 className="grow px-0.5 font-bold">Pangrupa</h2>
         <div className="capsule">
           <input

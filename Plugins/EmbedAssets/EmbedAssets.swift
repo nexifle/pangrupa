@@ -18,7 +18,7 @@ struct EmbedAssets: BuildToolPlugin {
         let names = normalized.filter { name in
             let ext = (name as NSString).pathExtension.lowercased()
             return !name.split(separator: "/").contains(where: { $0.hasPrefix(".") }) &&
-                (skills ? (name == "Prompts/Base.md" || (name.hasPrefix("Skills/") && ext == "md")) : ["html", "css", "js", "png", "svg", "woff2", "ttf", "ico", "txt", "wgsl"].contains(ext))
+                (skills ? (name == "Prompts/Base.md" || (name.hasPrefix("Skills/") && ext == "md")) : ["html", "css", "js", "png", "svg", "woff2", "ttf", "ico", "txt", "wgsl", "webmanifest"].contains(ext))
         }.sorted()
         return [.buildCommand(
             displayName: "Embed \(names.count) assets in \(target.name)",

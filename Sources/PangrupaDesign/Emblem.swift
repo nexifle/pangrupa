@@ -1,10 +1,11 @@
 // Pangrupa — the brand emblem, drawn in Swift.
 //
-// One source for the app icon, the empty-state mark and the top-bar tile: a
-// rounded tile carrying an isometric solid — the same idea as the product (a
-// described part becomes a solid). No asset file, no foreign glyph, no color
-// outside `Palette`/`ThemeColors`. Rendered 4× supersampled and box-filtered so
-// it stays crisp from a 28 pt tile to a 1024 px icon.
+// One source for the system tray icon, local app icons, empty-state mark and
+// top-bar tile: a rounded tile carrying the "P Monumental" isometric letterform
+// (exact 30°/90°/150° geometry matching `brand/kit/masters/`). No asset file,
+// no foreign glyph, no color outside `Palette`/`ThemeColors`. Rendered 4×
+// supersampled and box-filtered, with a simplified 3-face cut at ≤ 36 px so it
+// stays crisp from a 16 px icon to a 1024 px app icon.
 
 import Foundation
 import PangrupaGeometry
@@ -16,23 +17,30 @@ public enum Emblem {
     /// transparent (`alpha == 0`). `pixels` is the output edge length; the
     /// emblem is drawn 4× supersampled and box-filtered down to it.
     ///
-    /// The colors are fixed to the brand palette so an app icon looks the same
-    /// everywhere: tile `Palette.espresso`, top face `Palette.clay`, left face
-    /// `Palette.linen`, right face `Palette.linen` at 58% over the tile.
+    /// The colors are fixed to the brand palette so system tray and app icons
+    /// look the same everywhere: tile `Palette.espresso`, front `P` face
+    /// `Palette.sand`, left extrusion wall `Palette.linen`, base planes
+    /// `Palette.clay`.
     public static func image(pixels: Int) -> RGBAImage {
-        render(pixels: pixels, tile: Palette.espresso, top: Palette.clay, left: Palette.linen, right: Palette.linen.opacity(0.58))
+        render(
+            pixels: pixels,
+            tile: Palette.espresso,
+            front: Palette.sand,
+            left: Palette.linen,
+            base: Palette.clay
+        )
     }
 
     /// The same emblem in the colors of a theme, for the in-app mark: tile
-    /// `accentFill`, top face `borderStrong`, left face `onAccent`, right face
-    /// `onAccent` at 58%.
+    /// `accentFill`, front `P` face `onAccent`, left wall `onAccent` at 76%,
+    /// base planes `borderStrong`.
     public static func image(pixels: Int, colors: ThemeColors) -> RGBAImage {
         render(
             pixels: pixels,
             tile: colors.accentFill,
-            top: colors.borderStrong,
-            left: colors.onAccent,
-            right: colors.onAccent.opacity(0.58)
+            front: colors.onAccent,
+            left: colors.onAccent.opacity(0.76),
+            base: colors.borderStrong
         )
     }
 
@@ -44,7 +52,20 @@ public enum Emblem {
     /// icon supersamples twice instead of four times.
     public static let maxWorkingEdge = 2048
 
-    private static func render(pixels: Int, tile: RGBA, top: RGBA, left: RGBA, right: RGBA) -> RGBAImage {
+    /// Maximum pixel edge length that uses the simplified 3-face small-size cut.
+    private static let smallCutMaxPixels = 36
+    /// Symbol scale inside the rounded tile.
+    private static let glyphScale = 0.78
+    /// Slight upward optical shift so the mark sits visually centered.
+    private static let opticalCenterY = 0.49
+
+    private static func render(
+        pixels: Int,
+        tile: RGBA,
+        front: RGBA,
+        left: RGBA,
+        base: RGBA
+    ) -> RGBAImage {
         let out = max(8, pixels)
         let factor = max(1, min(supersample, maxWorkingEdge / out))
         let inner = out * factor
@@ -54,18 +75,57 @@ public enum Emblem {
         // Tile with a generous, squircle-like corner.
         canvas.fillRoundedRect(x0: 0, y0: 0, x1: s, y1: s, radius: s * cornerFraction, color: tile)
 
-        // The solid: three rhombi meeting at the centre.
-        let t = (0.50 * s, 0.17 * s)
-        let r = (0.80 * s, 0.335 * s)
-        let c = (0.50 * s, 0.50 * s)
-        let l = (0.20 * s, 0.335 * s)
-        let b = (0.50 * s, 0.83 * s)
-        let bl = (0.20 * s, 0.665 * s)
-        let br = (0.80 * s, 0.665 * s)
+        func map(_ points: [(Double, Double)]) -> [(Double, Double)] {
+            points.map { (x, y) in
+                let px = (0.50 + (x - 128.0) / 256.0 * glyphScale) * s
+                let py = (opticalCenterY + (y - 128.0) / 256.0 * glyphScale) * s
+                return (px, py)
+            }
+        }
 
-        canvas.fillPolygon([t, r, c, l], color: top)
-        canvas.fillPolygon([l, c, b, bl], color: left)
-        canvas.fillPolygon([c, r, br, b], color: right)
+        if out <= smallCutMaxPixels {
+            // Simplified 3-face small-size cut (`pangrupa-symbol-small-on-dark.svg`).
+            let pOuter: [(Double, Double)] = [
+                (96.4, 184.7), (130.8, 204.6), (130.8, 126.5),
+                (202.8, 168.1), (202.8, 84.9), (96.4, 23.5),
+            ]
+            let pHole: [(Double, Double)] = [
+                (129.1, 103.1), (172.3, 128.1), (172.3, 91.0), (129.1, 66.0),
+            ]
+            let leftWall: [(Double, Double)] = [
+                (81.4, 176.1), (53.2, 192.4), (53.2, 48.4), (81.4, 32.1),
+            ]
+            let stemBase: [(Double, Double)] = [
+                (81.4, 193.4), (115.8, 213.2), (87.5, 229.5), (53.2, 209.7),
+            ]
+
+            canvas.fillPolygons([map(pOuter), map(pHole)], color: front)
+            canvas.fillPolygon(map(leftWall), color: left)
+            canvas.fillPolygon(map(stemBase), color: base)
+        } else {
+            // Full 4-face master (`pangrupa-symbol-on-dark.svg`).
+            let pOuter: [(Double, Double)] = [
+                (96.9, 183.8), (130.7, 203.4), (130.7, 126.5),
+                (201.7, 167.4), (201.7, 85.5), (96.9, 25.1),
+            ]
+            let pHole: [(Double, Double)] = [
+                (130.7, 101.3), (168.9, 123.3), (168.9, 93.1), (130.7, 71.1),
+            ]
+            let leftWall: [(Double, Double)] = [
+                (84.9, 176.9), (54.3, 194.5), (54.3, 49.6), (84.9, 32.0),
+            ]
+            let stemBase: [(Double, Double)] = [
+                (84.9, 190.8), (118.7, 210.3), (88.2, 227.9), (54.3, 208.4),
+            ]
+            let bowlBase: [(Double, Double)] = [
+                (142.7, 147.3), (189.7, 174.4), (159.1, 192.0), (142.7, 182.6),
+            ]
+
+            canvas.fillPolygons([map(pOuter), map(pHole)], color: front)
+            canvas.fillPolygon(map(leftWall), color: left)
+            canvas.fillPolygon(map(stemBase), color: base)
+            canvas.fillPolygon(map(bowlBase), color: base)
+        }
 
         return canvas.downsample(factor: factor, output: out)
     }
@@ -73,8 +133,9 @@ public enum Emblem {
 
 // MARK: - A tiny straight-alpha pixel canvas
 
-/// Enough rasterisation for an emblem: a rounded rectangle and convex polygons,
-/// blended straight-alpha, box-filtered on the way out.
+/// Enough rasterisation for an emblem: a rounded rectangle and even-odd
+/// polygons (including compound shapes with holes), blended straight-alpha,
+/// box-filtered on the way out.
 struct EmblemCanvas {
     let width: Int
     let height: Int
@@ -130,11 +191,19 @@ struct EmblemCanvas {
         }
     }
 
-    /// Even-odd polygon fill with 2x2 sub-sampling for a clean edge.
+    /// Even-odd polygon fill with 2×2 sub-sampling for a clean edge.
     mutating func fillPolygon(_ points: [(Double, Double)], color: RGBA) {
-        guard points.count > 2 else { return }
-        let xs = points.map { $0.0 }
-        let ys = points.map { $0.1 }
+        fillPolygons([points], color: color)
+    }
+
+    /// Multi-ring even-odd polygon fill (matching SVG `fill-rule="evenodd"`)
+    /// with 2×2 sub-sampling so compound shapes with holes render cleanly.
+    mutating func fillPolygons(_ rings: [[(Double, Double)]], color: RGBA) {
+        let validRings = rings.filter { $0.count > 2 }
+        guard !validRings.isEmpty else { return }
+        let allPoints = validRings.joined()
+        let xs = allPoints.map { $0.0 }
+        let ys = allPoints.map { $0.1 }
         let minX = max(0, Int((xs.min() ?? 0).rounded(.down)))
         let maxX = min(width - 1, Int((xs.max() ?? 0).rounded(.up)))
         let minY = max(0, Int((ys.min() ?? 0).rounded(.down)))
@@ -143,15 +212,17 @@ struct EmblemCanvas {
 
         func contains(_ px: Double, _ py: Double) -> Bool {
             var inside = false
-            var j = points.count - 1
-            for i in 0..<points.count {
-                let (xi, yi) = points[i]
-                let (xj, yj) = points[j]
-                if (yi > py) != (yj > py) {
-                    let x = xi + (py - yi) / (yj - yi) * (xj - xi)
-                    if px < x { inside.toggle() }
+            for points in validRings {
+                var j = points.count - 1
+                for i in 0..<points.count {
+                    let (xi, yi) = points[i]
+                    let (xj, yj) = points[j]
+                    if (yi > py) != (yj > py) {
+                        let x = xi + (py - yi) / (yj - yi) * (xj - xi)
+                        if px < x { inside.toggle() }
+                    }
+                    j = i
                 }
-                j = i
             }
             return inside
         }
