@@ -12,8 +12,8 @@ export async function startGPU(
   signal: AbortSignal,
   fallback: () => void,
 ) {
-  const adapter = await navigator.gpu?.requestAdapter()
-  if (!adapter) throw Error('WebGPU unavailable')
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })
+  if (!adapter || adapter.info?.isFallbackAdapter) throw Error('WebGPU unavailable')
   signal.throwIfAborted()
   const device = await adapter.requestDevice()
   if (signal.aborted) {
@@ -94,20 +94,35 @@ export async function startGPU(
         depthCompare: behind ? 'greater' : 'less-equal',
       },
     })
-  const [pipeline, depthOnly, translucent, outline, occluded] = await Promise.all([
-    device.createRenderPipelineAsync(base),
-    device.createRenderPipelineAsync({
-      ...base,
-      fragment: { module, entryPoint: 'depthOnly', targets: [{ format, writeMask: 0 }] },
-    }),
-    device.createRenderPipelineAsync({
-      ...base,
-      fragment: { module, entryPoint: 'shade', targets: [blended] },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
-    }),
-    lines(false),
-    lines(true),
-  ])
+  const [pipeline, depthOnly, translucent, outline, occluded, shadowPipeline, gridPipeline] =
+    await Promise.all([
+      device.createRenderPipelineAsync(base),
+      device.createRenderPipelineAsync({
+        ...base,
+        fragment: { module, entryPoint: 'depthOnly', targets: [{ format, writeMask: 0 }] },
+      }),
+      device.createRenderPipelineAsync({
+        ...base,
+        fragment: { module, entryPoint: 'shade', targets: [blended] },
+        depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
+      }),
+      lines(false),
+      lines(true),
+      device.createRenderPipelineAsync({
+        ...base,
+        primitive: { topology: 'triangle-list' },
+        vertex: { module, entryPoint: 'shadowVert', buffers: [] },
+        fragment: { module, entryPoint: 'shadowFrag', targets: [blended] },
+        depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
+      }),
+      device.createRenderPipelineAsync({
+        ...base,
+        primitive: { topology: 'line-list' },
+        vertex: { module, entryPoint: 'gridVert', buffers: [] },
+        fragment: { module, entryPoint: 'gridFrag', targets: [blended] },
+        depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
+      }),
+    ])
   signal.throwIfAborted()
   const vertices = decodeMesh(await cad.mesh(model.modelId, signal), model)
   signal.throwIfAborted()
@@ -131,6 +146,7 @@ export async function startGPU(
     entries: [{ binding: 0, resource: { buffer: scene } }],
   })
   let color: GPUTexture, depth: GPUTexture
+  let colorView: GPUTextureView, depthView: GPUTextureView
 
   return (frame: Frame) => {
     const { width, height } = frame
@@ -148,14 +164,16 @@ export async function startGPU(
       depth?.destroy()
       color = texture(format)
       depth = texture('depth24plus')
+      colorView = color.createView()
+      depthView = depth.createView()
     }
-    const { data, wire, front, behind, xRay } = uniforms(canvas, model, frame)
+    const { data, wire, front, behind, xRay, drawGround, drawGrid } = uniforms(canvas, model, frame)
     device.queue.writeBuffer(scene, 0, data)
     const encoder = device.createCommandEncoder()
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: color.createView(),
+          view: colorView,
           resolveTarget: context.getCurrentTexture().createView(),
           clearValue: [0, 0, 0, 0],
           loadOp: 'clear',
@@ -163,13 +181,21 @@ export async function startGPU(
         },
       ],
       depthStencilAttachment: {
-        view: depth.createView(),
+        view: depthView,
         depthClearValue: 1,
         depthLoadOp: 'clear',
         depthStoreOp: 'discard',
       },
     })
     pass.setBindGroup(0, bind)
+    if (drawGround) {
+      pass.setPipeline(shadowPipeline)
+      pass.draw(6)
+    }
+    if (drawGrid) {
+      pass.setPipeline(gridPipeline)
+      pass.draw(116)
+    }
     if (!wire) {
       pass.setVertexBuffer(0, buffer)
       pass.setPipeline(xRay ? depthOnly : pipeline)

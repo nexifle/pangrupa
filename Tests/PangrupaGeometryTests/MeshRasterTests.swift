@@ -538,4 +538,36 @@ final class MeshRasterTests: XCTestCase {
             XCTAssertNotNil(img.pixel(x: 32, y: 32), "\(view)")
         }
     }
+
+    func testPreparedMeshMatchesDirectRenderAcrossModes() {
+        let meshes = [
+            ("cube", GeoImagingFixtures.centredCube(size: 20)),
+            ("sphere", GeoImagingFixtures.sphere(radius: 10, rings: 12, segments: 16)),
+        ]
+        let cameras = [
+            OrbitCamera(azimuthDegrees: -58, elevationDegrees: 20, projection: .parallel),
+            OrbitCamera(azimuthDegrees: 35, elevationDegrees: 25, projection: .perspective),
+            OrbitCamera(azimuthDegrees: 35, elevationDegrees: 20, projection: .twoPointPerspective),
+        ]
+        let styles: [(String, RenderStyle)] = [
+            ("shaded", RenderStyle(showEdges: true, supersample: 1, faceStyle: .shaded)),
+            ("wireframe", RenderStyle(showEdges: false, supersample: 1, faceStyle: .wireframe)),
+            ("hiddenLine", RenderStyle(showEdges: false, supersample: 1, faceStyle: .hiddenLine)),
+            ("monochrome", RenderStyle(showEdges: true, supersample: 1, faceStyle: .monochrome)),
+            ("xRay", RenderStyle(showEdges: true, supersample: 1, faceStyle: .shaded, xRay: true)),
+            ("backEdges", RenderStyle(showEdges: true, supersample: 1, faceStyle: .shaded, showBackEdges: true)),
+        ]
+        for (meshName, mesh) in meshes {
+            let prepared = MeshRaster.prepare(mesh)
+            for (ci, cam) in cameras.enumerated() {
+                for (styleName, style) in styles {
+                    var s = style
+                    s.transparentBackground = true
+                    let expected = MeshRaster.render(mesh: mesh, camera: cam, width: 96, height: 72, style: s)
+                    let actual = MeshRaster.render(prepared: prepared, camera: cam, width: 96, height: 72, style: s)
+                    XCTAssertEqual(actual.pixels, expected.pixels, "\(meshName) cam=\(ci) style=\(styleName)")
+                }
+            }
+        }
+    }
 }

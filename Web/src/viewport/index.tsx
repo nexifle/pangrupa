@@ -279,7 +279,10 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
             }
           }}
           onLostPointerCapture={(e) => {
-            if (e.pointerId === pointer.current?.id) pointer.current = null
+            if (e.pointerId === pointer.current?.id) {
+              pointer.current = null
+              scene.current?.settleNow()
+            }
           }}
           onPointerMove={(e) => {
             const p = pointer.current
@@ -296,6 +299,7 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
             if (e.key === 'Escape' && pointer.current) {
               e.currentTarget.releasePointerCapture(pointer.current.id)
               pointer.current = null
+              scene.current?.settleNow()
               return
             }
             const dx = e.key === 'ArrowRight' ? 20 : e.key === 'ArrowLeft' ? -20 : 0

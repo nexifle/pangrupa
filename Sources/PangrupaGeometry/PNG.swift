@@ -27,23 +27,34 @@ private enum PNGChecksum {
     }()
 
     static func crc32(_ bytes: [UInt8]) -> UInt32 {
+        bytes.withUnsafeBufferPointer { crc32($0) }
+    }
+
+    static func crc32(_ bytes: UnsafeBufferPointer<UInt8>) -> UInt32 {
         var c: UInt32 = 0xFFFF_FFFF
-        for b in bytes {
-            c = crcTable[Int((c ^ UInt32(b)) & 0xFF)] ^ (c >> 8)
+        guard let base = bytes.baseAddress else { return 0 }
+        let n = bytes.count
+        for i in 0..<n {
+            c = crcTable[Int((c ^ UInt32(base[i])) & 0xFF)] ^ (c >> 8)
         }
         return c ^ 0xFFFF_FFFF
     }
 
     static func adler32(_ bytes: [UInt8]) -> UInt32 {
+        bytes.withUnsafeBufferPointer { adler32($0) }
+    }
+
+    static func adler32(_ bytes: UnsafeBufferPointer<UInt8>) -> UInt32 {
         var a: UInt32 = 1
         var b: UInt32 = 0
+        guard let base = bytes.baseAddress else { return 1 }
         // 5552 is the largest block that cannot overflow 32-bit accumulators.
         var i = 0
         let n = bytes.count
         while i < n {
             let end = min(i + 5552, n)
             while i < end {
-                a &+= UInt32(bytes[i])
+                a &+= UInt32(base[i])
                 b &+= a
                 i += 1
             }
@@ -277,6 +288,105 @@ private enum PNGDeflate {
         out.append(UInt8(adler & 0xFF))
         return out
     }
+
+    private static let reversedFixedTable: [(code: UInt32, bits: Int)] = (0...287).map { sym in
+        let (code, bits) = fixedCode(sym)
+        var reversed: UInt32 = 0
+        for i in 0..<bits where (code >> UInt32(bits - 1 - i)) & 1 == 1 {
+            reversed |= UInt32(1) << UInt32(i)
+        }
+        return (reversed, bits)
+    }
+
+    private static let lengthLookup: [(code: UInt32, bits: Int, extra: Int, value: UInt32)] = (3...258).map { len in
+        let l = lengthCode(len)
+        let entry = reversedFixedTable[l.code]
+        return (entry.code, entry.bits, l.extra, UInt32(l.value))
+    }
+
+    /// Single-pass fixed-Huffman deflate with RLE matches at distance 4 (RGBA) and 1 (byte).
+    /// Zero hash-table allocation; fast for transparent/flat-shaded live preview frames.
+    static func compressFast(_ data: [UInt8]) -> [UInt8] {
+        var writer = BitWriter()
+        writer.out.reserveCapacity(max(64, data.count / 4))
+        writer.writeBits(1, 1)  // BFINAL
+        writer.writeBits(1, 2)  // BTYPE = 01 (fixed Huffman)
+
+        let n = data.count
+        let table = reversedFixedTable
+        let lengths = lengthLookup
+        // Reversed 5-bit fixed distance codes: dist 1 -> code 0 (0b00000), dist 4 -> code 3 (0b11000).
+        let dist1Rev: UInt32 = 0
+        let dist4Rev: UInt32 = 0b11000
+
+        data.withUnsafeBufferPointer { buf in
+            guard let ptr = buf.baseAddress else { return }
+            let raw = UnsafeRawPointer(ptr)
+            var pos = 0
+            while pos < n {
+                let remaining = n - pos
+                if remaining >= minMatch {
+                    let cap = min(maxMatch, remaining)
+                    var len4 = 0
+                    if pos >= 4 {
+                        while len4 + 4 <= cap
+                            && raw.loadUnaligned(fromByteOffset: pos + len4, as: UInt32.self)
+                                == raw.loadUnaligned(fromByteOffset: pos - 4 + len4, as: UInt32.self)
+                        {
+                            len4 += 4
+                        }
+                        if len4 >= 3 || len4 + 3 <= cap {
+                            while len4 < cap && ptr[pos + len4] == ptr[pos - 4 + len4] {
+                                len4 += 1
+                            }
+                        }
+                    }
+                    var len1 = 0
+                    if len4 < cap && pos >= 1 {
+                        let b = ptr[pos - 1]
+                        if ptr[pos] == b && ptr[pos + 1] == b && ptr[pos + 2] == b {
+                            len1 = 3
+                            while len1 < cap && ptr[pos + len1] == b {
+                                len1 += 1
+                            }
+                        }
+                    }
+                    if len4 >= minMatch || len1 >= minMatch {
+                        let useLen4 = len4 >= len1
+                        let bestLen = useLen4 ? len4 : len1
+                        let entry = lengths[bestLen - 3]
+                        writer.writeBits(entry.code, entry.bits)
+                        if entry.extra > 0 { writer.writeBits(entry.value, entry.extra) }
+                        writer.writeBits(useLen4 ? dist4Rev : dist1Rev, 5)
+                        pos += bestLen
+                        continue
+                    }
+                }
+                let lit = table[Int(ptr[pos])]
+                writer.writeBits(lit.code, lit.bits)
+                pos += 1
+            }
+        }
+
+        let eob = table[256]
+        writer.writeBits(eob.code, eob.bits)
+        return writer.finish()
+    }
+
+    static func zlibFast(_ data: [UInt8]) -> [UInt8] {
+        let stream = compressFast(data)
+        let adler = PNGChecksum.adler32(data)
+        var out = [UInt8]()
+        out.reserveCapacity(stream.count + 6)
+        out.append(0x78)
+        out.append(0x01)
+        out.append(contentsOf: stream)
+        out.append(UInt8((adler >> 24) & 0xFF))
+        out.append(UInt8((adler >> 16) & 0xFF))
+        out.append(UInt8((adler >> 8) & 0xFF))
+        out.append(UInt8(adler & 0xFF))
+        return out
+    }
 }
 
 // MARK: - Public PNG encoding
@@ -287,6 +397,48 @@ public enum PNG {
     /// Encodes 8-bit RGBA pixels (row-major, top-left origin) as a PNG.
     public static func encode(width: Int, height: Int, rgba: [UInt8]) -> Data {
         encodePixels(width: width, height: height, channels: 4, pixels: rgba)
+    }
+
+    /// Fast PNG encoder for live CPU preview frames: filter None + single-pass RLE deflate.
+    public static func encodeFast(width: Int, height: Int, rgba: [UInt8]) -> Data {
+        let w = max(1, width)
+        let h = max(1, height)
+        let rowBytes = w * 4
+        var raw = [UInt8](repeating: 0, count: (rowBytes + 1) * h)
+        let srcCount = rgba.count
+        raw.withUnsafeMutableBufferPointer { dstBuf in
+            rgba.withUnsafeBufferPointer { srcBuf in
+                guard let dst = dstBuf.baseAddress, let src = srcBuf.baseAddress else { return }
+                for y in 0..<h {
+                    let rowStart = y * rowBytes
+                    let dstOffset = y * (rowBytes + 1)
+                    dst[dstOffset] = 0 // Filter: None
+                    if rowStart + rowBytes <= srcCount {
+                        dst.advanced(by: dstOffset + 1).initialize(from: src.advanced(by: rowStart), count: rowBytes)
+                    } else if rowStart < srcCount {
+                        dst.advanced(by: dstOffset + 1).initialize(from: src.advanced(by: rowStart), count: srcCount - rowStart)
+                    }
+                }
+            }
+        }
+        let compressed = PNGDeflate.zlibFast(raw)
+        var out = Data()
+        out.reserveCapacity(compressed.count + 64)
+        out.append(contentsOf: signature)
+        out.append(contentsOf: chunk("IHDR", ihdr(width: w, height: h, channels: 4)))
+        let chunkLimit = 1 << 20
+        if compressed.count <= chunkLimit {
+            out.append(contentsOf: chunk("IDAT", compressed))
+        } else {
+            var offset = 0
+            while offset < compressed.count {
+                let end = min(offset + chunkLimit, compressed.count)
+                out.append(contentsOf: chunk("IDAT", Array(compressed[offset..<end])))
+                offset = end
+            }
+        }
+        out.append(contentsOf: chunk("IEND", []))
+        return out
     }
 
     /// Encodes 8-bit RGB pixels (row-major, top-left origin) as a PNG.
@@ -347,11 +499,15 @@ public enum PNG {
         out.append(contentsOf: chunk("IHDR", ihdr(width: w, height: h, channels: channels)))
         // Split the IDAT stream into <= 1 MiB chunks.
         let chunkLimit = 1 << 20
-        var offset = 0
-        while offset < compressed.count {
-            let end = min(offset + chunkLimit, compressed.count)
-            out.append(contentsOf: chunk("IDAT", Array(compressed[offset..<end])))
-            offset = end
+        if compressed.count <= chunkLimit {
+            out.append(contentsOf: chunk("IDAT", compressed))
+        } else {
+            var offset = 0
+            while offset < compressed.count {
+                let end = min(offset + chunkLimit, compressed.count)
+                out.append(contentsOf: chunk("IDAT", Array(compressed[offset..<end])))
+                offset = end
+            }
         }
         out.append(contentsOf: chunk("IEND", []))
         return out
@@ -472,6 +628,11 @@ public struct RGBAImage: Equatable, Sendable {
     /// Encodes the image as an RGBA PNG.
     public func pngData() -> Data {
         PNG.encode(width: width, height: height, rgba: pixels)
+    }
+
+    /// Encodes the image as an RGBA PNG optimized for low-latency live previews.
+    public func fastPNGData() -> Data {
+        PNG.encodeFast(width: width, height: height, rgba: pixels)
     }
 
     /// Encodes the image as an RGB PNG (alpha dropped).

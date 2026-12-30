@@ -40,7 +40,7 @@ async function degrees(page: Page) {
   return 180 / Math.min(Math.round(width), Math.round(height))
 }
 
-test('dense raster previews omit edges during orbit and restore them at full resolution', async ({
+test('dense raster previews preserve edges during orbit and restore full resolution', async ({
   page,
 }) => {
   await page.evaluate(disableAccelerators)
@@ -54,9 +54,12 @@ test('dense raster previews omit edges during orbit and restore them at full res
   })
   await drag(page, 75, 25)
   await expect.poll(() => frames.at(-1)).toMatchObject({ width, height, showEdges: true })
-  const previews = frames.filter((f) => Math.max(f.width, f.height) === 480)
+  const previews = frames.filter((f) => f.width < width && f.height < height)
   expect(previews.length).toBeGreaterThan(0)
-  for (const frame of previews) expect(frame.showEdges).toBe(false)
+  for (const frame of previews) {
+    expect(frame.showEdges).toBe(true)
+    expect(Math.max(frame.width, frame.height)).toBeLessThanOrEqual(960)
+  }
   await expect.poll(size).toEqual([width, height])
 })
 test('Swift fallback: orbit, pan, zoom, fit, theme, selection', async ({ page }) => {

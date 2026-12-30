@@ -1,5 +1,30 @@
 import { projection, type Frame } from './camera'
+import { gridSpacing, parseHexRGBA } from './uniforms'
 import type { Model } from '../runtime'
+
+type GridPalette = {
+  dark: boolean
+  shadowRGB: [number, number, number]
+  shadowA: number
+  grid: string
+}
+
+const gridPaletteCache = new WeakMap<HTMLCanvasElement, GridPalette>()
+
+function getGridPalette(canvas: HTMLCanvasElement, dark: boolean): GridPalette {
+  const cached = gridPaletteCache.get(canvas)
+  if (cached && cached.dark === dark) return cached
+  const style = getComputedStyle(canvas)
+  const [r, g, b, a] = parseHexRGBA(style.getPropertyValue('--viewport-shadow'))
+  const palette: GridPalette = {
+    dark,
+    shadowRGB: [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)],
+    shadowA: a,
+    grid: style.getPropertyValue('--viewport-grid').trim(),
+  }
+  gridPaletteCache.set(canvas, palette)
+  return palette
+}
 
 // Common XY construction plane beneath both transparent render targets.
 export function grid(
@@ -7,6 +32,7 @@ export function grid(
   model: Pick<Model, 'min' | 'max'>,
   frame: Frame,
   empty = false,
+  cssWidth?: number,
 ) {
   const { width, height } = frame
   if (canvas.width !== width) canvas.width = width
@@ -20,7 +46,7 @@ export function grid(
   if (Math.abs(up[2]) > 0.999 && !invDistance) return ctx
   const z = model.min[2]
   const ground = project(center[0], center[1], z)
-  const style = getComputedStyle(canvas)
+  const palette = getGridPalette(canvas, frame.dark)
   const half = model.max.map((v, i) => v - center[i])
   if (!empty && ground) {
     // Project the ground-plane ellipse into the same basis as the grid.
@@ -37,22 +63,21 @@ export function grid(
       ground.y,
     )
     const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1)
-    const ink = style.getPropertyValue('--viewport-shadow').trim()
+    const [sr, sg, sb] = palette.shadowRGB
     for (let i = 0; i <= 8; i++) {
       const t = i / 8
-      shadow.addColorStop(t, `color-mix(in srgb, ${ink} ${100 * (1 - t * t) ** 2}%, transparent)`)
+      const alpha = palette.shadowA * (1 - t * t) ** 2
+      shadow.addColorStop(t, `rgba(${sr}, ${sg}, ${sb}, ${alpha})`)
     }
     ctx.fillStyle = shadow
     ctx.fillRect(-1, -1, 2, 2)
     ctx.restore()
   }
   if (frame.showGrid === false) return ctx
-  const raw = Math.max(...half) / 3 || 1
-  const step = 10 ** Math.floor(Math.log10(raw))
-  const spacing = [1, 2, 5, 10].find((n) => n * step * 1.0001 >= raw)! * step
+  const spacing = gridSpacing(model)
   const extent = spacing * 14
-  ctx.lineWidth = (0.9 * width) / canvas.clientWidth
-  ctx.strokeStyle = style.getPropertyValue('--viewport-grid').trim()
+  ctx.lineWidth = (0.9 * width) / (cssWidth || canvas.clientWidth || 1)
+  ctx.strokeStyle = palette.grid
   ctx.beginPath()
   function segment(x: number, y: number, dx: number, dy: number) {
     // Clip each ground line before perspective division, including when the

@@ -42,16 +42,45 @@ function silhouette(segment: Segment, model: Model, corners: (Point | null)[]) {
   }
 }
 
+type GuidePalette = {
+  dark: boolean
+  ink: string
+  paper: string
+  fontFamily: string
+}
+
+const guidePaletteCache = new WeakMap<HTMLCanvasElement, GuidePalette>()
+
+function getGuidePalette(canvas: HTMLCanvasElement, dark: boolean): GuidePalette {
+  const cached = guidePaletteCache.get(canvas)
+  if (cached && cached.dark === dark) return cached
+  const style = getComputedStyle(canvas)
+  const palette: GuidePalette = {
+    dark,
+    ink: style.getPropertyValue('--foreground'),
+    paper: style.getPropertyValue('--background'),
+    fontFamily: style.fontFamily,
+  }
+  guidePaletteCache.set(canvas, palette)
+  return palette
+}
+
 // Present this layer only with the frame that actually reached the screen,
 // never a newer requested pose while MeshRaster is still rendering.
-export function paintGuides(canvas: HTMLCanvasElement, model: Model, frame: Frame) {
+export function paintGuides(
+  canvas: HTMLCanvasElement,
+  model: Model,
+  frame: Frame,
+  cssWidth?: number,
+  cssHeight?: number,
+) {
   const guides = model.guides ?? []
   if (!guides.length || !frame.showGuides) {
     if (canvas.width) canvas.width = 0
     return
   }
-  const width = canvas.clientWidth,
-    height = canvas.clientHeight
+  const width = cssWidth ?? canvas.clientWidth,
+    height = cssHeight ?? canvas.clientHeight
   const density = Math.min(devicePixelRatio, 2048 / Math.max(width, height))
   const pixelWidth = Math.round(width * density)
   const pixelHeight = Math.round(height * density)
@@ -90,11 +119,9 @@ function drawGuides(
       z: (i & 4 ? model.max : model.min)[2],
     }),
   )
-  const style = getComputedStyle(ctx.canvas)
-  const ink = style.getPropertyValue('--foreground')
-  const paper = style.getPropertyValue('--background')
+  const { ink, paper, fontFamily } = getGuidePalette(ctx.canvas, frame.dark)
   ctx.lineCap = 'round'
-  ctx.font = `600 ${Math.max(11, Math.min(14, width / 35, height / 35))}px ${style.fontFamily}`
+  ctx.font = `600 ${Math.max(11, Math.min(14, width / 35, height / 35))}px ${fontFamily}`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   const labels: { text: string; anchor: Point }[] = []

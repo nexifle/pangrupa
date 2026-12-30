@@ -240,4 +240,53 @@ final class PNGTests: XCTestCase {
         for c in cs { total += 12 + c.payload.count }
         XCTAssertEqual(total, data.count)
     }
+
+    func testEncodeFastRoundTripsTransparentSolidAndPatternedRGBA() throws {
+        // 1. Transparent
+        let w = 48, h = 32
+        let transparent = [UInt8](repeating: 0, count: w * h * 4)
+        let tData = PNG.encodeFast(width: w, height: h, rgba: transparent)
+        XCTAssertEqual(Array(tData.prefix(8)), PNG.signature)
+        let tDecoded = try XCTUnwrap(PNGDecode.decodeThrowing(tData))
+        XCTAssertEqual(tDecoded.width, w)
+        XCTAssertEqual(tDecoded.height, h)
+        XCTAssertEqual(tDecoded.pixels, transparent)
+
+        // 2. Solid opaque color
+        var solid = [UInt8](repeating: 0, count: w * h * 4)
+        for i in 0..<(w * h) {
+            solid[i * 4] = 228
+            solid[i * 4 + 1] = 199
+            solid[i * 4 + 2] = 176
+            solid[i * 4 + 3] = 255
+        }
+        let sData = RGBAImage(width: w, height: h, rgba: solid).fastPNGData()
+        XCTAssertEqual(Array(sData.prefix(8)), PNG.signature)
+        let sDecoded = try XCTUnwrap(PNGDecode.decodeThrowing(sData))
+        XCTAssertEqual(sDecoded.pixels, solid)
+
+        // 3. Patterned + pseudo-random spans (mix of RLE runs and literals)
+        var rng = GeoImagingFixtures.SplitMix64(seed: 0xFADEDACE)
+        var patterned = [UInt8](repeating: 0, count: w * h * 4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                if x < 16 {
+                    // Repeated RGBA pixel run
+                    patterned[i] = 73; patterned[i + 1] = 54; patterned[i + 2] = 40; patterned[i + 3] = 200
+                } else if x < 28 {
+                    // Single repeated byte run
+                    let b = UInt8((y * 17) & 0xFF)
+                    patterned[i] = b; patterned[i + 1] = b; patterned[i + 2] = b; patterned[i + 3] = b
+                } else {
+                    patterned[i] = rng.byte(); patterned[i + 1] = rng.byte()
+                    patterned[i + 2] = rng.byte(); patterned[i + 3] = rng.byte()
+                }
+            }
+        }
+        let pData = PNG.encodeFast(width: w, height: h, rgba: patterned)
+        XCTAssertEqual(Array(pData.prefix(8)), PNG.signature)
+        let pDecoded = try XCTUnwrap(PNGDecode.decodeThrowing(pData))
+        XCTAssertEqual(pDecoded.pixels, patterned)
+    }
 }

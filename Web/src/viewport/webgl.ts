@@ -13,7 +13,11 @@ export async function startGL(
   fallback: () => void,
 ) {
   signal.throwIfAborted()
-  const gl = canvas.getContext('webgl2', { antialias: true, failIfMajorPerformanceCaveat: true })
+  const gl = canvas.getContext('webgl2', {
+    antialias: true,
+    powerPreference: 'high-performance',
+    failIfMajorPerformanceCaveat: true,
+  })
   if (!gl || gl.isContextLost()) throw Error('WebGL2 unavailable')
   canvas.addEventListener('webglcontextlost', fallback, { once: true, signal })
   const mesh = await cad.mesh(model.modelId, signal)
@@ -23,6 +27,7 @@ export async function startGL(
   const edgeCount = edges.length / 12
   const program = gl.createProgram()
   const vao = gl.createVertexArray()
+  const groundVao = gl.createVertexArray()
   const points = gl.createBuffer()
   const instances = gl.createBuffer()
   const scene = gl.createBuffer()
@@ -33,13 +38,15 @@ export async function startGL(
       gl.useProgram(null)
       gl.deleteProgram(program)
       gl.deleteVertexArray(vao)
+      gl.deleteVertexArray(groundVao)
       gl.deleteBuffer(points)
       gl.deleteBuffer(instances)
       gl.deleteBuffer(scene)
     },
     { once: true },
   )
-  if (!program || !vao || !points || !instances || !scene) throw Error('WebGL2 allocation failed')
+  if (!program || !vao || !groundVao || !points || !instances || !scene)
+    throw Error('WebGL2 allocation failed')
   for (const stage of [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER]) {
     const source = gl.createShader(stage)
     if (!source) throw Error('WebGL2 shader unavailable')
@@ -83,10 +90,25 @@ export async function startGL(
     if (canvas.width !== width) canvas.width = width
     if (canvas.height !== height) canvas.height = height
     gl.viewport(0, 0, width, height)
-    const { data, wire, xRay, behind, front } = uniforms(canvas, model, frame)
+    const { data, wire, xRay, behind, front, drawGround, drawGrid } = uniforms(canvas, model, frame)
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, data)
     gl.depthMask(true)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+    if (drawGround || drawGrid) {
+      gl.bindVertexArray(groundVao)
+      gl.depthMask(false)
+      gl.depthFunc(gl.ALWAYS)
+      if (drawGround) {
+        gl.uniform1i(pass, -3)
+        gl.drawArrays(gl.TRIANGLES, 0, 6)
+      }
+      if (drawGrid) {
+        gl.uniform1i(pass, -2)
+        gl.drawArrays(gl.LINES, 0, 116)
+      }
+      gl.bindVertexArray(vao)
+      gl.depthMask(true)
+    }
     if (!wire) {
       gl.enable(gl.POLYGON_OFFSET_FILL)
       gl.depthFunc(gl.LESS)

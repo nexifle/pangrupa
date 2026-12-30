@@ -124,10 +124,9 @@ struct Raster: Codable {
               selectedPartId == nil || selectedPartId == "part" else { throw Failure.invalid }
     }
 
-    func render(_ bytes: Data) throws -> Data {
-        try validate()
+    static func decodeMesh(_ bytes: Data) throws -> Mesh {
         guard bytes.count >= 8, bytes.prefix(4) == Data("PGM1".utf8) else { throw Failure.invalid }
-        let solid = try bytes.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Mesh in
+        return try bytes.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Mesh in
             var cursor = 4
             func word() -> UInt32 {
                 defer { cursor += 4 }
@@ -139,11 +138,9 @@ struct Raster: Codable {
             guard (1...Model.limit).contains(count), bytes.count == 8 + 36 * count else { throw Failure.invalid }
             return Mesh(triangles: (0..<count).map { _ in Tri(point(), point(), point()) })
         }
-        var camera = OrbitCamera(azimuthDegrees: azimuthDegrees, elevationDegrees: elevationDegrees,
-                                 zoom: zoom, target: solid.bbox.center,
-                                 projection: CameraProjection(rawValue: projection ?? "") ?? .parallel)
-        camera.panX = panX
-        camera.panY = panY
+    }
+
+    private func renderStyle() -> RenderStyle {
         // Match ViewportRenderer's linen/clay/white matte mix without importing the desktop UI.
         let color = selectedPartId != nil ? Vec3(216, 153, 98) : Vec3(228.54258, 199.2632, 176.12216)
         let edge = dark ? Vec3(228, 224, 225) : Vec3(73, 54, 40)
@@ -155,7 +152,29 @@ struct Raster: Codable {
                                 frontFaceColor: dark ? Vec3(0.88, 0.88, 0.87) : Vec3(0.95, 0.95, 0.94))
         style.transparentBackground = true
         style.matteKey = Vec3(-0.43, 0.69, 0.58)
-        return MeshRaster.render(mesh: solid, camera: camera, width: width, height: height, style: style).pngData()
+        return style
+    }
+
+    private func orbitCamera(target: Vec3) -> OrbitCamera {
+        var camera = OrbitCamera(azimuthDegrees: azimuthDegrees, elevationDegrees: elevationDegrees,
+                                 zoom: zoom, target: target,
+                                 projection: CameraProjection(rawValue: projection ?? "") ?? .parallel)
+        camera.panX = panX
+        camera.panY = panY
+        return camera
+    }
+
+    func render(_ bytes: Data) throws -> Data {
+        try validate()
+        let solid = try Self.decodeMesh(bytes)
+        let camera = orbitCamera(target: solid.bbox.center)
+        return MeshRaster.render(mesh: solid, camera: camera, width: width, height: height, style: renderStyle()).pngData()
+    }
+
+    func render(_ prepared: MeshRaster.PreparedMesh) throws -> Data {
+        try validate()
+        let camera = orbitCamera(target: prepared.bbox.center)
+        return MeshRaster.render(prepared: prepared, camera: camera, width: width, height: height, style: renderStyle()).fastPNGData()
     }
 }
 
@@ -263,6 +282,7 @@ public enum CADWorker {
 
 actor Models {
     private var cache: [Model] = []
+    private var prepared: [String: MeshRaster.PreparedMesh] = [:]
     private var active = 0
     private func admit() throws {
         guard active < 2 else { throw Failure("busy", "Two CAD jobs are already running.") }
@@ -281,7 +301,8 @@ actor Models {
             let model = try Model(packet: packet)
             cache.append(model)
             while cache.count > 8 || cache.reduce(0, { $0 + $1.packetSize }) > 64 << 20 {
-                cache.removeFirst()
+                let removed = cache.removeFirst()
+                prepared[removed.build.modelId] = nil
             }
             await events.send(command.jobId, "completed")
             return model.build
@@ -294,6 +315,23 @@ actor Models {
     func get(_ id: String) throws -> Model {
         guard let model = cache.first(where: { $0.build.modelId == id }) else { throw Failure.missing }
         return model
+    }
+
+    private func preparedMesh(_ id: String) async throws -> MeshRaster.PreparedMesh {
+        if let cached = prepared[id] { return cached }
+        let bytes = try get(id).mesh
+        let built = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<MeshRaster.PreparedMesh, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result {
+                    let solid = try Raster.decodeMesh(bytes)
+                    return MeshRaster.prepare(solid)
+                })
+            }
+        }
+        if cache.contains(where: { $0.build.modelId == id }) {
+            prepared[id] = built
+        }
+        return built
     }
 
     func export(_ id: String, format: ModelFormat) async throws -> Data {
@@ -309,6 +347,11 @@ actor Models {
         try camera.validate()
         try admit()
         defer { active -= 1 }
-        return try await CADWorker.execute(Data([2]) + JSONEncoder().encode(camera) + Data([10]) + get(id).mesh)
+        let mesh = try await preparedMesh(id)
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try camera.render(mesh) })
+            }
+        }
     }
 }

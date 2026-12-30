@@ -32,8 +32,11 @@ export function renderer(
     height = 0
   let requested = 0,
     revision = 0,
-    pending = false
+    pending = false,
+    previewed = false
   let settle = 0
+  let previewCap = 680,
+    rasterEma = 0
 
   function publish(next: Status) {
     if (status === next || lifetime.signal.aborted) return
@@ -86,8 +89,9 @@ export function renderer(
   // One in flight, one replaceable pending camera. During a drag, present
   // each completed preview in order; once settled, only accept the final view.
   // Never reuse a frame across different models, selections or themes.
-  async function drawRaster(frame: Frame, ticket: number) {
+  async function drawRaster(frame: Frame, ticket: number, isPreview: boolean) {
     pending = true
+    const started = performance.now()
     const appearance = options
     const stale = () =>
       lifetime.signal.aborted ||
@@ -102,9 +106,16 @@ export function renderer(
         if (stale()) return
         if (bitmap.width !== frame.width || bitmap.height !== frame.height)
           throw Error('Unexpected raster size')
-        grid(raster, model, frame).drawImage(bitmap, 0, 0)
-        paintGuides(overlay, model, frame)
+        grid(raster, model, frame, false, width).drawImage(bitmap, 0, 0)
+        paintGuides(overlay, model, frame, width, height)
         publish('raster')
+        if (isPreview) {
+          const elapsed = performance.now() - started
+          rasterEma = rasterEma ? rasterEma * 0.65 + elapsed * 0.35 : elapsed
+          if (rasterEma > 16)
+            previewCap = Math.max(480, Math.round(previewCap * Math.sqrt(13 / rasterEma)))
+          else if (rasterEma < 10) previewCap = Math.min(840, Math.round(previewCap + 40))
+        }
       } finally {
         bitmap.close()
       }
@@ -112,14 +123,22 @@ export function renderer(
       if (ticket === revision) publish('error')
     } finally {
       pending = false
-      if (ticket !== revision || (spinning && status !== 'error')) invalidate()
+      if (ticket !== revision) {
+        queueMicrotask(() => {
+          if (!lifetime.signal.aborted && !pending && !requested) draw(performance.now())
+        })
+      } else if (spinning && status !== 'error') {
+        invalidate()
+      }
     }
   }
 
   function draw(time: number) {
     requested = 0
-    width = raster.clientWidth
-    height = raster.clientHeight
+    if (!width || !height) {
+      width = raster.clientWidth
+      height = raster.clientHeight
+    }
     if (!width || !height) return
     if (spinning) {
       const delta = Math.max(0, Math.min(100, time - previous))
@@ -127,8 +146,10 @@ export function renderer(
       const c = camera.current
       camera.current = { ...c, azimuthDegrees: (c.azimuthDegrees + (delta * 2) / 83) % 360 }
     }
-    const preview = !accelerated && (settle || spinning)
-    const density = Math.min(devicePixelRatio, (preview ? 480 : 2048) / Math.max(width, height))
+    const preview = !accelerated && Boolean(settle || spinning)
+    const density = preview
+      ? Math.min(devicePixelRatio * 0.8, previewCap / Math.max(width, height))
+      : Math.min(devicePixelRatio, 2048 / Math.max(width, height))
     // Desktop ViewportRequest.fittedCamera leaves room for both toolbars.
     const frame = {
       ...options,
@@ -141,30 +162,30 @@ export function renderer(
       try {
         accelerated.draw(frame)
         if (!accelerated) return
-        grid(raster, model, frame)
-        paintGuides(overlay, model, frame)
+        if (raster.width || raster.height) {
+          raster.width = 0
+          raster.height = 0
+        }
+        paintGuides(overlay, model, frame, width, height)
         publish(accelerated.backend)
         if (spinning) invalidate()
       } catch {
         fallback()
       }
     } else if (!device) {
-      // Skip mesh-wide edge adjacency only on transient solid-face previews.
-      // The settled frame still inherits the user's original edge settings.
-      if (
-        preview &&
-        model.triangleCount > 5000 &&
-        (frame.faceStyle === 'shaded' || frame.faceStyle === 'monochrome') &&
-        !frame.xRay &&
-        !frame.showBackEdges
-      )
-        frame.showEdges = false
-      void drawRaster(frame, revision)
+      if (preview) previewed = true
+      void drawRaster(frame, revision, preview)
     }
   }
 
   const observer = new ResizeObserver(() => {
-    if (width !== raster.clientWidth || height !== raster.clientHeight) invalidate()
+    const nextWidth = raster.clientWidth
+    const nextHeight = raster.clientHeight
+    if (width !== nextWidth || height !== nextHeight) {
+      width = nextWidth
+      height = nextHeight
+      invalidate()
+    }
   })
   observer.observe(raster)
   if (!cpu) void start('webgpu')
@@ -187,10 +208,19 @@ export function renderer(
         // Software compositing can space consecutive wheel events ~200 ms apart.
         settle = window.setTimeout(() => {
           settle = 0
+          previewed = false
           invalidate()
         }, 320)
       }
       invalidate()
+    },
+    settleNow() {
+      if (!device && !accelerated && settle && previewed) {
+        clearTimeout(settle)
+        settle = 0
+        previewed = false
+        invalidate()
+      }
     },
     dispose() {
       revision++

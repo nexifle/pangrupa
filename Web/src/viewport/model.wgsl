@@ -13,6 +13,10 @@ struct Scene {
   // face mode (0 matte, 1 hidden line, 2 monochrome), x-ray, width, height
   flags: vec4f,
   reverse: vec4f,
+  // ground Z, shadow radius X, shadow radius Y, grid spacing
+  ground: vec4f,
+  shadow: vec4f,
+  grid: vec4f,
 }
 @group(0) @binding(0) var<uniform> scene: Scene;
 
@@ -88,4 +92,61 @@ struct Line {
   let dashed = scene.lens.w > 0;
   if (dashed && distance(v.pos.xy, v.start) % 8.0 > 4.0) { discard; }
   return scene.edge * select(0.42, 0.55, dashed);
+}
+
+struct GroundOut {
+  @builtin(position) pos: vec4f,
+  @location(0) uv: vec2f,
+}
+
+@vertex fn shadowVert(@builtin(vertex_index) i: u32) -> GroundOut {
+  var uvs = array<vec2f, 6>(
+    vec2f(-1.0, -1.0),
+    vec2f(1.0, -1.0),
+    vec2f(1.0, 1.0),
+    vec2f(-1.0, -1.0),
+    vec2f(1.0, 1.0),
+    vec2f(-1.0, 1.0),
+  );
+  let uv = uvs[i];
+  let world = vec3f(
+    scene.center.x + uv.x * scene.ground.y,
+    scene.center.y + uv.y * scene.ground.z,
+    scene.ground.x,
+  );
+  var pos = clip(cameraSpace(world));
+  if (scene.lens.x == 0.0) { pos.z = 0.5; }
+  return GroundOut(pos, uv);
+}
+
+@fragment fn shadowFrag(v: GroundOut) -> @location(0) vec4f {
+  let r2 = dot(v.uv, v.uv);
+  if (r2 >= 1.0) { discard; }
+  let falloff = (1.0 - r2) * (1.0 - r2);
+  let a = scene.shadow.a * falloff;
+  return vec4f(scene.shadow.rgb * a, a);
+}
+
+@vertex fn gridVert(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let seg = i / 2u;
+  let s = select(-1.0, 1.0, (i & 1u) == 1u);
+  let spacing = scene.ground.w;
+  let extent = 14.0 * spacing;
+  var x: f32;
+  var y: f32;
+  if (seg < 29u) {
+    x = s * extent;
+    y = (f32(seg) - 14.0) * spacing;
+  } else {
+    x = (f32(seg - 29u) - 14.0) * spacing;
+    y = s * extent;
+  }
+  let world = vec3f(scene.center.x + x, scene.center.y + y, scene.ground.x);
+  var pos = clip(cameraSpace(world));
+  if (scene.lens.x == 0.0) { pos.z = 0.5; }
+  return pos;
+}
+
+@fragment fn gridFrag() -> @location(0) vec4f {
+  return vec4f(scene.grid.rgb * scene.grid.a, scene.grid.a);
 }

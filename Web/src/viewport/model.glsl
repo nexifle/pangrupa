@@ -2,9 +2,9 @@ precision highp float;
 precision highp int;
 
 layout(std140) uniform Scene {
-  vec4 right, up, eye, center, view, base, selection, edge, lens, flags, reverse;
+  vec4 right, up, eye, center, view, base, selection, edge, lens, flags, reverse, ground, shadow, grid;
 };
-uniform int drawPass; // -1 depth only, 0 faces, 1 occluded edges, 2 visible edges
+uniform int drawPass; // -3 ground shadow, -2 grid, -1 depth only, 0 faces, 1 occluded edges, 2 visible edges
 
 #ifdef VERTEX
 layout(location=0) in vec3 point;
@@ -15,6 +15,7 @@ layout(location=4) in vec3 m;
 out vec3 camera;
 flat out vec3 color;
 flat out vec2 start;
+out vec2 groundUV;
 
 vec3 cameraSpace(vec3 p) {
   p -= center.xyz;
@@ -31,6 +32,36 @@ vec4 clip(vec3 p) {
 }
 
 void main() {
+  if (drawPass == -3) {
+    vec2 uvs[6] = vec2[6](
+      vec2(-1.0, -1.0),
+      vec2(1.0, -1.0),
+      vec2(1.0, 1.0),
+      vec2(-1.0, -1.0),
+      vec2(1.0, 1.0),
+      vec2(-1.0, 1.0)
+    );
+    vec2 uv = uvs[gl_VertexID];
+    groundUV = uv;
+    vec3 world = vec3(center.x + uv.x * ground.y, center.y + uv.y * ground.z, ground.x);
+    vec4 pos = clip(cameraSpace(world));
+    if (lens.x == 0.0) pos.z = 0.0;
+    gl_Position = pos;
+    return;
+  }
+  if (drawPass == -2) {
+    int seg = gl_VertexID / 2;
+    float s = (gl_VertexID & 1) == 1 ? 1.0 : -1.0;
+    float spacing = ground.w;
+    float extent = 14.0 * spacing;
+    float x = seg < 29 ? s * extent : (float(seg - 29) - 14.0) * spacing;
+    float y = seg < 29 ? (float(seg) - 14.0) * spacing : s * extent;
+    vec3 world = vec3(center.x + x, center.y + y, ground.x);
+    vec4 pos = clip(cameraSpace(world));
+    if (lens.x == 0.0) pos.z = 0.0;
+    gl_Position = pos;
+    return;
+  }
   if (drawPass <= 0) {
     camera = cameraSpace(point);
     float id = float(gl_VertexID);
@@ -51,9 +82,22 @@ void main() {
 in vec3 camera;
 flat in vec3 color;
 flat in vec2 start;
+in vec2 groundUV;
 out vec4 result;
 
 void main() {
+  if (drawPass == -3) {
+    float r2 = dot(groundUV, groundUV);
+    if (r2 >= 1.0) discard;
+    float falloff = (1.0 - r2) * (1.0 - r2);
+    float a = shadow.a * falloff;
+    result = vec4(shadow.rgb * a, a);
+    return;
+  }
+  if (drawPass == -2) {
+    result = vec4(grid.rgb * grid.a, grid.a);
+    return;
+  }
   if (drawPass < 0) {
     result = vec4(0);
     return;
