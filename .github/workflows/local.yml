@@ -122,11 +122,14 @@ jobs:
       - name: Exercise the Windows ZIP, shortcut, CLI and browser
         if: runner.os == 'Windows'
         run: |
-          $env:PANGRUPA_TEST_DIR = Join-Path $env:LOCALAPPDATA "pangrupa-check-$([guid]::NewGuid())"
+          # SwiftNIO appends a wakeup socket name to TMP (108 bytes including NUL).
+          $env:PANGRUPA_TEST_DIR = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName())
           New-Item -ItemType Directory -Path $env:PANGRUPA_TEST_DIR | Out-Null
           $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
           icacls $env:PANGRUPA_TEST_DIR /inheritance:r /grant:r "*${sid}:(OI)(CI)F"
           if ($LASTEXITCODE) { throw 'Cannot secure test directory' }
+          $env:TEMP = $env:PANGRUPA_TEST_DIR
+          $env:TMP = $env:PANGRUPA_TEST_DIR
           "TEMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
           "TMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
           $dir = Join-Path $env:RUNNER_TEMP 'Local check'

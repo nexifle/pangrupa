@@ -3,6 +3,22 @@ import XCTest
 @testable import PangrupaServer
 
 extension ServerTests {
+    func testLocalWindowsWakeupPathBudget() throws {
+        // Worst case: 58 bytes for the filename plus the terminating NUL.
+        let directory = "C:\\" + String(repeating: "a", count: 45) + "\\"
+        try LocalServer.validateWindowsTempPath(directory, processID: .max, ticks: .max)
+        let unicode = "C:\\é" + String(repeating: "a", count: 44) + "\\"
+        XCTAssertThrowsError(try LocalServer.validateWindowsTempPath(unicode, processID: .max, ticks: .max)) { error in
+            XCTAssertEqual((error as? Failure)?.code, "temp_path")
+            XCTAssertTrue((error as? Failure)?.message.contains("TMP") == true)
+        }
+        // Actual PID and uptime leave room for more than the worst-case 49 bytes.
+        let longer = directory + String(repeating: "b", count: 16) + "\\"
+        try LocalServer.validateWindowsTempPath(longer, processID: 1234, ticks: 99_999_999)
+        let over = directory + String(repeating: "b", count: 17) + "\\"
+        XCTAssertThrowsError(try LocalServer.validateWindowsTempPath(over, processID: 1234, ticks: 99_999_999))
+    }
+
     func testLocalLaunchCodesAreSingleUseAndPreserveOpenTabs() async throws {
         let session = Session(port: 55000, code: "initial")
         let first = try await session.redeem("initial")

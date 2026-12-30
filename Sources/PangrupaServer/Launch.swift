@@ -58,6 +58,9 @@ public enum LocalServer {
                 guard await Reopen.request(directory) else { throw error }
                 return 0
             }
+            #if os(Windows)
+            try checkWindowsTempPath()
+            #endif
             let projects = Projects(vault)
             let providers = try Providers(vault, store: isolated ? nil : SettingsStore())
             if let legacy { try await projects.importLegacy(legacy) }
@@ -97,6 +100,29 @@ public enum LocalServer {
             return fail("Could not bind the local server.")
         } catch let failure as Failure { return fail(failure.message) }
         catch { return fail("Cannot start local server. Check the port and data and assets directories.") }
+    }
+
+    #if os(Windows)
+    private static func checkWindowsTempPath() throws {
+        // Match SwiftNIO's resolved path, including the trailing backslash. A path
+        // that doesn't fit this UTF-16 buffer can't fit the smaller UTF-8 socket path.
+        var buffer = [WCHAR](repeating: 0, count: Int(MAX_PATH) + 1)
+        let count = buffer.withUnsafeMutableBufferPointer { GetTempPath2W(DWORD($0.count), $0.baseAddress) }
+        guard count > 0, Int(count) < buffer.count else { throw tempPathFailure }
+        try validateWindowsTempPath(String(decoding: buffer.prefix(Int(count)), as: UTF16.self),
+                                    processID: GetCurrentProcessId(), ticks: GetTickCount64())
+    }
+    #endif
+
+    private static let tempPathFailure = Failure("temp_path", "Cannot use the Windows temporary path for local sockets. Set TMP to a shorter, private writable directory and restart.")
+
+    static func validateWindowsTempPath(_ path: String, processID: UInt32, ticks: UInt64) throws {
+        // SelectorWSAPoll traps if sockaddr_un.sun_path exceeds 108 bytes including NUL.
+        // Worker thread IDs aren't assigned yet; allow a full DWORD and one more
+        // tick digit in case uptime crosses a decimal boundary during startup.
+        let suffix = "nio-wakeup-\(processID)-\(UInt32.max)-\(ticks).sock"
+        let rollover = String(ticks).count < String(UInt64.max).count ? 1 : 0
+        guard path.utf8.count + suffix.utf8CString.count + rollover <= 108 else { throw tempPathFailure }
     }
 
     static func writeLaunchFile(_ path: String, url: String) throws {

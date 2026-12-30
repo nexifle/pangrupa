@@ -22,6 +22,11 @@ if (windows) {
 const root = process.env.PANGRUPA_TEST_DIR || join(homedir(), '.cache/pangrupa-tests')
 mkdirSync(root, { recursive: true })
 const cwd = mkdtempSync(join(root, 'package-'))
+if (windows) {
+  // SwiftNIO's AF_UNIX wakeup socket uses a 108-byte sun_path including the NUL.
+  const socket = join(resolve(cwd), 'nio-wakeup-4294967295-4294967295-18446744073709551615.sock')
+  assert(Buffer.byteLength(socket) + 1 <= 108, 'Choose a shorter private PANGRUPA_TEST_DIR for SwiftNIO')
+}
 console.log('Evidence:', cwd)
 const env = {
   PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd, XDG_CONFIG_HOME: cwd,
