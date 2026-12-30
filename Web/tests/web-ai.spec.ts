@@ -534,6 +534,54 @@ web(
   },
 )
 
+web('Changing themes from the chat drawer keeps the pending request alive', async ({ page }) => {
+  const release = Promise.withResolvers<void>()
+  let requests = 0
+  await provider(
+    async (req, res) => {
+      if (req.method !== 'POST') return res.writeHead(404).end()
+      requests++
+      await release.promise
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ choices: [{ message: { content: 'Still here.' } }] }))
+    },
+    async (endpoint) => {
+      const sheet = await settings(page)
+      await sheet.getByLabel('Endpoint URL').fill(endpoint)
+      await sheet.getByLabel('API key').fill(key)
+      await sheet.getByLabel('Model', { exact: true }).fill('gpt-4o')
+      await save(page)
+      const message = page.getByLabel('Message', { exact: true })
+      await message.fill('Build a box')
+      await message.press('Enter')
+      await expect.poll(() => requests).toBe(1)
+      for (const theme of ['Light theme', 'Dark theme']) {
+        await button(page, 'Toggle theme').click()
+        await expect(button(page, 'Toggle theme')).toHaveAttribute('title', theme)
+        await expect(page.getByTestId('turn-activity')).toBeVisible()
+      }
+      await page.setViewportSize({ width: 456, height: 914 })
+      const elapsed = page.getByTestId('activity-elapsed')
+      let seconds = 0
+      for (const theme of ['Light theme', 'Dark theme']) {
+        await expect(button(page, 'Stop')).toHaveAttribute('title', 'Stop')
+        if (theme === 'Light theme') await message.press('Escape')
+        else await page.locator('#close-chat').click()
+        await expect(message).toBeHidden()
+        await button(page, 'Toggle theme').click()
+        await expect(button(page, 'Toggle theme')).toHaveAttribute('title', theme)
+        await button(page, 'Toggle conversation').click()
+        await expect(page.getByTestId('turn-activity')).toBeVisible()
+        await expect.poll(async () => parseInt(await elapsed.innerText())).toBeGreaterThan(seconds)
+        seconds = parseInt(await elapsed.innerText())
+        await capture(page, `pending-${theme.split(' ')[0]}`)
+      }
+      release.resolve()
+      await expect(page.getByRole('log')).toContainText('Still here.')
+      expect(requests).toBe(1)
+    },
+  )
+})
 web(
   'Web AI: only the selected API receives data; stream, build, attach, export and stop',
   async ({ page, context }) => {
@@ -619,6 +667,13 @@ web(
         await expect(log).toContainText('Shaping a box.')
         await expect(button(page, 'Stop')).toBeVisible()
         await capture(page, 'stream')
+        for (const theme of ['Light theme', 'Dark theme']) {
+          await button(page, 'Toggle theme').click()
+          await expect(button(page, 'Toggle theme')).toHaveAttribute('title', theme)
+          await expect(button(page, 'Stop')).toBeVisible()
+          await expect(log).toContainText('Shaping a box.')
+          expect(posts).toHaveLength(1)
+        }
         release.resolve()
         await expect(page.getByTestId('dimensions')).toHaveText('40.0 × 30.0 × 20.0 mm', {
           timeout: 30000,

@@ -609,6 +609,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
             )}
             {chat && (
               <Chat
+                escapeStopsTurn={split && (wide || !inspector)}
                 closeDrawer={drawer === 'chat' ? () => changeSidebar(null) : undefined}
                 conversation={conversation}
                 unsaved={!!projectId && !!patch}
@@ -800,6 +801,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
 }
 function Chat({
   closeDrawer,
+  escapeStopsTurn,
   conversation,
   unsaved,
   projectId,
@@ -813,6 +815,7 @@ function Chat({
   saving,
 }: {
   closeDrawer?: () => void
+  escapeStopsTurn: boolean
   conversation: ReturnType<typeof useConversation>
   unsaved: boolean
   projectId?: string
@@ -1117,7 +1120,7 @@ function Chat({
               running &&
               !event.repeat &&
               !stopping &&
-              (wideScreen.matches || !panels.state.temporary) &&
+              escapeStopsTurn &&
               !document.querySelector('.glass-popup, .sheet, [role="dialog"], [role="menu"]')
             ) {
               event.preventDefault()
@@ -1190,7 +1193,15 @@ function Chat({
             key={running ? job?.jobId : 'submit'}
             type="button"
             className="primary ml-auto min-h-7 w-[4.75rem] shrink-0 gap-1 rounded-md px-2 text-ui"
-            title={showStop ? 'Stop (Esc in message)' : running ? 'Send instruction' : 'Send'}
+            title={
+              showStop
+                ? escapeStopsTurn
+                  ? 'Stop (Esc in message)'
+                  : 'Stop'
+                : running
+                  ? 'Send instruction'
+                  : 'Send'
+            }
             disabled={
               showStop
                 ? stopping
