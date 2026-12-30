@@ -14,7 +14,9 @@ layout(location=3) in vec3 n;
 layout(location=4) in vec3 m;
 out vec3 camera;
 flat out vec3 color;
+flat out int cap;
 flat out vec2 start;
+flat out float guide;
 out vec2 groundUV;
 
 vec3 cameraSpace(vec3 p) {
@@ -65,6 +67,7 @@ void main() {
   if (drawPass <= 0) {
     camera = cameraSpace(point);
     float id = float(gl_VertexID);
+    cap = id >= center.w ? 1 : 0;
     color = id >= view.z && id < view.w ? selection.rgb : base.rgb;
     gl_Position = clip(camera);
     return;
@@ -75,13 +78,16 @@ void main() {
     return;
   }
   vec4 origin = clip(cameraSpace(a));
+  guide = m.x;
   start = (origin.xy / max(origin.w, lens.z) * 0.5 + 0.5) * flags.zw;
   gl_Position = gl_VertexID == 0 ? origin : clip(cameraSpace(b));
 }
 #else
 in vec3 camera;
 flat in vec3 color;
+flat in int cap;
 flat in vec2 start;
+flat in float guide;
 in vec2 groundUV;
 out vec4 result;
 
@@ -103,6 +109,10 @@ void main() {
     return;
   }
   if (drawPass != 0) {
+    if (guide > 1.5) {
+      result = edge * 0.56;
+      return;
+    }
     bool dashed = lens.w > 0.0;
     if (drawPass == 1 && dashed && mod(distance(gl_FragCoord.xy, start), 8.0) > 4.0) discard;
     result = drawPass == 2 ? edge : edge * (dashed ? 0.55 : 0.42);
@@ -120,6 +130,11 @@ void main() {
     rgb = (gl_FrontFacing ? color : reverse.rgb) * lum;
   } else if (flags.x == 1.0) {
     rgb = color;
+  }
+  if (cap == 1) {
+    float stripe = mod(gl_FragCoord.x + flags.w - gl_FragCoord.y, 9.0);
+    result = vec4(selection.rgb * (stripe < 2.0 ? 0.7 : 1.0), 1.0);
+    return;
   }
   float alpha = 1.0;
   if (flags.y != 0.0) {

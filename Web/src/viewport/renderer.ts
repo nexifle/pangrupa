@@ -1,9 +1,13 @@
 import type { CADService, Model } from '../runtime'
-import { type Camera, type Frame, fit } from './camera'
+import { type Camera, type Frame, fit, projection } from './camera'
 import { paintGuides } from './guides'
+import { guidePolicy } from './viewPolicy'
 import { grid } from './grid'
 import { startGPU } from './gpu'
 import { startGL } from './webgl'
+import { hit } from './ray'
+import { decodeMesh } from './mesh'
+import { drawInspection, layout, separate, type Part } from './inspection'
 
 type Backend = 'webgpu' | 'webgl2'
 export type Status = 'loading' | Backend | 'raster' | 'error'
@@ -22,10 +26,39 @@ export function renderer(
   report: (status: Status) => void,
 ) {
   const lifetime = new AbortController()
+  let vertices: Float32Array<ArrayBuffer> | undefined
+  let parts: Part[] | undefined
+  let bodies: ReturnType<typeof separate> | undefined
+  let loading: Promise<Float32Array<ArrayBuffer>> | undefined
+  function load() {
+    return (loading ??= cad
+      .mesh(model.modelId, lifetime.signal)
+      .then((bytes) => {
+        lifetime.signal.throwIfAborted()
+        vertices = decodeMesh(bytes, model)
+        parts = layout(model, vertices)
+        return vertices
+      })
+      .catch((error) => {
+        loading = undefined
+        throw error
+      }))
+  }
+  function guides(frame: Frame) {
+    paintGuides(overlay, model, frame, width, height, parts, vertices)
+  }
   let device: AbortController | undefined
-  let accelerated: { backend: Backend; draw: (frame: Frame) => void } | undefined
+  let accelerated:
+    | {
+        backend: Backend
+        draw: (frame: Frame, guides?: Float32Array<ArrayBuffer>) => void
+        adapter: string
+      }
+    | undefined
+  let frames = 0
   let options: Options = { dark: false }
   let status: Status = 'loading'
+  let skipOptionalMesh = false
   let spinning = false,
     previous = 0
   let width = 0,
@@ -37,8 +70,11 @@ export function renderer(
   let settle = 0
   let previewCap = 680,
     rasterEma = 0
+  let inspectionCap = 680
+  const inspectingModel = () => Boolean(options.section || options.explode)
 
   function publish(next: Status) {
+    if (next === 'webgpu' || next === 'webgl2' || next === 'raster') frames++
     if (status === next || lifetime.signal.aborted) return
     status = next
     report(next)
@@ -71,15 +107,15 @@ export function renderer(
       } else fallback()
     }
     try {
-      const draw = await (backend === 'webgpu' ? startGPU : startGL)(
+      const context = await (backend === 'webgpu' ? startGPU : startGL)(
         backend === 'webgpu' ? gpu : gl,
         model,
-        cad,
+        load,
         attempt.signal,
         failed,
       )
       if (attempt.signal.aborted) return
-      accelerated = { backend, draw }
+      accelerated = { backend, ...context }
       invalidate()
     } catch {
       failed()
@@ -107,7 +143,7 @@ export function renderer(
         if (bitmap.width !== frame.width || bitmap.height !== frame.height)
           throw Error('Unexpected raster size')
         grid(raster, model, frame, false, width).drawImage(bitmap, 0, 0)
-        paintGuides(overlay, model, frame, width, height)
+        guides(frame)
         publish('raster')
         if (isPreview) {
           const elapsed = performance.now() - started
@@ -146,27 +182,91 @@ export function renderer(
       const c = camera.current
       camera.current = { ...c, azimuthDegrees: (c.azimuthDegrees + (delta * 2) / 83) % 360 }
     }
+    const inspecting = inspectingModel()
+    const zoom = Math.max(0.01, (camera.current.zoom * fit) / (1 + (options.explode ?? 0)))
+    // On a software-only device, optional annotation data must not block
+    // the normal raster if the mesh endpoint is unavailable.
+    if (
+      !vertices &&
+      (inspecting || (!skipOptionalMesh && guidePolicy({ ...options, zoom }, model).needsMesh))
+    ) {
+      pending = true
+      const ticket = revision
+      void load().then(
+        () => {
+          pending = false
+          invalidate()
+        },
+        () => {
+          pending = false
+          if (!inspecting) skipOptionalMesh = true
+          if (!inspecting || ticket !== revision) invalidate()
+          else publish('error')
+        },
+      )
+      return
+    }
     const preview = !accelerated && Boolean(settle || spinning)
     const density = preview
-      ? Math.min(devicePixelRatio * 0.8, previewCap / Math.max(width, height))
-      : Math.min(devicePixelRatio, 2048 / Math.max(width, height))
+      ? Math.min(
+          devicePixelRatio * 0.8,
+          (inspecting ? inspectionCap : previewCap) / Math.max(width, height),
+        )
+      : inspecting && !accelerated
+        ? Math.min(
+            Math.max(2, devicePixelRatio),
+            3072 / Math.max(width, height),
+            Math.sqrt(4500000 / (width * height)),
+          )
+        : Math.min(devicePixelRatio, 2048 / Math.max(width, height))
     // Desktop ViewportRequest.fittedCamera leaves room for both toolbars.
     const frame = {
       ...options,
       ...camera.current,
-      zoom: Math.max(0.01, camera.current.zoom * fit),
+      zoom,
       width: Math.max(1, Math.round(width * density)),
       height: Math.max(1, Math.round(height * density)),
     }
-    if (accelerated) {
+    if (!accelerated && frame.emptySection) {
+      grid(raster, model, frame, true, width)
+      guides(frame)
+      publish('raster')
+      if (spinning) invalidate()
+      return
+    }
+    if (!accelerated && inspecting && vertices && parts) {
       try {
-        accelerated.draw(frame)
+        const started = performance.now()
+        if (frame.explode && model.parts.length === 1) {
+          bodies ??= separate(model, vertices)
+          const { assembly, mesh, parts: components } = bodies
+          drawInspection(raster, assembly, frame, mesh, components, width)
+          paintGuides(overlay, assembly, frame, width, height, components, mesh)
+        } else {
+          drawInspection(raster, model, frame, vertices, parts, width)
+          guides(frame)
+        }
+        if (preview) {
+          previewed = true
+          // Coarse steps avoid resizing the canvas for small timing fluctuations.
+          const elapsed = performance.now() - started
+          if (elapsed > 16) inspectionCap = Math.max(440, inspectionCap - 80)
+          else if (elapsed < 7) inspectionCap = Math.min(840, inspectionCap + 80)
+        }
+        publish('raster')
+        if (spinning) invalidate()
+      } catch {
+        publish('error')
+      }
+    } else if (accelerated) {
+      try {
+        const lines = paintGuides(overlay, model, frame, width, height, parts, vertices, true)
+        accelerated.draw(frame, lines)
         if (!accelerated) return
         if (raster.width || raster.height) {
           raster.width = 0
           raster.height = 0
         }
-        paintGuides(overlay, model, frame, width, height)
         publish(accelerated.backend)
         if (spinning) invalidate()
       } catch {
@@ -192,6 +292,36 @@ export function renderer(
 
   return {
     retry: invalidate,
+    stats() {
+      const canvas = status === 'webgpu' ? gpu : status === 'webgl2' ? gl : raster
+      return { frames, adapter: accelerated?.adapter, width: canvas.width, height: canvas.height }
+    },
+    async face(x: number, y: number) {
+      const mesh = await load()
+      const frame = {
+        ...options,
+        ...camera.current,
+        zoom: camera.current.zoom * fit,
+        width,
+        height,
+      }
+      const { center, eye, up, right, scale, shift, invDistance, radius } = projection(model, frame)
+      const target = center.map(
+        (v, i) =>
+          v +
+          (right[i] * (x - width * (0.5 + frame.panX))) / scale -
+          (up[i] * (y - height * (0.5 + frame.panY))) / scale,
+      )
+      const origin = center.map((v, i) =>
+        invDistance ? v + (eye[i] + shift * up[i]) / invDistance : target[i] + eye[i] * 2 * radius,
+      )
+      return hit(
+        mesh,
+        origin,
+        target.map((v, i) => v - origin[i]),
+        0,
+      )
+    },
     update(next: Options) {
       options = next
       invalidate()
@@ -215,7 +345,7 @@ export function renderer(
       invalidate()
     },
     settleNow() {
-      if (!device && !accelerated && settle && previewed) {
+      if (settle && !device && (inspectingModel() || previewed)) {
         clearTimeout(settle)
         settle = 0
         previewed = false

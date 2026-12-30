@@ -1,3 +1,4 @@
+import { edgePolicy } from './viewPolicy'
 import type { Model } from '../runtime'
 import { projection, type Frame } from './camera'
 
@@ -72,16 +73,14 @@ function getPalette(canvas: HTMLCanvasElement, dark: boolean): Palette {
 }
 
 export function uniforms(canvas: HTMLCanvasElement, model: Model, frame: Frame) {
-  const { width, height, panX, panY, selectedPartId, faceStyle, xRay, showBackEdges } = frame
+  const { width, height, panX, panY, selectedPartId, faceStyle, xRay } = frame
   const { right, up, eye, center, radius, scale, invDistance, shift, near } = projection(
     model,
     frame,
   )
-  const wire = faceStyle === 'wireframe',
-    hidden = faceStyle === 'hiddenLine',
+  const { wire, front, behind, dashed } = edgePolicy(frame)
+  const hidden = faceStyle === 'hiddenLine',
     mono = faceStyle === 'monochrome'
-  const front = wire || hidden || frame.showEdges
-  const behind = !wire && (showBackEdges || (xRay && front))
   const drawGround = !(Math.abs(up[2]) > 0.999 && !invDistance)
   const drawGrid = drawGround && frame.showGrid !== false
   const part = model.parts.find((p) => p.id === selectedPartId)
@@ -104,7 +103,7 @@ export function uniforms(canvas: HTMLCanvasElement, model: Model, frame: Frame) 
   d[8] = eye[0]
   d[9] = eye[1]
   d[10] = eye[2]
-  d[11] = 0.49 / radius
+  d[11] = 0.49 / (radius * (1 + (frame.explode ?? 0)))
   d[12] = center[0]
   d[13] = center[1]
   d[14] = center[2]
@@ -128,7 +127,7 @@ export function uniforms(canvas: HTMLCanvasElement, model: Model, frame: Frame) 
   d[32] = invDistance
   d[33] = shift
   d[34] = near
-  d[35] = Number(!!showBackEdges)
+  d[35] = Number(dashed)
   d[36] = hidden ? 1 : mono ? 2 : 0
   d[37] = Number(!!xRay)
   d[38] = width

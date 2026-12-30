@@ -1,4 +1,11 @@
-import { type ReactNode, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useEffectEvent,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from 'react'
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
 import {
   FitToScreenIcon,
@@ -12,22 +19,20 @@ import {
   Grid2x2Icon,
   RulerIcon,
   ChevronDownIcon,
+  MultiplicationSignIcon,
 } from '@hugeicons/core-free-icons'
 import type { CADService, Model } from '../runtime'
-import { drag, fit, home, zoom, elevation, type Camera, type FaceStyle } from './camera'
+import { drag, fit, home, zoom, elevation, type Camera } from './camera'
+import { plane } from './inspection'
+import { availableModes, defaultView, effectiveMode, faces, viewReducer } from './viewPolicy'
 import { useRendererPreference } from './preference'
 import { renderer, type Status } from './renderer'
 import { Popover } from '@base-ui/react/popover'
 import { Emblem } from '../Emblem'
 import { grid } from './grid'
 import './viewport.css'
+import { RendererIndicator } from './RendererIndicator'
 
-const faces = {
-  wireframe: 'Wireframe',
-  hiddenLine: 'Hidden Line',
-  shaded: 'Shaded',
-  monochrome: 'Monochrome',
-}
 const projections = {
   perspective: 'Perspective',
   parallel: 'Parallel',
@@ -153,12 +158,34 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
   const [camera, snapshot] = useState(home)
   const [pan, setPan] = useState(false)
   const [status, setStatus] = useState<Status>('loading')
-  const [showGrid, setGrid] = useState(true)
-  const [showEdges, setEdges] = useState(true)
-  const [faceStyle, setFaceStyle] = useState<FaceStyle>('shaded')
-  const [xRay, setXRay] = useState(false)
-  const [showBackEdges, setBackEdges] = useState(false)
-  const [showGuides, setGuides] = useState(true)
+  const [view, dispatch] = useReducer(viewReducer, defaultView)
+  const guideMode = effectiveMode(view.guideMode, selectedPartId)
+  const [inspection, inspect] = useState<'Section' | 'Explode' | null>(null)
+  const multiple = model.parts.length > 1 || model.printability.components > 1
+  const [position, setPosition] = useState(50)
+  const [axis, setAxis] = useState('Y')
+  const [normal, setNormal] = useState([0, 1, 0])
+  const [flip, setFlip] = useState(true)
+  const [picking, pick] = useState(false)
+  function align(name: string, n: number[]) {
+    setAxis(name)
+    setNormal(n)
+    setFlip(name === 'Y')
+    pick(false)
+    setPosition(50)
+  }
+  function changeInspection(next: typeof inspection) {
+    setSpin(false)
+    pick(false)
+    setPosition(50)
+    inspect(next === inspection ? null : next)
+  }
+  const cut = plane(model, normal, position / 100, flip)
+  // At the limits there is either no cut or no remaining volume. Never
+  // rasterize a zero-thickness slice on top of the model's outer face.
+  const sectionActive = inspection === 'Section' && !picking
+  const emptySection = sectionActive && position === (flip ? 100 : 0)
+  const distance = (flip ? -1 : 1) * cut.offset
   const [spin, setSpin] = useState(false)
   function setCamera(next: Camera | ((c: Camera) => Camera)) {
     const before = pose.current
@@ -212,24 +239,28 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
     scene.current?.update({
       dark: theme === 'dark',
       selectedPartId,
-      showGrid,
-      showEdges,
-      faceStyle,
-      xRay,
-      showBackEdges,
-      showGuides,
+      ...view,
+      guideMode,
+      section:
+        sectionActive && position > 0 && position < 100
+          ? plane(model, normal, position / 100, flip)
+          : undefined,
+      emptySection,
+      explode: inspection === 'Explode' ? position / 100 : 0,
     })
   }, [
     theme,
     selectedPartId,
     model,
     cad,
-    showGrid,
-    showEdges,
-    faceStyle,
-    xRay,
-    showBackEdges,
-    showGuides,
+    view,
+    guideMode,
+    inspection,
+    sectionActive,
+    emptySection,
+    normal,
+    position,
+    flip,
     preference,
   ])
   const turn = (by: number) => {
@@ -284,11 +315,21 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
           ref={raster}
           aria-label="Model viewport"
           tabIndex={0}
-          className={`absolute inset-0 h-full w-full touch-none active:cursor-grabbing ${pan ? 'cursor-move' : 'cursor-grab'}`}
+          className={`absolute inset-0 h-full w-full touch-none active:cursor-grabbing ${picking ? 'cursor-crosshair' : pan ? 'cursor-move' : 'cursor-grab'}`}
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={(e) => {
             if (e.button > 2 || pointer.current) return
             setSpin(false)
+            if (picking) {
+              const rect = e.currentTarget.getBoundingClientRect()
+              void scene.current
+                ?.face(e.clientX - rect.left, e.clientY - rect.top)
+                .then((n) => {
+                  if (n) align('Face', n)
+                })
+                .catch(() => pick(false))
+              return
+            }
             e.currentTarget.focus({ preventScroll: true })
             e.currentTarget.setPointerCapture(e.pointerId)
             pointer.current = {
@@ -372,11 +413,11 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
               <Popover.Popup className="glass-menu glass-popup max-h-[var(--available-height)] w-80 max-w-[var(--available-width)] space-y-3 overflow-y-auto rounded-2xl p-3 text-ui text-popover-foreground">
                 {section(
                   'Face style',
-                  (Object.keys(faces) as FaceStyle[]).map((style) =>
+                  (Object.keys(faces) as (keyof typeof faces)[]).map((style) =>
                     option(
                       faces[style],
-                      faceStyle === style,
-                      () => setFaceStyle(style),
+                      view.faceStyle === style,
+                      () => dispatch({ faceStyle: style }),
                       'col-span-6',
                     ),
                   ),
@@ -384,14 +425,43 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
                 {section(
                   'Edge style',
                   <>
-                    {option('X-Ray', xRay, () => setXRay((v) => !v), 'col-span-6')}
+                    {option('X-Ray', view.xRay, () => dispatch('xRay'), 'col-span-6')}
                     {option(
                       'Back Edges',
-                      showBackEdges,
-                      () => setBackEdges((v) => !v),
+                      view.showBackEdges,
+                      () => dispatch('showBackEdges'),
                       'col-span-6',
                     )}
                   </>,
+                )}
+                {section(
+                  'Inspect',
+                  <>
+                    {option(
+                      'Section',
+                      inspection === 'Section',
+                      () => changeInspection('Section'),
+                      multiple ? 'col-span-6' : 'col-span-12',
+                    )}
+                    {multiple &&
+                      option(
+                        'Explode',
+                        inspection === 'Explode',
+                        () => changeInspection('Explode'),
+                        'col-span-6',
+                      )}
+                  </>,
+                )}
+                {section(
+                  'Dimensions',
+                  availableModes(selectedPartId).map((name) =>
+                    option(
+                      name,
+                      view.showGuides && guideMode === name,
+                      () => dispatch({ guideMode: name }),
+                      selectedPartId ? 'col-span-3' : 'col-span-4',
+                    ),
+                  ),
                 )}
                 {section(
                   'Camera',
@@ -456,6 +526,106 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
           ))}
         </div>
       </div>
+      {emptySection && (
+        <span
+          role="status"
+          className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 text-ui font-medium"
+        >
+          No material left · Move the slider or flip the cut
+        </span>
+      )}
+      {inspection && (
+        <div
+          role="group"
+          aria-label={`${inspection} controls`}
+          className="capsule absolute top-[calc(var(--spacing-header)+3rem)] left-1/2 w-max max-w-[calc(100%-1rem)] flex-wrap justify-center @max-[32rem]/model:rounded-2xl! -translate-x-1/2 gap-1 text-xs font-semibold @max-md/model:top-40"
+        >
+          {inspection === 'Section' ? (
+            <>
+              {['X', 'Y', 'Z'].map((label, i) => (
+                <button
+                  key={label}
+                  className="tool"
+                  aria-pressed={!picking && axis === label}
+                  onClick={() =>
+                    align(
+                      label,
+                      [0, 1, 2].map((j) => Number(i === j)),
+                    )
+                  }
+                >
+                  <span className="relative top-px left-[0.5px]">{label}</span>
+                </button>
+              ))}
+              <button
+                className={`${nav} px-2!`}
+                aria-pressed={picking || axis === 'Face'}
+                title="Align to a model face"
+                onClick={() => pick(!picking)}
+              >
+                Face
+              </button>
+              <button
+                className={`${nav} px-2!`}
+                aria-pressed={!picking && axis === 'View'}
+                aria-label="Align to view"
+                title="Align to current view"
+                onClick={() => {
+                  const az = (pose.current.azimuthDegrees * Math.PI) / 180,
+                    el = (pose.current.elevationDegrees * Math.PI) / 180
+                  align('View', [
+                    Math.cos(az) * Math.cos(el),
+                    Math.sin(az) * Math.cos(el),
+                    Math.sin(el),
+                  ])
+                }}
+              >
+                View
+              </button>
+            </>
+          ) : (
+            <span className="pl-2">Explode</span>
+          )}
+          <div className="flex items-center gap-1 min-w-0">
+            {picking ? (
+              <span role="status" className="px-2">
+                Pick a face
+              </span>
+            ) : (
+              <>
+                <input
+                  type="range"
+                  className="mx-1 w-32 min-w-10 accent-primary"
+                  aria-label={`${inspection} position`}
+                  min={0}
+                  max={100}
+                  step={0.1}
+                  value={position}
+                  onChange={(e) => setPosition(Number(e.target.value))}
+                />
+                <output className="grid shrink-0 text-center whitespace-nowrap tabular-nums *:col-start-1 *:row-start-1">
+                  <span aria-hidden="true" className="invisible">
+                    {inspection === 'Section'
+                      ? `-${Math.max(...[0, 1].map((t) => Math.abs(plane(model, normal, t, false).offset))).toFixed(2)} mm`
+                      : '100.0%'}
+                  </span>
+                  <span>
+                    {inspection === 'Section'
+                      ? `${Number(distance.toFixed(2))} mm`
+                      : `${position}%`}
+                  </span>
+                </output>
+                {inspection === 'Section' && (
+                  <button className={`${nav} px-2!`} onClick={() => setFlip(!flip)}>
+                    Flip
+                  </button>
+                )}
+              </>
+            )}
+            {tool(`Close ${inspection}`, MultiplicationSignIcon, () => changeInspection(null))}
+          </div>
+        </div>
+      )}
       <div
         role="group"
         aria-label="Camera"
@@ -465,17 +635,16 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
         {tool('Rotate right', RedoIcon, () => turn(15))}
         {separator}
         {tool('Zoom out', MinusSignIcon, () => zoomBy(1 / 1.16))}
-        <span ref={zoomLabel} className="w-11 text-center text-xs">
-          100%
-        </span>
+        <RendererIndicator status={status} scene={scene} theme={theme}>
+          <span ref={zoomLabel}>100%</span>
+        </RendererIndicator>
         {tool('Zoom in', PlusSignIcon, () => zoomBy(1.16))}
         {tool('Fit model', FitToScreenIcon, reset)}
         {separator}
-        {tool('Edges', ViewIcon, () => setEdges((v) => !v), showEdges)}
+        {tool('Edges', ViewIcon, () => dispatch('showEdges'), view.showEdges)}
         {tool('Auto rotate', spin ? PauseIcon : PlayIcon, () => setSpin((v) => !v), spin)}
-        {tool('Grid', Grid2x2Icon, () => setGrid((v) => !v), showGrid)}
-        {!!model.guides?.length &&
-          tool('Guides', RulerIcon, () => setGuides((v) => !v), showGuides)}
+        {tool('Grid', Grid2x2Icon, () => dispatch('showGrid'), view.showGrid)}
+        {tool('Guides', RulerIcon, () => dispatch('showGuides'), view.showGuides)}
       </div>
       {status === 'error' && (
         <p role="alert" className="absolute inset-x-2 bottom-16 text-center text-sm">

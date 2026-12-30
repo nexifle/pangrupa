@@ -24,6 +24,7 @@ struct Vertex {
   @builtin(position) pos: vec4f,
   @location(0) camera: vec3f,
   @location(1) @interpolate(flat) color: vec3f,
+  @location(2) @interpolate(flat) cap: u32,
 }
 
 fn cameraSpace(point: vec3f) -> vec3f {
@@ -43,7 +44,7 @@ fn clip(camera: vec3f) -> vec4f {
   let camera = cameraSpace(point);
   let selected = f32(id) >= scene.view.z && f32(id) < scene.view.w;
   let color = select(scene.base.rgb, scene.selection.rgb, selected);
-  return Vertex(clip(camera), camera, color);
+  return Vertex(clip(camera), camera, color, select(0u, 1u, f32(id) >= scene.center.w));
 }
 
 @fragment fn depthOnly() -> @location(0) vec4f { return vec4f(0); }
@@ -62,6 +63,10 @@ fn clip(camera: vec3f) -> vec4f {
   } else if (scene.flags.x == 1) {
     rgb = v.color;
   }
+  if (v.cap == 1u) {
+    let stripe = (v.pos.x + v.pos.y) % 9.0;
+    return vec4f(scene.selection.rgb * select(1.0, 0.7, stripe < 2.0), 1.0);
+  }
   if (scene.flags.y == 0) { return vec4f(rgb, 1); }
   if (!front && !mono) { discard; }
   let alpha = select(0.22, 0.16, mono);
@@ -71,20 +76,24 @@ fn clip(camera: vec3f) -> vec4f {
 struct Line {
   @builtin(position) pos: vec4f,
   @location(0) @interpolate(flat) start: vec2f,
+  @location(1) @interpolate(flat) guide: f32,
 }
 
 @vertex fn line(@location(0) a: vec3f, @location(1) b: vec3f,
     @location(2) n: vec3f, @location(3) m: vec3f, @builtin(vertex_index) i: u32) -> Line {
   let view = scene.eye.xyz + scene.up.xyz * scene.lens.y - (a - scene.center.xyz) * scene.lens.x;
   if ((dot(view, n) < 0) == (dot(view, m) < 0) && any(n != vec3f(0))) {
-    return Line(vec4f(0, 0, -1, 1), vec2f(0));
+    return Line(vec4f(0, 0, -1, 1), vec2f(0), 0);
   }
   let origin = clip(cameraSpace(a));
   let uv = origin.xy / max(origin.w, scene.lens.z) * vec2f(0.5, -0.5) + 0.5;
-  return Line(select(origin, clip(cameraSpace(b)), i == 1), uv * scene.flags.zw);
+  return Line(select(origin, clip(cameraSpace(b)), i == 1), uv * scene.flags.zw, m.x);
 }
 
-@fragment fn outline() -> @location(0) vec4f {
+@fragment fn outline(v: Line) -> @location(0) vec4f {
+  if (v.guide > 1.5) {
+    return scene.edge * 0.56;
+  }
   return scene.edge;
 }
 

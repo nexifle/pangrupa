@@ -1,7 +1,7 @@
 import type { Model } from '../runtime'
+import type { ViewSettings } from './viewPolicy'
 
 export type Projection = 'parallel' | 'perspective' | 'twoPointPerspective'
-export type FaceStyle = 'wireframe' | 'hiddenLine' | 'shaded' | 'monochrome'
 export function elevation(degrees: number, mode: Projection) {
   const max = mode === 'parallel' ? 90 : mode === 'perspective' ? 89.9 : 60
   return Math.max(-max, Math.min(max, degrees))
@@ -18,18 +18,16 @@ export const home = {
 export const fit = 0.8
 const limit = (n: number) => Math.max(-10, Math.min(10, n))
 export type Camera = typeof home
-export type Frame = Camera & {
-  width: number
-  height: number
-  dark: boolean
-  showEdges?: boolean
-  showGrid?: boolean
-  faceStyle?: FaceStyle
-  showBackEdges?: boolean
-  xRay?: boolean
-  showGuides?: boolean
-  selectedPartId?: string
-}
+export type Frame = Camera &
+  Partial<ViewSettings> & {
+    width: number
+    height: number
+    dark: boolean
+    section?: { normal: number[]; offset: number }
+    emptySection?: boolean
+    explode?: number
+    selectedPartId?: string
+  }
 
 export function drag(
   camera: Camera,

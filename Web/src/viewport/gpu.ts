@@ -1,14 +1,13 @@
-import type { CADService, Model } from '../runtime'
+import type { Model } from '../runtime'
 import type { Frame } from './camera'
 import { sceneBytes, uniforms } from './uniforms'
-import { decodeMesh } from './mesh'
 import shader from './model.wgsl?raw'
-import { featureEdges } from './edges'
+import { displayMesh } from './displayMesh'
 
 export async function startGPU(
   canvas: HTMLCanvasElement,
   model: Model,
-  cad: CADService,
+  load: () => Promise<Float32Array<ArrayBuffer>>,
   signal: AbortSignal,
   fallback: () => void,
 ) {
@@ -124,19 +123,26 @@ export async function startGPU(
       }),
     ])
   signal.throwIfAborted()
-  const vertices = decodeMesh(await cad.mesh(model.modelId, signal), model)
+  const vertices = await load()
   signal.throwIfAborted()
-  const buffer = device.createBuffer({
-    size: vertices.byteLength,
-    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-  })
-  device.queue.writeBuffer(buffer, 0, vertices)
-  const edges = featureEdges(vertices)
-  const instances = device.createBuffer({
-    size: Math.max(edges.byteLength, 4),
-    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-  })
-  if (edges.length) device.queue.writeBuffer(instances, 0, edges)
+  const geometry = displayMesh(model, vertices)
+  let resident = geometry()
+  function upload(values: Float32Array<ArrayBuffer>, previous?: GPUBuffer) {
+    if (previous && previous.size < values.byteLength) {
+      previous.destroy()
+      previous = undefined
+    }
+    const target =
+      previous ??
+      device.createBuffer({
+        size: Math.max(4, values.byteLength),
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      })
+    if (values.length) device.queue.writeBuffer(target, 0, values)
+    return target
+  }
+  let buffer = upload(vertices),
+    instances = upload(resident.edges)
   const scene = device.createBuffer({
     size: sceneBytes,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -148,7 +154,8 @@ export async function startGPU(
   let color: GPUTexture, depth: GPUTexture
   let colorView: GPUTextureView, depthView: GPUTextureView
 
-  return (frame: Frame) => {
+  let annotations: GPUBuffer | undefined
+  const draw = (frame: Frame, guides?: Float32Array<ArrayBuffer>) => {
     const { width, height } = frame
     if (!color || canvas.width !== width || canvas.height !== height) {
       canvas.width = width
@@ -167,7 +174,18 @@ export async function startGPU(
       colorView = color.createView()
       depthView = depth.createView()
     }
-    const { data, wire, front, behind, xRay, drawGround, drawGrid } = uniforms(canvas, model, frame)
+    const mesh = geometry(frame)
+    if (mesh !== resident) {
+      buffer = upload(mesh.vertices, buffer)
+      instances = upload(mesh.edges, instances)
+      resident = mesh
+    }
+    const { data, wire, front, behind, xRay, drawGround, drawGrid } = uniforms(
+      canvas,
+      mesh.model,
+      frame,
+    )
+    data[15] = mesh.capStart
     device.queue.writeBuffer(scene, 0, data)
     const encoder = device.createCommandEncoder()
     const pass = encoder.beginRenderPass({
@@ -188,7 +206,7 @@ export async function startGPU(
       },
     })
     pass.setBindGroup(0, bind)
-    if (drawGround) {
+    if (drawGround && !frame.emptySection) {
       pass.setPipeline(shadowPipeline)
       pass.draw(6)
     }
@@ -199,22 +217,33 @@ export async function startGPU(
     if (!wire) {
       pass.setVertexBuffer(0, buffer)
       pass.setPipeline(xRay ? depthOnly : pipeline)
-      pass.draw(model.triangleCount * 3)
+      pass.draw(mesh.vertices.length / 3)
       if (xRay) {
         pass.setPipeline(translucent)
-        pass.draw(model.triangleCount * 3)
+        pass.draw(mesh.vertices.length / 3)
       }
     }
     pass.setVertexBuffer(0, instances)
     if (behind) {
       pass.setPipeline(occluded)
-      pass.draw(2, edges.length / 12)
+      pass.draw(2, mesh.edges.length / 12)
     }
     if (front) {
       pass.setPipeline(outline)
-      pass.draw(2, edges.length / 12)
+      pass.draw(2, mesh.edges.length / 12)
+    }
+    if (guides?.length) {
+      annotations = upload(guides, annotations)
+      pass.setVertexBuffer(0, annotations)
+      pass.setPipeline(outline)
+      pass.draw(2, guides.length / 12)
     }
     pass.end()
     device.queue.submit([encoder.finish()])
+  }
+  const info = adapter.info
+  return {
+    draw,
+    adapter: info?.description || [info?.vendor, info?.architecture].filter(Boolean).join(' '),
   }
 }
