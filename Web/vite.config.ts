@@ -2,8 +2,8 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwind from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
-import { offlineAssets } from './offline-assets'
-import { licenseData } from './license-data'
+import { offlineAssets } from './offline-assets.ts'
+import { licenseData } from './license-data.ts'
 
 export default defineConfig(({ mode }) => ({
   base: './',
@@ -24,5 +24,20 @@ export default defineConfig(({ mode }) => ({
       },
     },
   ],
-  build: { outDir: mode === 'native' ? 'dist/local' : 'dist/web' },
+  build: {
+    outDir: mode === 'native' ? 'dist/local' : 'dist/web',
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Groups capture dependencies in order, so claim React before its consumers.
+          groups: [
+            { name: 'react', test: /node_modules[\\/]react(-dom)?[\\/]/ },
+            { name: 'controls', test: /node_modules[\\/]@base-ui[\\/]/ },
+            { name: 'tanstack', test: /node_modules[\\/]@tanstack[\\/]/ },
+            { name: 'markdown', test: /node_modules[\\/]react-markdown[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
 }))

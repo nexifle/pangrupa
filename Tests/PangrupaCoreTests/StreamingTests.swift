@@ -131,19 +131,32 @@ final class StreamingTests: XCTestCase {
           die) exit 3;;
           wait) echo $$ > agent.pid; read -r cancel; echo "$cancel" > cancelled; exit;;
           acp) test "$2" = --stdio;;
-          generic) :;;
+          generic|plan) :;;
           *) exit 4;;
         esac
         echo '{"jsonrpc":"2.0","id":44,"method":"session/request_permission","params":{}}'
         read -r denied
         case "$denied" in *cancelled*) :;; *) exit 5;; esac
-        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"private"}}}}'
+        if test "$1" = plan; then
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"plan","entries":[{"content":"later","status":"pending"},{"content":"Starting data:image/png;base64,hidden","status":"in_progress"}]}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"plan","entries":[{"content":"later","status":"pending"},{"content":"more-payload","status":"in_progress"}]}}}'
+        fi
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Metadata:"}}}}'
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":""}}}}'
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"wrong session"}}}}'
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":""}}}}'
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"image","text":"not text"}}}}'
-        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"private"}}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" rib size. sa"}}}}'
+        if test "$1" = acp; then
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"plan","entries":[{"content":"later","status":"pending"},{"content":"Checking fit","status":"in_progress"}]}}}'
+        fi
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"mple-key ✓ DaT"}}}}'
+        if test "$1" = acp; then
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"plan","entries":[{"content":"later","status":"pending"},{"content":"Checking sample-key","status":"in_progress"}]}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"plan","entries":[{"content":"later","status":"pending"},{"content":"Verifying size","status":"in_progress"}]}}}'
+        fi
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"a:image/png;base64,hidden"}}}}'
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"payload"}}}}'
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}'
         echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"late"}}}}'
         echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
@@ -166,20 +179,22 @@ final class StreamingTests: XCTestCase {
         let filtered = ProcessACPTransport.allowedEnvironment(["PATH": "/bin", "PANGRUPA_API_KEY": "fake",
             "AWS_SECRET_ACCESS_KEY": "fake", "GITHUB_TOKEN": "fake", "LD_PRELOAD": "fake"])
         XCTAssertEqual(filtered, ["PATH": "/bin"])
-        for mode in ["agy", "generic", "die"] {
-            let settings = try fixture(root, mode: mode)
+        for mode in ["agy", "generic", "plan", "die"] {
+            var settings = try fixture(root, mode: mode)
+            settings.llm.apiKey = "sample-key"
             let sink = TextSink()
             let summary = TextSink()
-            let activity = TextSink()
             let provider = ACPProvider(transport: ProcessACPTransport(), scratchRoot: root, onDelta: { sink.append($0) },
-                                       onSummary: { summary.append($0) }, onThought: { activity.append("+") })
+                                       onSummary: { summary.append($0) })
             let result = await provider.generate(message: "box", settings: settings)
             if mode == "die" { XCTAssertThrowsError(try result.get()) }
             else {
                 XCTAssertEqual(try result.get().reply, "ok")
                 XCTAssertEqual(sink.value, "ok")
-                XCTAssertEqual(summary.value, "Checking fit")
-                XCTAssertEqual(activity.value, "++")
+                let expected = mode == "agy"
+                    ? "Metadata: rib size. \nChecking fit\n[redacted] ✓ \nChecking [redacted]\nVerifying size\n[redacted]"
+                    : "Metadata: rib size. [redacted] ✓ [redacted]"
+                XCTAssertEqual(summary.value, mode == "plan" ? "Starting [redacted]" : expected)
                 XCTAssertEqual(try result.get().reasoning, "")
             }
         }

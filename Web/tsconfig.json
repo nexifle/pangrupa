@@ -4,6 +4,7 @@
     "jsx": "react-jsx",
     "target": "ES2024",
     "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
     "module": "ESNext",
     "types": ["node", "vite/client", "@webgpu/types"],
     "skipLibCheck": true,

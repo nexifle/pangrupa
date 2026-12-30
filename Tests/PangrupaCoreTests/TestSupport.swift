@@ -28,17 +28,12 @@ final class FakeLLMTransport: LLMTransport, @unchecked Sendable {
     }
 
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
-        lock.lock()
-        recorded.append(request)
-        guard !queue.isEmpty else {
-            lock.unlock()
-            throw LLMError("fake transport ran out of responses")
-        }
-        let next = queue.removeFirst()
-        lock.unlock()
-        switch next {
-        case .success(let response): return response
-        case .failure(let error): throw error
+        try lock.withLock {
+            recorded.append(request)
+            guard !queue.isEmpty else {
+                throw LLMError("fake transport ran out of responses")
+            }
+            return try queue.removeFirst().get()
         }
     }
 
@@ -115,9 +110,7 @@ final class GatedTransport: LLMTransport, @unchecked Sendable {
     }
 
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
-        lock.lock()
-        recorded.append(request)
-        lock.unlock()
+        lock.withLock { recorded.append(request) }
         await gate.wait()
         return response
     }
@@ -142,11 +135,10 @@ final class StubReferenceFetcher: ReferenceFetcher, @unchecked Sendable {
     func fetch(url: String, timeoutSeconds: Double, maxBytes: Int) async
         -> Result<FetchedReference, ReferenceError>
     {
-        lock.lock()
-        requested.append(url)
-        let response = responses[url]
-        lock.unlock()
-        return response ?? .failure(ReferenceError("HTTP 404"))
+        lock.withLock {
+            requested.append(url)
+            return responses[url] ?? .failure(ReferenceError("HTTP 404"))
+        }
     }
 
     var requests: [String] {

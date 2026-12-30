@@ -33,31 +33,6 @@ it('reflects reported activity without inferring a summary from a phase', () => 
   expect(screen.getByRole('status').textContent).toBe('Building')
 })
 
-it('shows only live update counts beside the timer without announcing each chunk', () => {
-  vi.useFakeTimers()
-  const live = { ...job, startedAtMs: Date.now(), thinkingUpdates: 1 }
-  const { rerender } = render(<TurnActivity job={live} />)
-  expect(screen.getByRole('status').textContent).toBe('Thinking')
-  expect(screen.getByText('1 update')).toBeTruthy()
-  expect(screen.queryByRole('button')).toBeNull()
-  expect(screen.queryByRole('region')).toBeNull()
-  act(() => vi.advanceTimersByTime(2000))
-  rerender(<TurnActivity job={{ ...live, phase: 'Repairing', thinkingUpdates: 5 }} />)
-  expect(screen.getByRole('status').textContent).toBe('Repairing')
-  expect(screen.getByRole('timer').textContent).toBe('2s')
-  expect(screen.getByText('5 updates')).toBeTruthy()
-  for (const action of ['Stopping', 'Sending instruction'] as const) {
-    rerender(<TurnActivity job={live} action={action} />)
-    expect(screen.getByRole('status').textContent).toBe(action)
-    expect(screen.queryByText(/update/)).toBeNull()
-  }
-  rerender(<TurnActivity job={{ ...live, reply: 'OK' }} />)
-  expect(screen.getByRole('status').textContent).toBe('Responding')
-  expect(screen.queryByText(/update/)).toBeNull()
-  rerender(<TurnActivity job={{ ...live, thinkingUpdates: 0 }} />)
-  expect(screen.getByRole('status').textContent).toBe('Working')
-  expect(screen.queryByText(/update/)).toBeNull()
-})
 it('uses job admission across steering and clears the clock and preview on replacement or stop', () => {
   vi.useFakeTimers()
   vi.stubGlobal(
@@ -70,13 +45,17 @@ it('uses job admission across steering and clears the clock and preview on repla
   const first = {
     ...job,
     startedAtMs: Date.now() - 59000,
-    thinkingUpdates: 3,
     thinkingSummary: 'Checking the spacing.',
   }
   const { rerender } = render(<TurnActivity job={first} />)
   expect(screen.getByRole('timer').textContent).toBe('59s')
   fireEvent.click(screen.getByRole('button', { name: 'Thinking' }))
-  expect(screen.queryByText(/update/)).toBeNull()
+  const thinkingSummary = 'Checking the spacing.\n\nAllowing <4 mm> clearance.'
+  const live = { ...first, thinkingSummary }
+  rerender(<TurnActivity job={live} />)
+  expect(screen.getByRole('button').getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByRole('region').textContent).toBe(thinkingSummary)
+  expect(screen.getByRole('region').getAttribute('aria-live')).toBe('off')
   act(() => vi.advanceTimersByTime(3000))
   const steered = {
     ...first,
@@ -87,6 +66,9 @@ it('uses job admission across steering and clears the clock and preview on repla
   expect(screen.getByRole('timer').textContent).toBe('1m 02s')
   expect(screen.getByRole('button').getAttribute('aria-expanded')).toBe('false')
   expect(screen.getByRole('region').textContent).toBe('Sizing ribs.')
+  rerender(<TurnActivity job={{ ...steered, reply: 'Done' }} />)
+  expect(screen.getByRole('status').textContent).toBe('Responding')
+  expect(screen.queryByRole('region')).toBeNull()
   const next = { ...first, jobId: 'new', startedAtMs: Date.now() }
   rerender(<TurnActivity job={next} action="Stopping" />)
   expect(screen.getByRole('timer').textContent).toBe('0s')

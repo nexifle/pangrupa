@@ -185,9 +185,15 @@ is history, (3) this turn's `CodeGen.buildUserContent` parts — the message, pe
 image its label then `{"type":"image","data":"<base64>","mimeType":"…"}` (the
 `data:` URL prefix is stripped), and the current-model line.
 
-**Reply.** `agent_message_chunk` text is accumulated into the reply and
-`agent_thought_chunk` text into `reasoning`; `usage_update` and the prompt
-result's `usage` give the token counts. `stopReason` maps to the finish-reason
+**Reply.** Only `agent_message_chunk` text goes into the answer. With a live
+summary observer (Local chat), client-facing `agent_thought_chunk` text and the
+first `in_progress` entry in each `plan` update appear in `thinkingSummary` until
+the answer starts. This preview is not saved in the reply or conversation history.
+Without an observer the ACP client returns thought text in `reasoning` as before.
+OpenAI Responses previews use only `response.reasoning_summary_text.delta`.
+
+`usage_update` and the prompt result's `usage` give the token counts.
+`stopReason` maps to the finish-reason
 vocabulary: `end_turn` → `stop`, `max_tokens` → `length` (so the truncation
 repair fires), `refusal`, `cancelled` and `max_turn_requests` pass through
 unchanged, empty → `nil`. An empty reply is `model returned empty content …`, a

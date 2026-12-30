@@ -128,12 +128,12 @@ private struct CredentialFilter: Sendable {
     }
 }
 
-/// Only explicitly public summary events enter this independent, bounded lane.
+/// Only provider summaries and client-facing ACP updates enter this bounded lane.
 /// Stop at a data URI rather than guessing where an inline payload ends.
 struct PublicSummary: Sendable {
     private var credential: CredentialFilter
     private let emit: @Sendable (String) -> Void
-    private var stopped = false
+    private(set) var stopped = false
     private var pending = [UInt8]()
     private static let marker = Array("data:".utf8)
 
@@ -150,6 +150,17 @@ struct PublicSummary: Sendable {
     private mutating func process(_ text: String) {
         var out = [UInt8]()
         for byte in text.utf8 {
+            // Wait one byte past the colon, even across events: “Metadata: ”
+            // is prose, while a data URI starts its media type or comma immediately.
+            if pending.count == Self.marker.count {
+                guard byte == 32 || (9...13).contains(byte) else {
+                    stopped = true
+                    out += "[redacted]".utf8
+                    break
+                }
+                out += pending
+                pending.removeAll(keepingCapacity: true)
+            }
             let lower = (65...90).contains(byte) ? byte + 32 : byte
             if lower != Self.marker[pending.count] {
                 out += pending
@@ -157,11 +168,6 @@ struct PublicSummary: Sendable {
             }
             if lower != Self.marker[pending.count] { out.append(byte); continue }
             pending.append(byte)
-            if pending.count == Self.marker.count {
-                stopped = true
-                out += "[redacted]".utf8
-                break
-            }
         }
         if !out.isEmpty { emit(String(decoding: out, as: UTF8.self)) }
     }

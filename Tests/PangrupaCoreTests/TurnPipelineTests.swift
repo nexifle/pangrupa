@@ -20,16 +20,13 @@ private final class CancellableLLMTransport: LLMTransport, @unchecked Sendable {
     }
 
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
-        lock.lock()
-        recorded.append(request)
-        let ready = startedWaiters.filter { $0.count <= recorded.count }.map(\.continuation)
-        startedWaiters.removeAll { $0.count <= recorded.count }
-        lock.unlock()
+        let (ready, next) = lock.withLock {
+            recorded.append(request)
+            let ready = startedWaiters.filter { $0.count <= recorded.count }.map(\.continuation)
+            startedWaiters.removeAll { $0.count <= recorded.count }
+            return (ready, queue.isEmpty ? nil : queue.removeFirst())
+        }
         for continuation in ready { continuation.resume() }
-
-        lock.lock()
-        let next = queue.isEmpty ? nil : queue.removeFirst()
-        lock.unlock()
         if let next {
             switch next {
             case .success(let response): return response
@@ -44,9 +41,7 @@ private final class CancellableLLMTransport: LLMTransport, @unchecked Sendable {
                 break
             }
         }
-        lock.lock()
-        cancelObserved = true
-        lock.unlock()
+        lock.withLock { cancelObserved = true }
         throw CancellationError()
     }
 

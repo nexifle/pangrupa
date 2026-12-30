@@ -32,22 +32,15 @@ it('does not replay stale, unrelated or post-terminal stream updates', async () 
     expect(latest(job, { ...next, projectId: 'other' })).toBe(job)
     const stopped = { ...job, state: 'cancelled' as const }
     expect(latest(stopped, next)).toBe(stopped)
-    const live = { ...job, reply: '', thinkingUpdates: 3, thinkingSummary: 'Checking clearance' }
+    const live = { ...job, reply: '', thinkingSummary: 'Checking clearance' }
     expect(latest(undefined, live).thinkingSummary).toBe('Checking clearance')
     expect(latest(live, next).thinkingSummary).toBeUndefined()
     expect(latest(next, live).thinkingSummary).toBeUndefined()
-    expect(latest(undefined, live).thinkingUpdates).toBe(3)
-    expect(latest(live, next).thinkingUpdates).toBeUndefined()
-    expect(latest(next, live).thinkingUpdates).toBeUndefined()
     for (const state of ['cancelled', 'completed', 'failed'] as const) {
       const done = { ...live, sequence: 4, state }
       expect(latest(undefined, done)).not.toHaveProperty('thinkingSummary')
       const end = latest(live, done)
       expect(end).not.toHaveProperty('thinkingSummary')
-      expect(end).not.toHaveProperty('thinkingUpdates')
-      expect(latest(undefined, { ...done, thinkingSummary: undefined })).not.toHaveProperty(
-        'thinkingUpdates',
-      )
       expect(latest(end, { ...live, sequence: 5 })).toBe(end)
     }
   } finally {
@@ -69,7 +62,6 @@ it('validates transfer bounds and reconstructs only allowed nested fields', () =
     ...copy.messages[0],
     provider: 'discard',
     thinkingSummary: 'live only',
-    thinkingUpdates: 3,
     attachments: [extra],
   }
   expect(portable({ ...copy, references: [extra], messages: [message] })).toEqual(copy)

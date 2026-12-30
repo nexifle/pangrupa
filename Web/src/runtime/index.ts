@@ -68,8 +68,6 @@ export interface Job extends Turn {
   reply: string
   /** Public provider summary for this live snapshot only. Never part of a message or archive. */
   thinkingSummary?: string
-  /** Count only, for the current generation before any reply. Never reasoning text. */
-  thinkingUpdates?: number
   error?: string
   phase?: string
   recorded?: boolean

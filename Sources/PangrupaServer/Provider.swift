@@ -479,8 +479,7 @@ actor Providers {
         try checkRevision(revision)
         let captured = settings
         return { output in
-            let snapshot = try await self.snapshot(captured, onDelta: output.delta, onSummary: output.summary,
-                                                   onThought: output.thought)
+            let snapshot = try await self.snapshot(captured, onDelta: output.delta, onSummary: output.summary)
             return (snapshot.settings, snapshot.client)
         }
     }
@@ -491,8 +490,7 @@ actor Providers {
     }
 
     private func snapshot(_ captured: AppSettings, onDelta: @escaping @Sendable (String) -> Void,
-                          onSummary: (@Sendable (String) -> Void)? = nil,
-                          onThought: (@Sendable () -> Void)? = nil) throws -> ProviderSnapshot {
+                          onSummary: (@Sendable (String) -> Void)? = nil) throws -> ProviderSnapshot {
         var resolved = captured
         if resolved.llm.provider != "acp" {
             _ = try ProviderConfig(resolved.llm).modelsURL()
@@ -502,7 +500,7 @@ actor Providers {
         let fixed = resolved
         let observer = VisionCapabilityService.capabilityObserver(settings: { fixed }, cache: cache, environment: [:])
         let client = LLMClient(settings: { fixed }, environment: [:], acpScratchDir: scratch,
-                               acpCapabilityObserver: observer, onDelta: onDelta, onSummary: onSummary, onThought: onThought)
+                               acpCapabilityObserver: observer, onDelta: onDelta, onSummary: onSummary)
         var publicSettings = fixed
         publicSettings.llm.apiKey = nil
         return ProviderSnapshot(settings: publicSettings, client: client)

@@ -609,16 +609,15 @@ public actor ACPClient {
     private var streamedOutput: Int?
 
     private let onDelta: (@Sendable (String) -> Void)?
-    private let onThought: (@Sendable () -> Void)?
     private var ended = false
-    private var plan: PublicSummary?
+    private var summary: PublicSummary?
+    private var thoughts: PublicSummary?
     private var lastPlan: String?
+    private var afterThought = false
 
-    func observePlan(_ summary: PublicSummary) { plan = summary }
+    func observeSummary(_ summary: PublicSummary) { self.summary = summary }
 
-    public init(pipe: ACPPipe, onDelta: (@Sendable (String) -> Void)? = nil,
-                onThought: (@Sendable () -> Void)? = nil) {
-        self.onThought = onThought
+    public init(pipe: ACPPipe, onDelta: (@Sendable (String) -> Void)? = nil) {
         self.onDelta = onDelta
         self.pipe = pipe
     }
@@ -784,7 +783,10 @@ public actor ACPClient {
         thoughtText = ""
         streamedInput = nil
         streamedOutput = nil
-        defer { activeSession = nil; plan?.finish() }
+        thoughts = summary
+        lastPlan = nil
+        afterThought = false
+        defer { activeSession = nil; thoughts?.finish() }
         let result = try await call(
             "session/prompt",
             params: ["sessionId": .string(sessionID), "prompt": .array(blocks)],
@@ -900,22 +902,27 @@ public actor ACPClient {
                     finishPending(ACPError(kind: .transport, message: "ACP response too large")); return
                 }
                 messageText += text
-                plan?.finish()
+                thoughts?.finish()
                 onDelta?(text)
             }
         case "plan":
-            // This is a public task list, not the agent's private thoughts.
-            guard plan != nil, messageText.isEmpty,
+            // Plan entries are complete lines. Filter each independently so an
+            // intervening plan cannot break redaction across thought chunks.
+            guard thoughts?.stopped == false, var plan = summary, messageText.isEmpty,
                   let entry = update["entries"]?.arrayValue?.first(where: { $0["status"]?.stringValue == "in_progress" }),
                   let text = entry["content"]?.stringValue, (1...2048).contains(text.utf8.count), text != lastPlan else { return }
-            plan?.append((lastPlan == nil ? "" : "\n") + text)
+            plan.append((afterThought ? "\n" : "") + text + "\n")
+            if plan.stopped { thoughts?.finish() }
+            afterThought = false
             lastPlan = text
         case "agent_thought_chunk":
             guard update["content"]?["type"]?.stringValue == "text",
                   let text = update["content"]?["text"]?.stringValue, !text.isEmpty else { return }
-            if let onThought {
-                // Local chat needs activity only. Never retain private text in its reply.
-                if messageText.isEmpty { onThought() }
+            if thoughts != nil {
+                // The live preview is separate from both the answer and its metadata.
+                guard messageText.isEmpty else { return }
+                thoughts?.append(text)
+                afterThought = true
             } else if thoughtText.utf8.count + text.utf8.count <= 1 << 20 {
                 thoughtText += text
             }

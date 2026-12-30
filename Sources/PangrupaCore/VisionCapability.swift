@@ -157,7 +157,7 @@ public struct VisionCapabilityIdentity: Hashable, Codable, Sendable {
     /// replaced; trailing slashes are trimmed. Non-URL strings (ACP command
     /// lines) are whitespace-collapsed.
     static func normalizedEndpoint(_ raw: String) -> String {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return "" }
         let lower = s.lowercased()
         if lower.hasPrefix("http://") || lower.hasPrefix("https://"),
@@ -287,7 +287,7 @@ public final class VisionCapabilityCache: @unchecked Sendable {
 
     public init(
         url: URL? = nil, ttl: TimeInterval = VisionCapabilityCache.defaultTTL,
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.url = url
         self.ttl = ttl
@@ -653,7 +653,7 @@ public final class VisionCapabilityService: @unchecked Sendable {
         metadataTransport: VisionMetadataTransport = URLSessionVisionMetadataTransport(),
         cache: VisionCapabilityCache = VisionCapabilityCache(),
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        now: @escaping @Sendable () -> Date = Date.init,
+        now: @escaping @Sendable () -> Date = { Date() },
         acpTransport: ACPTransport = ProcessACPTransport(),
         acpScratchRoot: URL? = nil,
         probeSeed: UInt64? = nil
@@ -999,7 +999,7 @@ public final class VisionCapabilityService: @unchecked Sendable {
         settings: @escaping @Sendable () -> AppSettings,
         cache: VisionCapabilityCache,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = { Date() }
     ) -> @Sendable (ACPAgentCapabilities) -> Void {
         return { capabilities in
             let identity = VisionCapabilityIdentity.current(
@@ -1023,7 +1023,7 @@ public final class VisionCapabilityService: @unchecked Sendable {
     public static func recordACPCapability(
         imageSupported: Bool?, settings: AppSettings, cache: VisionCapabilityCache,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = { Date() }
     ) -> VisionCapabilityRecord {
         let identity = VisionCapabilityIdentity.current(settings, environment: environment)
         return recordACPCapability(

@@ -130,9 +130,9 @@ Jika respons hilang, ulangi permintaan dengan ID dan teks yang sama. Server meng
 
 ## Ringkasan selama giliran aktif
 
-Server hanya memakai dua sumber publik: peristiwa `response.reasoning_summary_text.delta` dari OpenAI Responses dan entri pertama berstatus `in_progress` dalam pembaruan `plan` dari agen ACP. Server menyamarkan kunci API yang diketahui dan menghentikan aliran ringkasan saat menemukan penanda URI `data:`. Teks penalaran privat tidak masuk ke ringkasan.
+Untuk OpenAI Responses, server hanya memakai ringkasan publik dari peristiwa `response.reasoning_summary_text.delta`. Untuk ACP, server menampilkan teks yang dikirim agen ke klien lewat `agent_thought_chunk`, meskipun agen tidak mengirim rencana. Jika agen mengirim pembaruan `plan`, server juga menampilkan entri pertama yang berstatus `in_progress`. Server menyamarkan kunci API yang diketahui dan menghentikan aliran teks saat menemukan URI `data:`.
 
-Jika penyedia mengirim ringkasan publik, `GET /jobs/:jobId` dan pembaruan WebSocket memuat `thinkingSummary`. Bidang ini berisi bagian terbaru dari ringkasan, maksimal 8 KiB dalam UTF-8. Ganti teks di layar dengan nilai terbaru. Server menggabungkan potongan yang datang berdekatan. Hapus ringkasan jika bidang ini tidak ada dalam pembaruan terbaru, termasuk saat jawaban mulai muncul, tahap berubah, pengguna menambahkan arahan, atau giliran berakhir. Server tidak menyimpan ringkasan dalam berkas proyek, catatan pekerjaan, atau riwayat percakapan.
+Jika ada teks tersebut, `GET /jobs/:jobId` dan pembaruan WebSocket memuat `thinkingSummary`. Bidang ini berisi bagian terbaru dari ringkasan, maksimal 8 KiB dalam UTF-8. Ganti teks di layar dengan nilai terbaru. Server menggabungkan potongan yang datang berdekatan. Hapus ringkasan jika bidang ini tidak ada dalam pembaruan terbaru, termasuk saat jawaban mulai muncul, tahap berubah, pengguna menambahkan arahan, atau giliran berakhir. Server tidak menyimpan ringkasan dalam berkas proyek, catatan pekerjaan, atau riwayat percakapan.
 
 ## Penyedia AI
 

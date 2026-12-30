@@ -32,21 +32,18 @@ public struct ACPProvider: Sendable {
     public let capabilityObserver: (@Sendable (ACPAgentCapabilities) -> Void)?
     private let onDelta: (@Sendable (String) -> Void)?
     private let onSummary: (@Sendable (String) -> Void)?
-    private let onThought: (@Sendable () -> Void)?
 
     public init(
         transport: ACPTransport, scratchRoot: URL,
         capabilityObserver: (@Sendable (ACPAgentCapabilities) -> Void)? = nil,
         onDelta: (@Sendable (String) -> Void)? = nil,
-        onSummary: (@Sendable (String) -> Void)? = nil,
-        onThought: (@Sendable () -> Void)? = nil
+        onSummary: (@Sendable (String) -> Void)? = nil
     ) {
         self.transport = transport
         self.scratchRoot = scratchRoot
         self.capabilityObserver = capabilityObserver
         self.onDelta = onDelta
         self.onSummary = onSummary
-        self.onThought = onThought
     }
 
     // MARK: Turn
@@ -332,10 +329,10 @@ public struct ACPProvider: Sendable {
         } catch {
             return .failure(LLMError(ACPProvider.message(for: error, settings: settings)))
         }
-        let client = ACPClient(pipe: pipe, onDelta: onDelta, onThought: onThought)
+        let client = ACPClient(pipe: pipe, onDelta: onDelta)
         if let onSummary {
             let secret = settings.llm.apiKey ?? ProcessInfo.processInfo.environment["PANGRUPA_API_KEY"] ?? ""
-            await client.observePlan(PublicSummary(secret: secret, emit: onSummary))
+            await client.observeSummary(PublicSummary(secret: secret, emit: onSummary))
         }
         await client.start()
         return .success(Connection(client: client, agent: agent, scratch: scratch))

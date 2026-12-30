@@ -40,9 +40,7 @@ final class FakeACPServer: ACPPipe, @unchecked Sendable {
     // ACPPipe
 
     func writeLine(_ line: String) async throws {
-        lock.lock()
-        written.append(line)
-        lock.unlock()
+        lock.withLock { written.append(line) }
         guard let data = line.data(using: .utf8), let root = try? JSONValue.decode(from: data),
             let id = root["id"]?.intValue, let method = root["method"]?.stringValue
         else { return }
@@ -55,9 +53,7 @@ final class FakeACPServer: ACPPipe, @unchecked Sendable {
     }
 
     func close() async {
-        lock.lock()
-        closed = true
-        lock.unlock()
+        lock.withLock { closed = true }
         continuation.finish()
     }
 
@@ -105,9 +101,7 @@ final class FakeACPTransport: ACPTransport, @unchecked Sendable {
     init(server: FakeACPServer) { self.server = server }
 
     func spawn(_ launch: ACPLaunch) async throws -> ACPPipe {
-        lock.lock()
-        launches.append(launch)
-        lock.unlock()
+        lock.withLock { launches.append(launch) }
         return server
     }
 
@@ -312,20 +306,16 @@ final class ACPClientTests: XCTestCase {
         let client = makeClient(server)
         await client.start()
 
-        // The server answers `second` first, then `first`: both must still
-        // resolve to the right continuation.
-        let lock = NSLock()
-        var seen: [Int: (id: Int, method: String)] = [:]
-        server.responder = { id, method, _ in
-            lock.lock()
-            seen[id] = (id, method)
-            let pairs = seen.values.sorted { $0.method < $1.method }
-            lock.unlock()
-            guard pairs.count == 2 else { return [] }
-            return pairs.map { pair in
+        // Only the second write sends replies, even if both callbacks see
+        // both requests. Answer in reverse wire order to test ID correlation.
+        server.responder = { [weak server] id, _, _ in
+            guard let requests = server?.recordedObjects, requests.count == 2,
+                requests.last?["id"]?.intValue == id
+            else { return [] }
+            return requests.reversed().map { request in
                 JSONValue.object([
-                    "jsonrpc": "2.0", "id": .number(Double(pair.id)),
-                    "result": ["echo": .string(pair.method)],
+                    "jsonrpc": "2.0", "id": request["id"] ?? .null,
+                    "result": ["echo": request["method"] ?? .null],
                 ]).jsonString()
             }
         }
@@ -1416,7 +1406,7 @@ final class ACPCapabilityTests: XCTestCase {
         let server = FakeACPServer()
         server.responder = ACPScript(promptImageCapability: true).responder()
         let collector = CapabilityCollector()
-        let provider = makeProvider(server, observer: collector.record)
+        let provider = makeProvider(server, observer: { collector.record($0) })
         let result = await provider.handshakeCapabilities(settings: acpSettings())
         guard case .success(let capabilities) = result else { return XCTFail("expected success") }
         XCTAssertEqual(capabilities.agentName, "Canned Agent")
@@ -1473,7 +1463,7 @@ final class ACPCapabilityTests: XCTestCase {
         let server = FakeACPServer()
         server.responder = ACPScript(promptImageCapability: true).responder()
         let collector = CapabilityCollector()
-        let provider = makeProvider(server, observer: collector.record)
+        let provider = makeProvider(server, observer: { collector.record($0) })
         _ = await provider.generate(
             message: "hi", history: [], images: [], current: nil, settings: acpSettings())
         XCTAssertEqual(collector.recorded.count, 1)

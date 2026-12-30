@@ -119,10 +119,8 @@ final class TransportTests: XCTestCase {
         settings.llm.timeoutSeconds = 1
         let client = LLMClient(settings: settings, transport: transport, environment: [:])
 
-        let started = Date()
         let result = await client.generate(
             message: "a cube", history: [], images: [], current: nil, vision: false)
-        let elapsed = Date().timeIntervalSince(started)
 
         guard case .failure(let error) = result else {
             return XCTFail("expected a timeout failure")

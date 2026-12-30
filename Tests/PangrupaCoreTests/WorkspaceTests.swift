@@ -76,14 +76,13 @@ final class WorkspaceTests: XCTestCase {
         }
 
         let changed = expectation(description: "settings changed")
-        var notified: AppSettings?
         workspace.onSettingsChanged { value in
-            notified = value
+            XCTAssertEqual(value.llm.textModel, "claude-text")
             changed.fulfill()
         }
         workspace.settings = workspace.settings
         wait(for: [changed], timeout: 2)
-        XCTAssertEqual(notified?.llm.textModel, "claude-text")
+        workspace.onSettingsChanged(nil)
 
         // A new workspace reads the persisted values back.
         let reopened = makeWorkspace(transport: transport)
@@ -141,14 +140,10 @@ final class WorkspaceTests: XCTestCase {
         workspace.updateSettings { $0.llm.apiKey = "sk-test" }
         let session = workspace.newSession()
 
-        var events: [TurnEvent] = []
         let recorder = EventRecorder()
         let result = await workspace.send(
             sessionID: session.id, message: "make a 10 x 20 x 30 box",
-            onEvent: { event in
-                recorder.append(event)
-                events.append(event)
-            })
+            onEvent: { recorder.append($0) })
 
         XCTAssertTrue(result.ok, result.error ?? "")
         XCTAssertEqual(recorder.names.last, "turn_done")

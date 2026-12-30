@@ -28,12 +28,8 @@ export function TurnActivity({
 }) {
   if (job.state !== 'running') return null
   const summary = !action && !job.reply && job.thinkingSummary?.trim()
-  const updates = !action && !job.reply ? job.thinkingUpdates : undefined
-  const active = updates !== undefined && Number.isSafeInteger(updates) && updates > 0
   const phase =
-    job.reply && (!job.phase || job.phase === 'Thinking')
-      ? 'Responding'
-      : job.phase || (active ? 'Thinking' : 'Working')
+    job.reply && (!job.phase || job.phase === 'Thinking') ? 'Responding' : job.phase || 'Working'
   const elapsed = job.startedAtMs !== undefined && (
     <Elapsed key={job.jobId} start={job.startedAtMs} />
   )
@@ -56,15 +52,7 @@ export function TurnActivity({
               {action ?? phase}
             </span>
           </span>
-          <span className="flex flex-wrap items-center gap-x-1.5 tabular-nums">
-            {elapsed}
-            {active && (
-              <span>
-                {elapsed && <span aria-hidden>· </span>}
-                {updates} {updates === 1 ? 'update' : 'updates'}
-              </span>
-            )}
-          </span>
+          {elapsed}
         </>
       )}
     </div>
