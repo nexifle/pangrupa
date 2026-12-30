@@ -1,5 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
-import { defaultReasoning, type Runtime, type Status } from './index'
+import { defaultReasoning, native, type Runtime, type Status } from './index'
 
 export const catalogKey = ['provider-catalog'] as const
 export const catalogTTL = 5 * 60_000
@@ -13,21 +13,21 @@ export function modelGroups(status: Status): Status[] {
     if (entry.provider === status.provider)
       groups.unshift({
         ...status,
-        acpAgentID: undefined,
-        acpModelID: undefined,
+        ...(native && { acpAgentID: undefined, acpModelID: undefined }),
         discoveryID: entry.discoveryID,
       })
     else
       groups.push({
         ...status,
         ...defaultReasoning,
+        ...status.drafts?.find((config) => config.provider === entry.provider),
         ...entry,
-        acpAgentID: undefined,
-        acpModelID: undefined,
+        ...(native && { acpAgentID: undefined, acpModelID: undefined }),
       })
   }
-  if (!status.httpProviders && status.provider !== 'acp' && status.hasKey)
-    groups.push({ ...status, acpAgentID: undefined, acpModelID: undefined })
+  if (!status.httpProviders && (!native || status.provider !== 'acp') && status.hasKey)
+    groups.push(status)
+  if (!native) return groups
   for (const profile of status.profiles ?? []) {
     if (status.provider === 'acp' && profile.id === status.acpAgentID)
       groups.unshift({ ...status, discoveryID: profile.discoveryID })
@@ -49,9 +49,10 @@ export function modelGroups(status: Status): Status[] {
 }
 
 export function modelQuery(runtime: Runtime, group: Status) {
-  const { provider, acpAgentID, discoveryID, revision } = group
+  const { provider, discoveryID, revision } = group
+  const acpAgentID = native ? group.acpAgentID : undefined
   const enabled =
-    provider === 'acp'
+    native && provider === 'acp'
       ? !!group.profiles?.find((p) => p.id === acpAgentID)?.agy
       : group.hasKey && runtime.credentials.vault?.state() !== 'locked'
   return queryOptions({

@@ -5,7 +5,7 @@ import PackagePlugin
 struct EmbedAssets: BuildToolPlugin {
     func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] {
         let skills = target.name == "PangrupaCore"
-        let root = skills ? target.directory.appending("Resources/Skills") : context.package.directory.appending("Web/dist/local")
+        let root = skills ? target.directory.appending("Resources") : context.package.directory.appending("Web/dist/local")
         let output = context.pluginWorkDirectory.appending("EmbeddedAssets.swift")
         let fm = FileManager.default
         // An ordinary desktop/test build need not have Node or a built Web app.
@@ -13,7 +13,7 @@ struct EmbedAssets: BuildToolPlugin {
         let names = paths.filter { name in
             let ext = (name as NSString).pathExtension.lowercased()
             return !name.split(separator: "/").contains(where: { $0.hasPrefix(".") }) &&
-                (skills ? ext == "md" : ["html", "css", "js", "png", "svg", "woff2", "ttf", "ico", "txt", "wgsl"].contains(ext))
+                (skills ? (name == "Prompts/Base.md" || (name.hasPrefix("Skills/") && ext == "md")) : ["html", "css", "js", "png", "svg", "woff2", "ttf", "ico", "txt", "wgsl"].contains(ext))
         }.sorted()
         return [.buildCommand(
             displayName: "Embed \(names.count) assets in \(target.name)",

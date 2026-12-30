@@ -69,12 +69,11 @@ test('Local streaming without CORS: one paid request across navigation, disconne
     const field = sheet.getByLabel('API key')
     await field.fill(key)
     await sheet.getByRole('button', { name: 'Test connection' }).click()
-    await expect(field).toHaveValue('')
-    await sheet.getByRole('combobox', { name: 'Choose model', exact: true }).click()
+    await expect(field).toHaveValue(key)
+    await sheet.getByRole('combobox', { name: 'Model', exact: true }).click()
     await page.getByRole('option', { name: 'gpt-4o' }).click()
     await expect(sheet.getByLabel('Model', { exact: true })).toHaveValue('gpt-4o')
     await capture(page, 'provider-models')
-    await field.fill(key)
     await sheet.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(sheet).toHaveCount(0)
     const status = await page.request.get(origin + '/api/v1/provider')
@@ -280,6 +279,17 @@ for (const [name, run] of [
   ['Web', web],
 ] as const) {
   run(`${name}: import and export preserve portable history without settings`, async ({ page }) => {
+    const origin = new URL(page.url()).origin
+    const unexpected: string[] = []
+    page.on('request', (request) => {
+      const url = new URL(request.url())
+      if (
+        (url.protocol.startsWith('http') && url.origin !== origin) ||
+        url.pathname.startsWith('/api/')
+      )
+        unexpected.push(url.href)
+    })
+    page.on('websocket', (socket) => unexpected.push(socket.url()))
     await page.getByLabel('Project file').setInputFiles({
       name: 'tray.json',
       mimeType: 'application/json',
@@ -298,9 +308,19 @@ for (const [name, run] of [
     await page.getByRole('menuitem', { name: 'Saved project' }).click()
     expect(JSON.parse(await readFile(await (await file).path(), 'utf8'))).toEqual(portable)
     if (name === 'Web') {
-      await page.locator('#settings-trigger').click()
+      await expect(page.getByTestId('dimensions')).toHaveText('12.0 × 24.0 × 6.0 mm', {
+        timeout: 30000,
+      })
+      await expect(page.getByRole('link', { name: 'Choose an API provider to chat' })).toBeVisible()
+      const message = page.getByLabel('Message', { exact: true })
+      await message.fill('Add a handle')
+      await message.press('Enter')
       await expect(page.getByLabel('API key')).toBeVisible()
       await expect(page.getByRole('button', { name: 'ACP' })).toHaveCount(0)
+      await expect(page.getByRole('dialog')).toContainText('Pangrupa Local for agents')
+      await page.keyboard.press('Escape')
+      await expect(message).toHaveValue('Add a handle')
+      expect(unexpected).toEqual([])
     }
   })
 }

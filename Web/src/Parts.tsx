@@ -104,6 +104,7 @@ export function Parts({
   storage,
   onNewPart,
   hide,
+  drawer,
   chat,
   filter,
   setFilter,
@@ -114,6 +115,7 @@ export function Parts({
   storage: string
   onNewPart: () => void
   hide: () => void
+  drawer: boolean
   chat: boolean
   filter: string
   setFilter: (value: string) => void
@@ -201,8 +203,8 @@ export function Parts({
         </div>
         <button
           className="capsule"
-          aria-label="Hide parts"
-          title="Hide parts"
+          aria-label={drawer ? 'Close sidebar' : 'Hide parts'}
+          title={drawer ? 'Close sidebar' : 'Hide parts'}
           data-pane-toggle
           id="hide-parts"
           onClick={hide}

@@ -16,6 +16,8 @@ import { Thinking, reasoningLabel } from './Thinking'
 import {
   defaultReasoning,
   providers,
+  native,
+  type Provider,
   type ModelOption,
   type ModelSelection,
   type Status,
@@ -24,12 +26,12 @@ import { reasoningError, variant } from './runtime/reasoning'
 import { modelGroups, modelQuery } from './runtime/catalog'
 
 function agent(status: Status) {
-  return status.provider === 'acp'
+  return native && status.provider === 'acp'
     ? status.profiles?.find(({ id }) => id === status.acpAgentID)
     : undefined
 }
 function modelID(status: Status) {
-  return status.provider === 'acp'
+  return native && status.provider === 'acp'
     ? (status.acpModelID ?? agent(status)?.model ?? '')
     : status.model
 }
@@ -66,23 +68,27 @@ function families(models: ModelOption[], current: string) {
 }
 
 function groupName(group: Status) {
-  return group.provider === 'acp' ? agent(group)!.name : providers[group.provider].name
+  return native && group.provider === 'acp'
+    ? agent(group)!.name
+    : providers[group.provider as Provider].name
 }
 
 function sameGroup(a: Status, b: Status) {
-  return a.provider === b.provider && (a.provider !== 'acp' || a.acpAgentID === b.acpAgentID)
+  return (
+    a.provider === b.provider && (!native || a.provider !== 'acp' || a.acpAgentID === b.acpAgentID)
+  )
 }
 
 function groupOptions(group: Status, models: ModelOption[], selected: string, query: string) {
   const profile = agent(group)
-  const options = profile?.agy ? families(models, selected) : [...models]
+  const options = native && profile?.agy ? families(models, selected) : [...models]
   const saved = modelID(group)
   const index = options.findIndex((m) => m.id === saved)
   if (index > 0) options.unshift(...options.splice(index, 1))
   if (index < 0 && (!profile?.agy || !models.some((m) => m.id === saved)))
     options.unshift({
       id: saved,
-      name: saved || (profile?.agy ? 'Agent default' : groupName(group)),
+      name: saved || (native && profile?.agy ? 'Agent default' : groupName(group)),
     })
   const source = `${groupName(group)} ${group.provider} ${profile?.id ?? ''}`
   const words = query.split(/\s+/)
@@ -116,10 +122,10 @@ export function ComposerPicker({
   if (!provider) return <span className="grow" />
   const profile = agent(provider)
   const id = modelID(provider)
-  const { base } = variant(id)
+  const base = native ? variant(id).base : id
   const locked = runtime.credentials.vault?.state() === 'locked'
-  const model = (profile?.agy ? agentLabel(base) : id) || profile?.name || 'Model'
-  const effort = reasoningLabel({ ...provider, acpModelID: id }, !!profile?.agy)
+  const model = (native && profile?.agy ? agentLabel(base) : id) || profile?.name || 'Model'
+  const effort = reasoningLabel(native ? { ...provider, acpModelID: id } : provider, !!profile?.agy)
   const groups = locked ? [] : modelGroups(provider)
   const ready = groups.length > 0
   const configured = groups.some((group) => sameGroup(provider, group))
@@ -238,7 +244,7 @@ function PickerContent({
     queries: queries.map((query) => ({ ...query, enabled: open && !stale && query.enabled })),
   })
   const refreshing = catalogs.some((catalog) => catalog.isFetching)
-  const selected = target && { ...target, acpModelID: modelID(target), ...patch }
+  const selected = target && { ...target, ...(native && { acpModelID: modelID(target) }), ...patch }
   const agy = !!target && !!agent(target)?.agy
   const save = useMutation({
     mutationKey: ['select-model'],
@@ -259,9 +265,16 @@ function PickerContent({
     const current = sameGroup(group, original)
     if (current && modelID(original) === id) return setPatch({})
     setPatch({
-      ...defaultReasoning,
-      ...(!current && { provider: group.provider, acpAgentID: group.acpAgentID }),
-      ...(group.provider !== 'acp' ? { model: id } : agent(group)?.agy ? { acpModelID: id } : {}),
+      ...((native || modelID(group) !== id) && defaultReasoning),
+      ...(!current && {
+        provider: group.provider,
+        ...(native && { acpAgentID: group.acpAgentID }),
+      }),
+      ...(!native || group.provider !== 'acp'
+        ? { model: id }
+        : agent(group)?.agy
+          ? { acpModelID: id }
+          : {}),
     })
   }
   const filter = query.trim().toLowerCase()
@@ -269,7 +282,7 @@ function PickerContent({
     const id = group === target && selected ? modelID(selected) : undefined
     const catalog = catalogs[index]
     const options = groupOptions(group, catalog.data ?? [], id ?? modelID(group), filter)
-    const standalone = group.provider === 'acp' && !agent(group)?.agy && !modelID(group)
+    const standalone = native && group.provider === 'acp' && !agent(group)?.agy && !modelID(group)
     return { group, id, catalog, options, standalone }
   })
   // Keep one Tab stop for the list even when filtering hides the selected row.
@@ -368,7 +381,7 @@ function PickerContent({
           {sections.map(({ group, id, catalog, options, standalone }) =>
             !options.length ? null : (
               <div
-                key={`${group.provider}:${group.acpAgentID ?? ''}`}
+                key={native ? `${group.provider}:${group.acpAgentID ?? ''}` : group.provider}
                 role="group"
                 aria-label={groupName(group)}
                 className="grid min-w-0 gap-0.5"
@@ -378,7 +391,9 @@ function PickerContent({
                     <span className="truncate" title={groupName(group)}>
                       {groupName(group)}
                     </span>
-                    {group.provider === 'acp' && <span className="text-caption">ACP</span>}
+                    {native && group.provider === 'acp' && (
+                      <span className="text-caption">ACP</span>
+                    )}
                   </h3>
                 )}
                 {options.map((model) => (
@@ -397,7 +412,7 @@ function PickerContent({
                     onClick={() => choose(group, model.id)}
                   >
                     <span className="line-clamp-2">{model.name}</span>
-                    {standalone && (
+                    {native && standalone && (
                       <span aria-hidden className="mr-auto text-caption text-muted-foreground">
                         ACP
                       </span>
@@ -413,7 +428,7 @@ function PickerContent({
                   </p>
                 ) : catalog.isError ? (
                   <p className="p-2 text-xs" role="alert">
-                    Could not fetch models.{' '}
+                    {native ? 'Could not fetch models.' : catalog.error?.message}{' '}
                     <button
                       type="button"
                       disabled={busy}
@@ -439,7 +454,7 @@ function PickerContent({
           compact
           config={selected}
           disabled={busy}
-          agy={agy}
+          usesVariants={agy}
           models={catalogs[groups.indexOf(target)].data ?? []}
           onChange={change}
         />

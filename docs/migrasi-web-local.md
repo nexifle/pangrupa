@@ -276,11 +276,35 @@ Chrome 158, Firefox 162, dan WebKit 27.2 di Linux berhasil memuat ulang proyek t
 
 ## 5. Mode A: AI milik pengguna dan rilis web
 
-- [ ] Terapkan akses langsung untuk penyedia yang mengizinkan penggunaan dari peramban. Uji daftar model, teks, gambar, streaming, pembatalan, dan kesalahan autentikasi. Samakan aturan prompt dan perbaikan skrip dengan B melalui contoh kontrak bersama. Jangan menduplikasi logika CAD di TypeScript.
-- [ ] Di pengaturan web A, gunakan memori sesi secara bawaan. Jika pengguna memilih penyimpanan permanen, enkripsi konfigurasi penyedia dan kunci API sebelum menyimpannya di `localStorage`. Gunakan salt acak untuk derivasi kunci dari kata sandi dan IV unik setiap kali mengenkripsi. Jangan simpan kata sandi atau kunci dekripsi. Uji simpan, muat ulang, buka kunci, ganti, hapus, kata sandi salah, data rusak, dan penyimpanan yang diblokir. Jangan beralih ke teks biasa jika penyimpanan gagal. Jelaskan risiko skrip berbahaya saat data terbuka.
-- [ ] Jika CORS, izin jaringan lokal, atau kebijakan penyedia menghalangi koneksi, tampilkan alasannya sejauh diketahui dan arahkan ke B. Jangan mengirim ulang prompt melalui layanan lain.
-- [ ] Pastikan paket A tidak menyertakan klien, opsi penyedia, pengaturan, atau koneksi ACP. Uji impor proyek B yang memakai ACP: model dan riwayat tetap bisa dibuka tanpa menghubungi agen. Minta pengguna memilih penyedia API yang kompatibel sebelum mengirim pesan baru.
-- [ ] Uji rilis statis tanpa server Pangrupa. Pastikan tidak ada rahasia dalam aset, log, ekspor, atau laporan kesalahan. Periksa tujuan permintaan jaringan dengan penyedia uji.
+- [x] Terapkan akses langsung untuk penyedia yang mengizinkan penggunaan dari peramban. Uji daftar model, teks, gambar, streaming, pembatalan, dan kesalahan autentikasi. Samakan aturan prompt dan perbaikan skrip dengan B melalui contoh kontrak bersama. Jangan menduplikasi logika CAD di TypeScript.
+- [x] Di pengaturan web A, gunakan memori sesi secara bawaan. Jika pengguna memilih penyimpanan permanen, enkripsi konfigurasi penyedia dan kunci API sebelum menyimpannya di `localStorage`. Gunakan salt acak untuk derivasi kunci dari kata sandi dan IV unik setiap kali mengenkripsi. Jangan simpan kata sandi atau kunci dekripsi. Uji simpan, muat ulang, buka kunci, ganti, hapus, kata sandi salah, data rusak, dan penyimpanan yang diblokir. Jangan beralih ke teks biasa jika penyimpanan gagal. Jelaskan risiko skrip berbahaya saat data terbuka.
+- [x] Jika CORS, izin jaringan lokal, atau kebijakan penyedia menghalangi koneksi, tampilkan alasannya sejauh diketahui dan arahkan ke B. Jangan mengirim ulang prompt melalui layanan lain.
+- [x] Pastikan paket A tidak menyertakan klien, opsi penyedia, pengaturan, atau koneksi ACP. Uji impor proyek B yang memakai ACP: model dan riwayat tetap bisa dibuka tanpa menghubungi agen. Minta pengguna memilih penyedia API yang kompatibel sebelum mengirim pesan baru.
+- [x] Uji rilis statis tanpa server Pangrupa. Pastikan tidak ada rahasia dalam aset, log, ekspor, atau laporan kesalahan. Periksa tujuan permintaan jaringan dengan penyedia uji.
+
+### 5.1. Menghubungkan penyedia AI
+
+Buka **Settings** di Pangrupa Web (A). Pilih OpenAI, Responses, atau Anthropic, lalu isi alamat API dan kunci pada kolom terpisah. Gunakan HTTPS. HTTP hanya berlaku untuk alamat *loopback* di komputer ini. Pilih **Fetch models** untuk melihat daftar model atau ketik ID model. Secara bawaan, satu model menerima teks dan gambar. Aktifkan **Separate vision model** jika gambar memerlukan model lain.
+
+Anda bisa berpindah tab penyedia tanpa kehilangan isian. Setiap penyedia memiliki alamat API, kunci, dan model sendiri. Jika Anda mengganti alamat API, masukkan kembali kunci untuk alamat baru. Pilih **Save** sekali untuk menyimpan semua tab. Jika ada isian yang tidak valid, perbaiki tab yang ditandai sebelum menyimpan.
+
+Deretan titik di kolom **API key** menandakan bahwa kunci sudah tersedia. Jumlah titik tidak menunjukkan panjang kunci. Untuk mengganti kunci, langsung ketik atau tempel kunci baru. Jika Anda mengosongkan kolom sebelum menyimpan, Web tetap memakai kunci lama. Pilih **Remove key** lalu **Save** untuk menghapusnya.
+
+Saat Anda mengirim pesan, peramban menghubungi penyedia pilihan Anda secara langsung. Penyedia dapat menerima riwayat percakapan, skrip, teks referensi, dan gambar. Jika peramban memblokir koneksi, periksa alamat API, kebijakan CORS penyedia, dan izin jaringan lokal. Web tidak meneruskan pesan ke layanan lain. Gunakan Pangrupa Local (B) jika penyedia menolak akses dari peramban atau jika Anda memerlukan agen ACP atau lampiran STL. Web tetap bisa mengekspor model ke STL.
+
+### 5.2. Menyimpan kunci dan memindahkan proyek
+
+Secara bawaan, kunci API hanya ada di memori tab peramban sampai Anda memuat ulang atau menutup halaman. Untuk menyimpan pengaturan semua penyedia beserta kuncinya di peramban ini, aktifkan **Remember with password**. Masukkan satu kata sandi unik sepanjang 12 karakter atau lebih, lalu pilih **Save**.
+
+Setelah memuat ulang halaman, buka **Settings**, masukkan kata sandi, lalu pilih **Unlock** sekali untuk membuka semua penyedia. Selama tab ini masih terbuka dan pengaturan tidak terkunci, Anda bisa menyimpan perubahan tanpa mengetik ulang kata sandi. Jika Anda menonaktifkan **Remember with password** lalu memilih **Save**, Web menghapus salinan terenkripsi untuk semua penyedia. Kunci API tetap tersedia di tab ini sampai Anda memuat ulang atau menutup halaman.
+
+Saat Anda membuat kata sandi, Web menggunakan *salt* acak 16 bita untuk menurunkan kunci enkripsi dengan PBKDF2-SHA-256 (600.000 iterasi). Selama pengaturan tidak terkunci, Web menyimpan kunci enkripsi di memori tab dan memakai IV acak baru sepanjang 12 bita setiap kali mengenkripsi dengan AES-256-GCM. Hanya hasil enkripsi, *salt*, dan IV yang masuk ke `localStorage`. Skrip berbahaya di situs ini masih bisa membaca kunci API selama pengaturan tidak terkunci. Jika lupa kata sandi, pilih **Delete saved settings** lalu masukkan kembali kunci API tiap penyedia.
+
+Enkripsi ini tidak mencakup proyek. Untuk pindah ke B, pilih **Export → Saved project** di A, lalu **Import project** di B. Periksa isi skrip, percakapan, dan lampiran sebelum membagikan berkas. Pengaturan penyedia dan kunci API tidak ikut dalam ekspor. Saat membuka proyek dari B di A, Anda bisa melihat model dan riwayat tanpa menghubungi agen. Pilih penyedia API yang kompatibel untuk melanjutkan percakapan.
+
+### 5.3. Batas pengujian
+
+Pengujian rilis statis di Linux menggunakan Chrome 158, Firefox 162, dan WebKit 27.2 dengan penyedia simulasi. Pengujian ini belum mencakup Safari atau akun penyedia sungguhan. `Web/tests/web-ai.spec.ts` memeriksa tujuan permintaan, isi paket, log peramban, pesan kesalahan, penyimpanan, dan berkas ekspor dengan kunci uji.
 
 **Syarat lanjut:** A berfungsi tanpa instalasi. Perbedaan kemampuan dengan B terlihat sebelum pengguna memilih penyedia. Pengguna bisa memindahkan proyek ke B tanpa ikut memindahkan rahasia.
 

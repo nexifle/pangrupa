@@ -5,6 +5,20 @@ import type { CADService, FileService, Model } from './index'
 const startWorker = () =>
   new Worker(new URL('../wasm/cad.worker.ts', import.meta.url), { type: 'module' })
 
+/** Only interpreter errors may trigger another paid request. */
+export class ScriptError extends Error {}
+
+// A validation must never interrupt a viewport build or replace its export
+// target. Use a disposable worker, only for the duration of this evaluation.
+export async function validateScript(script: string, signal: AbortSignal) {
+  let worker: Worker | undefined
+  const { cad } = browserCAD(() => (worker = startWorker()))
+  try {
+    return await cad.build(script, crypto.randomUUID(), signal)
+  } finally {
+    worker?.terminate()
+  }
+}
 // A synchronous WASM call cannot process a cancel message. Terminate its worker
 // instead, retaining just the last successful script to restore the active model.
 export function browserCAD(
@@ -75,7 +89,7 @@ export function browserCAD(
         if (!data.ok && data.fatal) return fail(new Error(data.error))
         clear()
         if (data.ok) resolve(data.value)
-        else reject(new Error(data.error))
+        else reject(new ScriptError(data.error))
       }
       try {
         target.postMessage(message)

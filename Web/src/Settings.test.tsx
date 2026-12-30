@@ -8,11 +8,11 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
-it('switches destination, clears a typed key and leaves only the selected provider in the saved form', async () => {
+it('keeps separate key drafts and submits all providers with one Save', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const { ProviderForm } = await import('./Settings')
   const runtime = webRuntime()
-  const save = vi.spyOn(runtime.settings, 'save')
+  const save = vi.spyOn(runtime.settings, 'saveAll').mockResolvedValue(undefined)
   const initial = { ...defaults('openai'), hasKey: true }
   render(<ProviderForm initial={initial} runtime={runtime} refresh={() => {}} close={() => {}} />)
   fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'test-never-forward' } })
@@ -21,28 +21,74 @@ it('switches destination, clears a typed key and leaves only the selected provid
     'true',
   )
   expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('')
+  fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'test-second' } })
+  fireEvent.click(screen.getByRole('button', { name: 'OpenAI' }))
+  expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('test-never-forward')
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(save).toHaveBeenCalledWith(defaults('anthropic'), '', undefined))
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      defaults('openai'),
+      [
+        { config: defaults('openai'), key: 'test-never-forward' },
+        { config: defaults('anthropic'), key: 'test-second' },
+      ],
+      undefined,
+      undefined,
+    ),
+  )
 })
 
+it('drops both replacement and saved keys after an inactive provider changes endpoint', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  const { ProviderForm } = await import('./Settings')
+  const runtime = webRuntime()
+  const save = vi.spyOn(runtime.settings, 'saveAll').mockResolvedValue(undefined)
+  const initial = {
+    ...defaults('openai'),
+    hasKey: true,
+    httpProviders: [
+      { ...defaults('openai'), provider: 'openai' as const, hasKey: true, discoveryID: 'fixture' },
+    ],
+  }
+  render(<ProviderForm initial={initial} runtime={runtime} refresh={() => {}} close={() => {}} />)
+  const key = screen.getByLabelText<HTMLInputElement>('API key')
+  fireEvent.input(key, { target: { value: 'replacement' } })
+  const baseURL = 'https://new.example.org/v1'
+  fireEvent.input(screen.getByLabelText('Endpoint URL'), { target: { value: baseURL } })
+  expect(key.value).toBe('')
+  fireEvent.click(screen.getByRole('button', { name: 'Anthropic' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(save).toHaveBeenCalledOnce())
+  expect(save.mock.calls[0][1]).toContainEqual({
+    config: { ...defaults('openai'), baseURL },
+    key: '',
+  })
+})
 it('does not submit stale saved thinking overrides hidden for a non-reasoning model', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const { ProviderForm } = await import('./Settings')
   const runtime = webRuntime()
-  const save = vi.spyOn(runtime.settings, 'save')
+  const save = vi.spyOn(runtime.settings, 'saveAll').mockResolvedValue(undefined)
   const initial = { ...defaults('openai'), hasKey: false, thinking: 'on', effort: 'high' } as const
   render(<ProviderForm initial={initial} runtime={runtime} refresh={() => {}} close={() => {}} />)
   expect(screen.queryByLabelText('Thinking')).toBeNull()
   expect(screen.queryByLabelText('Effort')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(save).toHaveBeenCalledWith(defaults('openai'), '', undefined))
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      defaults('openai'),
+      [{ config: defaults('openai'), key: '' }],
+      undefined,
+      undefined,
+    ),
+  )
 })
 it('routes completed saves separately from immediate Cancel actions', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const { ProviderForm } = await import('./Settings')
   const runtime = webRuntime()
   const pending = Promise.withResolvers<void>()
-  const save = vi.spyOn(runtime.settings, 'save').mockReturnValue(pending.promise)
+  const save = vi.spyOn(runtime.settings, 'saveAll').mockReturnValue(pending.promise)
   const close = vi.fn()
   const saved = vi.fn()
   const initial = { ...defaults('openai'), hasKey: false }

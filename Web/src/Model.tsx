@@ -80,6 +80,7 @@ export function ModelPanel({
   header,
   inspector,
   split,
+  obscured,
   trackWidth,
   replacing,
   toggle,
@@ -96,6 +97,7 @@ export function ModelPanel({
   header: ReactNode
   inspector: boolean
   split: boolean
+  obscured: boolean
   trackWidth: OnPanelResize
   replacing: boolean
   toggle: () => void
@@ -113,7 +115,10 @@ export function ModelPanel({
   return (
     <>
       <ResizablePanel id="model" minSize={split ? 480 : 0} className="overflow-visible!">
-        <section className="@container/model relative h-full min-w-0">
+        <section
+          inert={obscured}
+          className="model-surface @container/model relative h-full min-w-0"
+        >
           <header className="model-header pointer-events-none absolute inset-x-0 top-0 z-10 flex h-header items-center justify-end gap-2 px-2 @lg/model:px-4">
             {header}
             <Menu.Root
@@ -204,7 +209,7 @@ export function ModelPanel({
                 selectedPartId={selected || undefined}
                 cad={runtime.cad}
                 onNewPart={onNewPart}
-                onEditScript={!runtime.ai.jobs ? editScript : undefined}
+                onEditScript={runtime.offline ? editScript : undefined}
                 cancelBuild={cancelBuild}
               />
             ) : (

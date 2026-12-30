@@ -1,0 +1,34 @@
+{
+  "systemBytes": 35385,
+  "skillsHeading": "\n\n# Pangrupa modelling skills (maintained as markdown under Resources/Skills)\n\n",
+  "cases": [
+    {
+      "reply": "Which width?"
+    },
+    {
+      "reply": "```pgs\nfirst```\n```PGS\nlast```\n```other\nignored```",
+      "code": "last"
+    },
+    {
+      "reply": "```pgs\n```\n```\npart = Box(1,2,3)```",
+      "code": "part = Box(1,2,3)"
+    },
+    {
+      "reply": "```other\n  other  ```\n```\nbare```",
+      "code": "other"
+    },
+    {
+      "reply": "Cut off.\n```pgs\nlet part = Box(",
+      "partial": "let part = Box(",
+      "truncated": true
+    },
+    {
+      "reply": "```pgs\n```"
+    },
+    {
+      "reply": "Oops",
+      "finish": "length",
+      "truncated": true
+    }
+  ]
+}

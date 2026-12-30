@@ -1,4 +1,5 @@
 import type { Configuration, ModelOption, Reasoning } from './index'
+import { native } from './index'
 
 type Effort = Reasoning['effort']
 const levels: Effort[] = ['low', 'medium', 'high', 'xhigh']
@@ -9,7 +10,7 @@ export function variant(id = '') {
 
 // Only hide controls for known non-reasoning families. Private aliases are opaque.
 export function supportsReasoning(config: Configuration) {
-  if (config.provider === 'acp') return true
+  if (native && config.provider === 'acp') return true
   return !routes(config).some((name) =>
     /^(?:gpt-4(?:\.1|o|\.5)?|gpt-3\.5|chatgpt-4o|claude-(?:instant|2|3(?:-5)?-(?:sonnet|haiku|opus)))(?:-|$)/i.test(
       name,
@@ -30,14 +31,14 @@ export function canTurnOff(config: Configuration) {
   )
 }
 // Match the Local provider validation for both the main and optional vision routes.
-function manual(model: string) {
+export function manual(model: string) {
   return /^claude-(3-7-sonnet|opus-4-1|(opus|sonnet|haiku)-4-5|(opus|sonnet)-4($|-20))/.test(model)
 }
 function routes(config: Configuration) {
   return [config.model, config.visionModel].map((model) => model.trim()).filter(Boolean)
 }
 export function efforts(config: Configuration, agy: boolean, models: ModelOption[]): Effort[] {
-  if (agy) {
+  if (native && agy) {
     const { base, level } = variant(config.acpModelID)
     if (!level) return []
     return levels.filter(
@@ -52,7 +53,7 @@ export function efforts(config: Configuration, agy: boolean, models: ModelOption
       return ['low', 'medium', 'high', 'max']
     return [...levels, 'max']
   }
-  if (config.provider === 'acp') return [...levels, 'max']
+  if (native && config.provider === 'acp') return [...levels, 'max']
   if (routes(config).some((model) => /^(?:o[134]|gpt-5(?:\.1)?)(?:-|$)/i.test(model)))
     return ['low', 'medium', 'high']
   return levels
@@ -61,7 +62,11 @@ export function reasoningError(config: Configuration, agy: boolean): string | un
   const { thinking = 'default', effort = 'default' } = config
   if (!['default', 'on', 'off'].includes(thinking)) return 'Choose a valid thinking mode.'
   if (thinking === 'off' && effort !== 'default') return 'Reset effort before turning thinking off.'
-  if (agy && (thinking === 'off' || (thinking === 'on' && !variant(config.acpModelID).level)))
+  if (
+    native &&
+    agy &&
+    (thinking === 'off' || (thinking === 'on' && !variant(config.acpModelID).level))
+  )
     return 'Choose an agent model with a thinking level.'
   if (effort !== 'default' && !efforts(config, agy, []).includes(effort))
     return 'Choose a supported effort level for this model.'

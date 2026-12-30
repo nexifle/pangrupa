@@ -25,7 +25,7 @@ import { AlertDialog } from '@base-ui/react/alert-dialog'
 import { useSyncExternalStore } from 'react'
 import adapter from '../../examples/lens-adapter.pgs?raw'
 import tag from '../../examples/name-tag.pgs?raw'
-import { type Draft, type Model, type Status } from './runtime'
+import { native, type Draft, type Model, type Status } from './runtime'
 import { ComposerPicker } from './ComposerPicker'
 import { TurnActivity } from './TurnActivity'
 import { useConversation, moveComposer } from './conversation'
@@ -205,6 +205,7 @@ function useCatchlight() {
   return main
 }
 
+const activeOverlay = ':is(.glass-popup, .sheet):not([inert], [data-ending-style], [data-closed])'
 export function Workspace({ projectId, children }: { projectId?: string; children?: ReactNode }) {
   useInputMode()
   const main = useCatchlight()
@@ -218,11 +219,16 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   })
   const id = projectId ?? 'new'
   const patch = useSelector(edits, (state) => state[id])
-  const { dark, parts, chat, pinned, temporary } = useSelector(panels)
+  const { dark, parts: showParts, chat: showChat, pinned, temporary } = useSelector(panels)
   const [editor, setEditor] = useState(false)
   const wide = useSyncExternalStore(subscribe, () => wideScreen.matches)
   const split = useSyncExternalStore(subscribe, () => splitScreen.matches)
+  // Dismissing a drawer should not discard the desktop panel preferences.
+  const [mobile, setMobile] = useState<'parts' | 'chat' | null>('parts')
+  const parts = split ? showParts : mobile === 'parts'
+  const chat = split ? showChat : mobile !== null
   const inspector = wide ? pinned : temporary
+  const drawer = split ? null : inspector ? 'inspector' : mobile
   const handoff = useRef('')
   // Record focus before the media query removes either pane's controls.
   useLayoutEffect(
@@ -249,22 +255,32 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   )
   function changePane(update: Parameters<typeof panel>[0], destination: string) {
     const active = document.activeElement
-    if (active?.matches('[data-pane-toggle]') || active?.closest('.inspector'))
+    if (!split || active?.matches('[data-pane-toggle]') || active?.closest('.inspector'))
       handoff.current = destination
     panel(update)
   }
+  function changeSidebar(next: typeof mobile) {
+    handoff.current = mobile === 'chat' ? 'toggle-chat' : 'show-parts'
+    setMobile(next)
+  }
   useLayoutEffect(() => {
-    if (!handoff.current) return
-    const target = document.getElementById(handoff.current)
+    const pending = handoff.current
     handoff.current = ''
-    if (document.activeElement === document.body || document.activeElement?.closest('[inert]'))
-      target?.focus({ preventScroll: true })
+    const active = document.activeElement
+    if (!active?.closest('[inert]') && !(pending && active === document.body)) return
+    if (document.querySelector(activeOverlay)) return
+    const target = drawer
+      ? main.current?.querySelector<HTMLElement>('.pane:not([inert]) [data-pane-toggle]')
+      : document.getElementById(pending)
+    target?.focus({ preventScroll: true })
   })
-  const toggle = () =>
+  const toggle = () => {
+    if (!split) setMobile(null)
     changePane(
       wide ? { pinned: !pinned } : { temporary: !temporary },
       inspector ? 'show-inspector' : 'hide-inspector',
     )
+  }
   const [filter, setFilter] = useState('')
   const conversation = useConversation(projectId)
   const sidebar = parts || chat
@@ -274,24 +290,39 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
     if (inPixels > 0) main.current?.style.setProperty(`--${id}-width`, `${inPixels}px`)
   }
   function newPart() {
-    panel({ chat: true, temporary: false, selected: '' })
+    if (!split && !mobile) setMobile('chat')
+    panel({ ...(split && { chat: true }), temporary: false, selected: '' })
     const focus = () => requestAnimationFrame(() => document.getElementById('composer')?.focus())
     if (projectId) void navigate({ to: '/' }).then(focus)
     else focus()
   }
   useEffect(() => {
-    if (wide || !temporary || editor) return
+    if (wide || (!temporary && !drawer) || editor) return
+    // Remember who owned Escape before Base UI can close or unmount a portal.
+    let overlayOwnsEscape = false
+    function capture(event: KeyboardEvent) {
+      if (event.key === 'Escape') overlayOwnsEscape = !!document.querySelector(activeOverlay)
+    }
     function escape(event: KeyboardEvent) {
       if (
         event.key === 'Escape' &&
+        !event.isComposing &&
+        !event.repeat &&
         !event.defaultPrevented &&
-        !document.querySelector('.glass-popup, .sheet')
-      )
-        changePane({ temporary: false }, 'show-inspector')
+        !overlayOwnsEscape
+      ) {
+        if (!split && temporary) setMobile(null)
+        if (temporary) changePane({ temporary: false }, 'show-inspector')
+        else changeSidebar(null)
+      }
     }
+    window.addEventListener('keydown', capture, true)
     window.addEventListener('keydown', escape)
-    return () => window.removeEventListener('keydown', escape)
-  }, [wide, temporary, editor])
+    return () => {
+      window.removeEventListener('keydown', capture, true)
+      window.removeEventListener('keydown', escape)
+    }
+  }, [wide, split, temporary, drawer, editor, mobile])
   const { data: provider } = useQuery({
     queryKey: ['provider'],
     queryFn: () => runtime.settings.read(),
@@ -471,7 +502,9 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           aria-label="Show parts"
           id="show-parts"
           data-pane-toggle
-          onClick={() => changePane({ parts: true }, 'hide-parts')}
+          onClick={() =>
+            split ? changePane({ parts: true }, 'hide-parts') : changeSidebar('parts')
+          }
         >
           <Icon icon={SidebarLeftIcon} size={17} />
         </button>
@@ -513,7 +546,11 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           title="Toggle conversation"
           aria-label="Toggle conversation"
           aria-pressed={chat && (wide || !inspector)}
-          onClick={() => panel({ chat: (!wide && inspector) || !chat, temporary: false })}
+          onClick={() =>
+            split
+              ? panel({ chat: (!wide && inspector) || !chat, temporary: false })
+              : changeSidebar('chat')
+          }
         >
           <Icon icon={Chat01Icon} size={18} />
         </button>
@@ -548,16 +585,8 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           <Pane
             open={(wide || !inspector) && sidebar}
             replacing={!wide && inspector}
-            className="pane flex h-full max-split:w-sidebar max-split:left-0 shrink-0 flex-col max-split:absolute max-split:inset-y-0 max-split:z-20 max-split:max-w-full"
+            className="pane flex h-full max-split:w-sidebar max-split:left-0 shrink-0 flex-col max-split:absolute max-split:inset-y-0 max-split:z-20"
           >
-            <button
-              className="tool absolute top-16 right-3 z-10 bg-sidebar split:hidden"
-              aria-label="Close sidebar"
-              data-pane-toggle
-              onClick={() => changePane({ parts: false, chat: false }, 'show-parts')}
-            >
-              <Icon icon={MultiplicationSignIcon} size={16} />
-            </button>
             {parts && (
               <Parts
                 onNewPart={newPart}
@@ -566,7 +595,10 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
                     ? model?.modelId
                     : undefined
                 }
-                hide={() => changePane({ parts: false }, 'show-parts')}
+                drawer={!split}
+                hide={() =>
+                  split ? changePane({ parts: false }, 'show-parts') : changeSidebar(null)
+                }
                 filter={filter}
                 setFilter={setFilter}
                 chat={chat}
@@ -577,6 +609,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
             )}
             {chat && (
               <Chat
+                closeDrawer={drawer === 'chat' ? () => changeSidebar(null) : undefined}
                 conversation={conversation}
                 unsaved={!!projectId && !!patch}
                 projectId={projectId}
@@ -585,7 +618,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
                 loadExample={loadExample}
                 maxSTL={Math.min(provider?.limits?.maxSTLMB ?? 20, 20)}
                 provider={provider}
-                hasKey={provider?.hasKey || provider?.provider === 'acp'}
+                hasKey={provider?.hasKey || (native && provider?.provider === 'acp')}
                 changed={Boolean(patch || model || original)}
                 saving={saving}
               />
@@ -603,6 +636,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
         )}
         <ModelPanel
           split={split}
+          obscured={!!drawer}
           cancelBuild={canStop ? cancelBuild : undefined}
           trackWidth={trackWidth}
           header={header}
@@ -619,10 +653,19 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           status={error ? 'Error' : status}
         />
       </ResizablePanelGroup>
+      {!split && (
+        <div
+          aria-hidden="true"
+          className="drawer-backdrop absolute inset-0 z-15 bg-overlay"
+          data-open={drawer || undefined}
+          onClick={inspector ? toggle : () => changeSidebar(null)}
+        />
+      )}
       {error && !editor && (
         <div
           role="alert"
-          className="absolute bottom-16 left-1/2 z-30 max-w-sm -translate-x-1/2 rounded-xl glass-menu p-3 text-ui text-danger"
+          inert={!!drawer}
+          className="absolute bottom-16 left-1/2 z-30 max-split:z-10 max-w-sm -translate-x-1/2 rounded-xl glass-menu p-3 text-ui text-danger"
         >
           {error}{' '}
           {patch && (
@@ -756,6 +799,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   )
 }
 function Chat({
+  closeDrawer,
   conversation,
   unsaved,
   projectId,
@@ -768,6 +812,7 @@ function Chat({
   changed,
   saving,
 }: {
+  closeDrawer?: () => void
   conversation: ReturnType<typeof useConversation>
   unsaved: boolean
   projectId?: string
@@ -783,6 +828,7 @@ function Chat({
   const { messages, references, prompt, setPrompt, job, files, setFiles, running, pending } =
     conversation
   const selecting = useIsMutating({ mutationKey: ['select-model'] }) > 0
+  const suggestPrompts = conversation.available && (native || hasKey)
   const showStop = running && (!prompt.trim() || files.length > 0)
   const stopping = conversation.stopping || pending
   const enabled =
@@ -819,6 +865,10 @@ function Chat({
     setDragging(false)
     if (!conversation.available || pending || running || !incoming.length) return
     try {
+      if (!native && Array.from(incoming).some((file) => /\.stl$/i.test(file.name)))
+        throw new Error(
+          'Use Pangrupa Local to attach an STL file. Web accepts PNG, JPEG and WebP images.',
+        )
       conversation.appendFiles(incoming, maxSTL)
       setFileError('')
     } catch (error) {
@@ -866,7 +916,9 @@ function Chat({
         addFiles(e.dataTransfer.files)
       }}
     >
-      <header className="flex items-center justify-between px-1 py-3">
+      <header
+        className={`flex items-center justify-between px-1 py-3 ${closeDrawer ? 'gap-2' : ''}`}
+      >
         <h2 className="font-bold">Conversation</h2>
         <span className="text-xs text-muted-foreground">
           {turns
@@ -875,6 +927,17 @@ function Chat({
               ? 'First turn'
               : 'No turns yet'}
         </span>
+        {closeDrawer && (
+          <button
+            id="close-chat"
+            className="tool"
+            aria-label="Close sidebar"
+            data-pane-toggle
+            onClick={closeDrawer}
+          >
+            <Icon icon={SidebarLeftIcon} size={18} />
+          </button>
+        )}
       </header>
       {hasHistory ? (
         <ScrollArea
@@ -942,7 +1005,7 @@ function Chat({
           ) : (
             <>
               <h3 className="mb-3 text-caption font-semibold text-muted-foreground uppercase">
-                {conversation.available ? 'Try a suggestion' : 'Example scripts'}
+                {suggestPrompts ? 'Try a suggestion' : 'Example scripts'}
               </h3>
               {examples.map(([title]) => (
                 <button
@@ -950,7 +1013,7 @@ function Chat({
                   className="mb-2.5 flex min-h-11 w-full items-center gap-2 rounded-lg border border-border bg-card px-2.5 text-left font-medium hover:bg-selection"
                   disabled={saving}
                   onClick={() => {
-                    if (!conversation.available) return loadExample(title)
+                    if (!suggestPrompts) return loadExample(title)
                     setPrompt(title)
                     message.current?.focus()
                   }}
@@ -961,7 +1024,7 @@ function Chat({
                 </button>
               ))}
               <p className="text-xs text-muted-foreground">
-                {conversation.available
+                {suggestPrompts
                   ? 'Tip: include dimensions in mm for precise builds.'
                   : 'Open an example to edit and build it in this browser.'}
               </p>
@@ -988,7 +1051,7 @@ function Chat({
           className="flex items-center gap-1 rounded-lg p-2 text-muted-foreground hover:text-foreground"
         >
           <Icon icon={Settings01Icon} size={15} />
-          Set up API key
+          {native || !hasHistory ? 'Set up API key' : 'Choose an API provider to chat'}
           <Icon icon={ArrowRight01Icon} className="chevron" />
         </Link>
       )}
@@ -1092,7 +1155,11 @@ function Chat({
                 multiple
                 hidden
                 ref={picker}
-                accept="image/jpeg,image/png,image/webp,.stl"
+                accept={
+                  native
+                    ? 'image/jpeg,image/png,image/webp,.stl'
+                    : 'image/jpeg,image/png,image/webp'
+                }
                 aria-label="Attachments"
                 onChange={(event) => {
                   if (event.target.files) addFiles(event.target.files)
@@ -1102,8 +1169,8 @@ function Chat({
               <button
                 type="button"
                 className="tool"
-                aria-label="Attach images or STL"
-                title="Attach images or STL"
+                aria-label={native ? 'Attach images or STL' : 'Attach images'}
+                title={native ? 'Attach images or STL' : 'Attach images'}
                 disabled={pending || running}
                 onClick={() => picker.current?.click()}
               >

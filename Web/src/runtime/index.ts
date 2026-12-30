@@ -126,6 +126,24 @@ export interface Reasoning {
   effort: 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 }
 export const defaultReasoning: Reasoning = { thinking: 'default', effort: 'default' }
+export const limitRows: [keyof Limits, string, number, number][] = [
+  ['maxTokens', 'Max tokens', 256, 65536],
+  ['timeoutSeconds', 'AI timeout (s)', 1, 1800],
+  ['repairMaxRounds', 'Repair rounds', 0, 6],
+  ['turnBudgetSeconds', 'Turn budget (s)', 1, 3600],
+  ['maxSTLMB', 'STL limit (MiB)', 1, 200],
+]
+export function validLimits(limits: Limits) {
+  return limitRows.every(([key, , min, max]) => {
+    const value = limits[key]
+    return (
+      Number.isFinite(value) &&
+      value >= min &&
+      value <= max &&
+      ((key !== 'maxTokens' && key !== 'repairMaxRounds') || Number.isInteger(value))
+    )
+  })
+}
 export interface Configuration extends Partial<Reasoning> {
   provider: Provider | 'acp'
   acpAgentID?: string
@@ -152,6 +170,8 @@ export function defaults(provider: Provider): Configuration {
 }
 export interface Status extends Configuration {
   hasKey: boolean
+  /** Browser provider configurations only; never includes keys. */
+  drafts?: Configuration[]
   configPath?: string
   dataPath?: string
   /** Opaque session scope; independent of model choice, effort and write revision. */
@@ -173,6 +193,13 @@ export type ModelSelection = Partial<
 export interface SettingsService {
   read(): Promise<Status>
   save(config: Configuration, apiKey?: string, password?: string): Promise<void>
+  /** Browser: replace all providers. Omit password to retain encryption; null explicitly disables it. */
+  saveAll?(
+    active: Configuration,
+    entries: { config: Configuration; key?: string }[],
+    password?: string | null,
+    signal?: AbortSignal,
+  ): Promise<void>
   select(status: Status, patch: ModelSelection): Promise<Status>
   migrate?(): Promise<void>
 }
@@ -180,10 +207,9 @@ export interface CredentialService {
   session: string
   vault?: {
     state(): 'unavailable' | 'empty' | 'locked' | 'unlocked'
-    remembered(): Configuration['provider'] | undefined
     onStorageChange(listener: () => void): () => void
-    unlock(password: string): Promise<void>
-    remove(): void
+    unlock(password: string, signal?: AbortSignal): Promise<void>
+    remove(revision?: string, signal?: AbortSignal): Promise<void>
   }
 }
 export interface ModelOption {
@@ -212,8 +238,11 @@ export interface Runtime {
   credentials: CredentialService
   ai: AIService
 }
+// Build-time boundary. Vitest exercises both runtimes in the same module graph.
+export const native = import.meta.env.MODE === 'native' || import.meta.env.MODE === 'test'
 export function endpointValid(value: string) {
   try {
+    if (!/^https?:\/\/[^/]/i.test(value) || /[?#@\\\s\p{Cc}]/u.test(value)) return false
     const url = new URL(value)
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
     return (

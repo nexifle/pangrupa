@@ -4,7 +4,10 @@ import { catalogKey, catalogTTL, modelGroups, modelQuery } from './runtime/catal
 import { Switch } from '@base-ui/react/switch'
 import { Dialog } from '@base-ui/react/dialog'
 import { Select } from './components/ui/select'
+import { ConfirmAction } from './components/ui/confirm-action'
+import { ScrollArea } from './components/ui/scroll-area'
 import { panels } from './state'
+import { LicenseDialog } from './LicenseDialog'
 import { ModelPicker } from './ModelPicker'
 import { Thinking } from './Thinking'
 import { normalizeReasoning, reasoningError } from './runtime/reasoning'
@@ -19,13 +22,18 @@ import {
   SquareLock02Icon,
   Chat01Icon,
   EyeIcon,
+  Delete02Icon,
+  Key01Icon,
+  RefreshCcwIcon,
 } from '@hugeicons/core-free-icons'
 import {
   providers,
+  native,
   defaults,
   defaultLimits,
-  type Limits,
+  limitRows,
   type ModelOption,
+  type Configuration,
   type ModelSelection,
   defaultReasoning,
   type VisionCheck,
@@ -36,6 +44,25 @@ import {
   type Status,
 } from './runtime'
 
+interface ProviderDraft {
+  config: Configuration
+  vision: boolean
+  remove?: boolean
+  typed?: boolean
+  models?: ModelOption[]
+}
+
+function savedDrafts(initial: Status, active = initial.provider) {
+  const drafts = new Map<Configuration['provider'], ProviderDraft>()
+  for (const config of initial.drafts ?? []) {
+    if (config.provider !== active)
+      drafts.set(config.provider, {
+        config: { ...config, ...normalizeReasoning(config) },
+        vision: !!config.visionModel,
+      })
+  }
+  return drafts
+}
 export function Settings({ open, projectId }: { open: boolean; projectId?: string }) {
   const { runtime, queryClient } = useRouteContext({ from: '__root__' })
   const navigate = useNavigate()
@@ -94,6 +121,12 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
   }, [open, runtime, version])
 
   useLayoutEffect(() => {
+    // A successful unlock or deletion replaces the focused form, including its trigger.
+    if (open && loaded && document.activeElement === document.body)
+      popup.current?.focus({ preventScroll: true })
+  }, [open, loaded])
+
+  useLayoutEffect(() => {
     if (open || !wasOpen.current) return
     wasOpen.current = false
     const focused = document.activeElement
@@ -139,25 +172,26 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
       <Dialog.Portal className={dark ? 'dark' : ''}>
         <Dialog.Backdrop
           data-instant={skipMotion}
-          className="sheet-backdrop fixed inset-0 z-40 bg-overlay"
+          className="sheet-backdrop settings-backdrop fixed inset-0 z-40 bg-overlay"
         />
         <Dialog.Popup
           ref={popup}
           inert={!open}
           data-instant={skipMotion}
           finalFocus={false}
-          className="sheet h-fit"
+          className="sheet flex h-fit flex-col overflow-clip"
         >
-          <header className="flex items-center gap-3 border-b border-line px-5 py-4">
+          <header className="flex shrink-0 items-center gap-3 border-b border-line px-5 py-4">
             <Icon icon={Settings01Icon} size={19} />
             <Dialog.Title className="grow text-heading font-bold">Settings</Dialog.Title>
-            {data && runtime.credentials.vault?.state() !== 'locked' && (
+            {native && data && (
               <span className="hidden max-w-80 truncate text-muted-foreground sm:block">
                 {data.provider === 'acp'
                   ? data.profiles?.find((p) => p.id === data.acpAgentID)?.name
-                  : `${providers[data.provider].name} · ${data.model}`}
+                  : `${providers[data.provider as Provider].name} · ${data.model}`}
               </span>
             )}
+            <LicenseDialog />
             <button aria-label="Close settings" onClick={close} className="tool">
               <Icon icon={MultiplicationSignIcon} size={16} />
             </button>
@@ -169,6 +203,7 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
           ) : data ? (
             <ProviderForm
               initial={data}
+              session={loaded.signal}
               queryClient={queryClient}
               runtime={runtime}
               close={close}
@@ -207,6 +242,7 @@ export function ProviderForm({
   runtime,
   queryClient,
   initial,
+  session,
   close,
   onSaved = close,
   refresh,
@@ -215,6 +251,7 @@ export function ProviderForm({
   runtime: Runtime
   queryClient?: QueryClient
   initial: Status
+  session?: AbortSignal
   close: () => void
   onSaved?: () => void
   refresh: () => void
@@ -223,7 +260,21 @@ export function ProviderForm({
   const vault = runtime.credentials.vault
   const status = vault?.state()
   const locked = status === 'locked'
-  const [encrypt, setEncrypt] = useState(vault?.remembered() === initial.provider)
+  const [encrypt, setEncrypt] = useState(status === 'unlocked')
+  // Only inactive tabs live here. Never put their keys in React state, form values or queries.
+  const [drafts, setDrafts] = useState(() => savedDrafts(initial))
+  const keys = useRef(new Map<Configuration['provider'], string>())
+  useLayoutEffect(() => {
+    const pending = keys.current
+    const purge = () => pending.clear()
+    window.addEventListener('pagehide', purge)
+    session?.addEventListener('abort', purge)
+    return () => {
+      window.removeEventListener('pagehide', purge)
+      session?.removeEventListener('abort', purge)
+      purge()
+    }
+  }, [session])
   const [remove, setRemove] = useState(false)
   const [vision, setVision] = useState(Boolean(initial.visionModel))
   const [busy, setBusy] = useState(false)
@@ -233,10 +284,12 @@ export function ProviderForm({
   const discovery = useRef<AbortController | null>(null)
   const [fetching, setFetching] = useState(false)
   useLayoutEffect(() => () => discovery.current?.abort(), [])
-  const profiles = initial.profiles ?? []
-  const [agent, setAgent] = useState(initial.acpAgentID || profiles[0]?.id)
-  const profile = profiles.find((p) => p.id === agent)
-  const [agentModel, setAgentModel] = useState(initial.acpModelID ?? profile?.model ?? '')
+  const profiles = native ? (initial.profiles ?? []) : []
+  const [agent, setAgent] = useState(native ? initial.acpAgentID || profiles[0]?.id : undefined)
+  const profile = native ? profiles.find((p) => p.id === agent) : undefined
+  const [agentModel, setAgentModel] = useState(
+    native ? (initial.acpModelID ?? profile?.model ?? '') : '',
+  )
   const localKeys = Boolean(runtime.settings.migrate)
   const [message, setMessage] = useState('')
   const [failure, setFailure] = useState(false)
@@ -255,7 +308,7 @@ export function ProviderForm({
     validators: {
       onSubmit: ({ value }) =>
         (
-          value.provider === 'acp'
+          native && value.provider === 'acp'
             ? profiles.some((p) => p.id === agent)
             : endpointValid(value.baseURL) &&
               value.model.trim() &&
@@ -269,25 +322,84 @@ export function ProviderForm({
       if (problem) throw new Error(problem)
       discovery.current?.abort()
       setFetching(false)
-      await runtime.settings.save(
-        configuration(),
-        secret(),
-        encrypt ? password.current?.value : undefined,
-      )
+      const active = configuration()
+      if (runtime.settings.saveAll && !localKeys) {
+        const entries: { config: Configuration; key?: string }[] = [
+          { config: active, key: secret() },
+        ]
+        for (const [provider, draft] of drafts) {
+          const config = { ...draft.config, limits: active.limits, useGPU: active.useGPU }
+          const invalid =
+            !endpointValid(config.baseURL) ||
+            !config.model.trim() ||
+            (draft.vision && !config.visionModel.trim())
+          const error = invalid
+            ? 'Check the API URL and model names.'
+            : reasoningError(config, false)
+          if (error) {
+            selectProvider(provider as Provider)
+            throw new Error(`${providers[provider as Provider].name}: ${error}`)
+          }
+          entries.push({
+            config,
+            key:
+              keys.current.get(provider) ?? (keyAvailable(provider as Provider) ? undefined : ''),
+          })
+        }
+        const passphrase =
+          status === 'unlocked'
+            ? encrypt
+              ? undefined
+              : null
+            : encrypt
+              ? password.current?.value
+              : undefined
+        if (encrypt && status !== 'unlocked' && !passphrase)
+          throw new Error('Enter an encryption password.')
+        await runtime.settings.saveAll(active, entries, passphrase, session)
+        if (session?.aborted) return
+      } else {
+        const key = secret()
+        if (localKeys && apiKey.current) {
+          apiKey.current.value = ''
+          setTypedKey(false)
+        }
+        await runtime.settings.save(active, key, undefined)
+      }
       onSaved()
     },
   })
   const value = useSelector(form.store, (s) => s.values)
-  const changed = !sameDestination(initial, value)
-  const acp = value.provider === 'acp'
+  const previous = initial.drafts?.find((item) => item.provider === value.provider) ?? initial
+  const hasKey =
+    value.provider === initial.provider
+      ? initial.hasKey
+      : !localKeys &&
+        !!initial.httpProviders?.some((item) => item.provider === value.provider && item.hasKey)
+  const changed = !sameDestination(previous, value)
+  function keyAvailable(provider: Provider) {
+    if (value.provider === provider) return typedKey || retained
+    const draft = drafts.get(provider)
+    if (draft?.typed) return true
+    return (
+      !draft?.remove &&
+      initial.httpProviders?.some(
+        (item) =>
+          item.provider === provider &&
+          item.hasKey &&
+          (!draft || sameDestination(item, draft.config)),
+      )
+    )
+  }
+  const acp = native && value.provider === 'acp'
   function updateReasoning(patch: ModelSelection) {
     setMessage('')
     if (patch.thinking !== undefined) form.setFieldValue('thinking', patch.thinking)
     if (patch.effort !== undefined) form.setFieldValue('effort', patch.effort)
-    if (patch.acpModelID !== undefined) setAgentModel(patch.acpModelID)
+    if (native && patch.acpModelID !== undefined) setAgentModel(patch.acpModelID)
   }
   function configuration() {
-    if (acp)
+    if (native && acp)
       return {
         ...value,
         acpAgentID: agent,
@@ -305,12 +417,13 @@ export function ProviderForm({
       limits,
       thinking,
       effort,
+      ...(value.useGPU ? {} : { useGPU: false }),
       revision: initial.revision,
     }
   }
-  const retained = initial.hasKey && !remove && !changed
+  const retained = hasKey && !remove && !changed
   const saved = modelGroups(initial).find((group) =>
-    acp
+    native && acp
       ? group.provider === 'acp' && group.acpAgentID === agent && profile?.agy
       : retained && !typedKey && sameDestination(group, value),
   )
@@ -323,8 +436,6 @@ export function ProviderForm({
   function secret() {
     if (acp) return undefined
     const key = apiKey.current?.value.trim()
-    // A one-shot input, never part of form state, a query key or mutation variables.
-    if (localKeys && apiKey.current) apiKey.current.value = ''
     return key || (retained ? undefined : '')
   }
   function discardModels() {
@@ -339,6 +450,54 @@ export function ProviderForm({
     setTypedKey(false)
     setRemove(false)
     discardModels()
+  }
+  // Restore only after the destination's input has mounted (ACP has no API key).
+  useLayoutEffect(() => {
+    const key = keys.current.get(value.provider)
+    if (key && apiKey.current) apiKey.current.value = key
+    keys.current.delete(value.provider)
+  }, [value.provider])
+  function selectProvider(provider: Configuration['provider']) {
+    if (provider === value.provider) return
+    const next = drafts.get(provider)
+    const inactive = new Map(drafts)
+    if (!acp) {
+      inactive.set(value.provider, {
+        config: configuration(),
+        vision,
+        remove,
+        typed: typedKey,
+        models: draftModels,
+      })
+      const key = apiKey.current?.value.trim()
+      if (key) keys.current.set(value.provider, key)
+      else keys.current.delete(value.provider)
+    }
+    inactive.delete(provider)
+    setDrafts(inactive)
+    clear()
+    if (native && provider === 'acp') {
+      updateReasoning(defaultReasoning)
+      form.setFieldValue('provider', 'acp')
+      form.setFieldValue('baseURL', '')
+      form.setFieldValue('model', '')
+      form.setFieldValue('visionModel', '')
+      setVision(false)
+      return
+    }
+    const config = next?.config ?? defaults(provider as Provider)
+    form.setFieldValue('provider', provider)
+    form.setFieldValue('baseURL', config.baseURL)
+    form.setFieldValue('model', config.model)
+    form.setFieldValue('visionModel', config.visionModel)
+    updateReasoning({
+      thinking: config.thinking ?? 'default',
+      effort: config.effort ?? 'default',
+    })
+    setVision(next?.vision ?? false)
+    setRemove(!!next?.remove)
+    setModels(next?.models)
+    setTypedKey(keys.current.has(provider))
   }
   async function run(task: () => Promise<void>) {
     setBusy(true)
@@ -379,7 +538,7 @@ export function ProviderForm({
       setModels(options)
       if (!options.length)
         setMessage(
-          acp
+          native && acp
             ? 'No models returned. You can use the agent default.'
             : 'No models returned. Enter a model ID manually.',
         )
@@ -411,26 +570,14 @@ export function ProviderForm({
   }
   function modelInput(field: 'model' | 'visionModel') {
     const label = field === 'model' ? 'Model' : 'Vision model'
-    const update = (id: string) => changeModel(field, id)
     return (
-      <div className="relative">
-        <input
-          required
-          aria-label={label}
-          placeholder={field === 'model' ? 'Enter model ID' : 'Vision model'}
-          className={`field ${models.length ? 'pr-10' : ''}`}
-          value={value[field]}
-          onChange={(e) => update(e.target.value)}
-        />
-        {!!models.length && (
-          <ModelPicker
-            models={models}
-            value={value[field]}
-            onChange={update}
-            label={`Choose ${label.toLowerCase()}`}
-          />
-        )}
-      </div>
+      <ModelPicker
+        models={models}
+        value={value[field]}
+        onChange={(id) => changeModel(field, id)}
+        label={label}
+        placeholder={field === 'model' ? 'Enter model ID' : 'Vision model'}
+      />
     )
   }
   function test(check?: VisionCheck) {
@@ -443,34 +590,49 @@ export function ProviderForm({
     )
       return
     void run(async () => {
-      const reenter =
-        apiKey.current?.value.trim() && localKeys ? ' Re-enter the key to save it.' : ''
       const config = configuration()
       if (check) {
         const result = await runtime.ai.vision(config, check, secret())
-        const label = acp ? 'Agent' : check.kind === 'probe' ? 'Image test' : 'Metadata'
+        const label = native && acp ? 'Agent' : check.kind === 'probe' ? 'Image test' : 'Metadata'
         const outcome =
           result === 'supported'
             ? 'Image input supported.'
             : result === 'unsupported'
               ? 'Image input not supported.'
               : 'Image support unknown.'
-        setMessage(`${label}: ${outcome}${reenter}`)
+        setMessage(`${label}: ${outcome}`)
       } else {
         const result = await runtime.ai.test(config, secret())
         if (!acp) setModels([...new Set(result?.models ?? [])].map((id) => ({ id, name: id })))
         const handshake = acp && result?.vision === 'supported' ? ' Image input supported.' : ''
-        setMessage(`Connected to provider.${handshake}${reenter}`)
+        setMessage(`Connected to provider.${handshake}`)
       }
     })
   }
   function reset() {
     clear()
+    if (password.current) password.current.value = ''
+    keys.current.clear()
+    setDrafts(savedDrafts(initial, 'openai'))
+    setEncrypt(status === 'unlocked')
+    setRemember(initial.storage === 'secure')
     setVision(false)
     form.reset(
       { ...defaults('openai'), ...defaultReasoning, limits: defaultLimits, useGPU: true },
       { keepDefaultValues: true },
     )
+  }
+  function removeKeys() {
+    if (!vault || session?.aborted) return
+    void run(async () => {
+      await vault.remove(initial.revision, session)
+      if (session?.aborted) return
+      clear()
+      keys.current.clear()
+      if (password.current) password.current.value = ''
+      queryClient?.removeQueries({ queryKey: catalogKey })
+      refresh()
+    })
   }
   const notice = message && (
     <p className={`text-sm ${failure ? 'text-danger' : ''}`} role={failure ? 'alert' : 'status'}>
@@ -480,47 +642,61 @@ export function ProviderForm({
   if (locked)
     return (
       <form
-        className="grid gap-4 p-5"
+        className="flex min-h-0 flex-col"
         onSubmit={(e) => {
           e.preventDefault()
+          if (busy) return
           void run(async () => {
-            await vault!.unlock(password.current!.value)
+            const input = password.current!
+            const unlocking = vault!.unlock(input.value, session)
+            input.value = ''
+            await unlocking
             refresh()
           })
         }}
       >
-        <label className="font-semibold">
-          <Icon icon={SquareLock02Icon} size={15} className="mr-2 inline" aria-hidden />
-          Encrypted settings password
-          <input
-            ref={password}
-            type="password"
-            autoComplete="off"
-            className="field mt-2"
-            required
-          />
-        </label>
-        {notice}
-        <div className="flex items-center justify-end gap-4">
-          <button
-            className="text-action"
+        <ScrollArea
+          className="flex min-h-0 flex-col"
+          viewportClassName="min-h-0"
+          contentClassName="grid gap-4 p-5"
+          insetRail
+          aria-label="Settings content"
+          role="region"
+        >
+          <label className="font-semibold">
+            <Icon icon={SquareLock02Icon} size={15} className="mr-2 inline" aria-hidden />
+            Encrypted settings password
+            <input
+              ref={password}
+              type="password"
+              autoComplete="off"
+              className="field mt-2"
+              required
+            />
+          </label>
+          <p className="-mt-2 text-ui text-muted-foreground">
+            Unlock for this tab only. Malicious scripts on this site could read your key while it’s
+            unlocked.
+          </p>
+          {notice}
+        </ScrollArea>
+        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-line px-4 py-3 sm:px-5">
+          <ConfirmAction
+            label="Delete saved settings"
+            confirm="Delete"
+            destructive
             disabled={busy}
-            type="button"
-            onClick={() => {
-              if (confirm('Delete the encrypted settings and API key?'))
-                void run(async () => {
-                  vault!.remove()
-                  queryClient?.removeQueries({ queryKey: catalogKey })
-                  refresh()
-                })
-            }}
+            icon={Delete02Icon}
+            className="mr-auto"
+            onConfirm={removeKeys}
           >
-            Delete saved settings
-          </button>
+            This permanently deletes all encrypted provider settings and API keys from this browser.
+            Your projects won’t change.
+          </ConfirmAction>
           <button disabled={busy} className="primary">
-            Unlock
+            {busy ? 'Unlocking' : 'Unlock'}
           </button>
-        </div>
+        </footer>
       </form>
     )
   const canRemember = localKeys
@@ -531,13 +707,13 @@ export function ProviderForm({
     ? localKeys
       ? 'Remember key securely'
       : 'Remember with password'
-    : acp
+    : native && acp
       ? 'Managed by agent'
       : environment
         ? 'Environment key'
         : 'Session only'
   function storageHint() {
-    if (acp) return 'The selected profile handles authentication.'
+    if (native && acp) return 'The selected profile handles authentication.'
     if (environment) return 'The server uses its environment key unless you supply a replacement.'
     if (localKeys) {
       if (remember) return 'The system key store keeps your key on this computer.'
@@ -546,21 +722,21 @@ export function ProviderForm({
       return 'The key clears when the server stops.'
     }
     if (status === 'unavailable')
-      return 'Encryption is unavailable. Reloading this tab clears the key.'
-    const remembered = vault?.remembered()
+      return 'Encryption is unavailable. Reloading this tab clears all keys.'
     if (encrypt) {
       const action =
-        remembered && value.provider !== remembered
-          ? 'Replaces the encrypted provider in this browser.'
-          : 'Encrypts this provider in this browser.'
-      return `${action} Site scripts can read the key while unlocked.`
+        status === 'unlocked'
+          ? 'All providers use the same password.'
+          : 'One password protects all providers in this browser.'
+      return `${action} Malicious scripts on this site could read unlocked keys.`
     }
-    if (remembered === value.provider)
-      return 'Saving removes the encrypted copy. Reloading this tab clears the key.'
-    return 'Reloading or closing this tab clears the key.'
+    if (status === 'unlocked')
+      return 'Saving removes the encrypted copy for all providers. Keys stay in this tab only.'
+    return 'Save applies to all providers. Reloading or closing this tab clears all keys.'
   }
   return (
     <form
+      className="flex min-h-0 flex-col"
       autoComplete="off"
       onSubmit={(e) => {
         e.preventDefault()
@@ -571,373 +747,403 @@ export function ProviderForm({
         })
       }}
     >
-      <fieldset disabled={busy} className="grid gap-5 px-5 py-3 sm:grid-cols-2 sm:min-h-155">
-        <div className="flex min-w-0 flex-col gap-2">
-          <h2 className="label">Provider</h2>
-          <div className="flex rounded-lg bg-track p-1">
-            {(Object.keys(providers) as Provider[]).map((p) => (
-              <button
-                key={p}
-                aria-pressed={value.provider === p}
-                type="button"
-                className="min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-accent aria-pressed:text-on-accent"
-                onClick={() => {
-                  if (p !== value.provider) {
-                    clear()
-                    updateReasoning(defaultReasoning)
-                    setEncrypt(vault?.remembered() === p)
-                    const next = defaults(p)
-                    form.setFieldValue('provider', p)
-                    form.setFieldValue('baseURL', next.baseURL)
-                    form.setFieldValue('model', next.model)
-                    form.setFieldValue('visionModel', '')
-                    setVision(false)
-                  }
-                }}
-              >
-                {providers[p].name}
-              </button>
-            ))}
-            {profiles.length > 0 && (
-              <button
-                type="button"
-                aria-pressed={acp}
-                className="min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-accent aria-pressed:text-on-accent"
-                onClick={() => {
-                  if (acp) return
-                  clear()
-                  updateReasoning(defaultReasoning)
-                  form.setFieldValue('provider', 'acp')
-                  form.setFieldValue('baseURL', '')
-                  form.setFieldValue('model', '')
-                  form.setFieldValue('visionModel', '')
-                  setVision(false)
-                }}
-              >
-                ACP
-              </button>
-            )}
-          </div>
-          {acp ? (
-            <div className="tile grid gap-3">
-              <Select
-                label="Agent profile"
-                items={profiles.map((profile) => ({ value: profile.id, label: profile.name }))}
-                value={profile?.id ?? null}
-                placeholder="Choose a configured profile"
-                disabled={busy || !profiles.length}
-                required
-                onChange={(id) => {
-                  discardModels()
-                  setAgent(id)
-                  updateReasoning(defaultReasoning)
-                  setAgentModel(profiles.find((p) => p.id === id)?.model ?? '')
-                }}
-              />
-              {profile?.agy && (
-                <div className="grid min-w-0 gap-1.5">
-                  <div className="flex justify-between font-semibold">
-                    <span>Agent model</span>
-                    {fetchButton}
-                  </div>
-                  {models.length ? (
-                    <ModelPicker
-                      models={models}
-                      value={agentModel}
-                      onChange={(id) => updateReasoning({ ...defaultReasoning, acpModelID: id })}
-                      label="Choose agent model"
-                      agent
-                    />
-                  ) : (
-                    <span className="wrap-anywhere">{agentModel || 'Agent default'}</span>
-                  )}
-                  {agentModel && (
-                    <button
-                      className="text-action justify-self-start font-semibold"
-                      type="button"
-                      onClick={() => updateReasoning({ ...defaultReasoning, acpModelID: '' })}
-                    >
-                      Use agent default
-                    </button>
-                  )}
-                </div>
-              )}
-              <p className="text-muted-foreground">
-                Only agents configured on this computer are available. Tool permissions are denied
-                by default.
+      <ScrollArea
+        className="flex min-h-0 flex-col"
+        viewportClassName="min-h-0"
+        insetRail
+        aria-label="Settings content"
+        role="region"
+      >
+        <fieldset disabled={busy} className="grid gap-5 px-5 py-3 sm:grid-cols-2 sm:min-h-155">
+          <div className="flex min-w-0 flex-col gap-2">
+            <h2 className="label">Provider</h2>
+            {vault && (
+              <p className="text-ui text-muted-foreground">
+                Web sends chat, scripts, text references and images directly to your API. Use
+                Pangrupa Local for agents or providers that block browsers.
               </p>
-            </div>
-          ) : (
-            <>
-              <div className="tile grid gap-2">
-                <form.Field name="baseURL">
-                  {(f) => (
-                    <label className="font-semibold">
-                      <Icon icon={Globe02Icon} size={15} className="mr-2 inline" />
-                      Endpoint URL
-                      <input
-                        type="url"
-                        required
-                        aria-invalid={invalidEndpoint || undefined}
-                        aria-describedby="endpoint-hint"
-                        className="field mt-1.5"
-                        value={f.state.value}
-                        onChange={(e) => {
-                          clear()
-                          f.handleChange(e.target.value)
-                        }}
-                      />
-                    </label>
-                  )}
-                </form.Field>
-                <p
-                  id="endpoint-hint"
-                  role={invalidEndpoint ? 'alert' : undefined}
-                  className={`-mt-1 text-ui ${invalidEndpoint ? 'text-danger' : 'text-muted-foreground'}`}
+            )}
+            <div className="flex rounded-lg bg-track p-1">
+              {(Object.keys(providers) as Provider[]).map((p) => (
+                <button
+                  key={p}
+                  aria-pressed={value.provider === p}
+                  aria-description={vault && keyAvailable(p) ? 'API key set' : undefined}
+                  type="button"
+                  className="relative min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-accent aria-pressed:text-on-accent"
+                  onClick={() => selectProvider(p)}
                 >
-                  {invalidEndpoint
-                    ? 'Enter an HTTPS or loopback URL without credentials, a query or a fragment.'
-                    : 'Use HTTPS or a loopback URL with API version.'}
+                  {providers[p].name}
+                  {vault && keyAvailable(p) && (
+                    <span
+                      aria-hidden
+                      className="absolute top-1 right-1 size-1 sm:top-1.5 sm:right-1.5 sm:size-1.5 rounded-full bg-current opacity-70"
+                    />
+                  )}
+                </button>
+              ))}
+              {native && profiles.length > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={acp}
+                  className="min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-accent aria-pressed:text-on-accent"
+                  onClick={() => selectProvider('acp')}
+                >
+                  ACP
+                </button>
+              )}
+            </div>
+            {native && acp ? (
+              <div className="tile grid gap-3">
+                <Select
+                  label="Agent profile"
+                  items={profiles.map((profile) => ({ value: profile.id, label: profile.name }))}
+                  value={profile?.id ?? null}
+                  placeholder="Choose a configured profile"
+                  disabled={busy || !profiles.length}
+                  required
+                  onChange={(id) => {
+                    discardModels()
+                    setAgent(id)
+                    updateReasoning(defaultReasoning)
+                    setAgentModel(profiles.find((p) => p.id === id)?.model ?? '')
+                  }}
+                />
+                {profile?.agy && (
+                  <div className="grid min-w-0 gap-1.5">
+                    <div className="flex justify-between font-semibold">
+                      <span>Agent model</span>
+                      {fetchButton}
+                    </div>
+                    {models.length ? (
+                      <ModelPicker
+                        models={models}
+                        value={agentModel}
+                        onChange={(id) => updateReasoning({ ...defaultReasoning, acpModelID: id })}
+                        label="Agent model"
+                        standalone
+                      />
+                    ) : (
+                      <span className="wrap-anywhere">{agentModel || 'Agent default'}</span>
+                    )}
+                    {agentModel && (
+                      <button
+                        className="text-action justify-self-start font-semibold"
+                        type="button"
+                        onClick={() => updateReasoning({ ...defaultReasoning, acpModelID: '' })}
+                      >
+                        Use agent default
+                      </button>
+                    )}
+                  </div>
+                )}
+                <p className="text-muted-foreground">
+                  Only agents configured on this computer are available. Tool permissions are denied
+                  by default.
                 </p>
-                <label className="font-semibold">
-                  <Icon icon={Shield01Icon} size={15} className="mr-2 inline" />
-                  API key
+              </div>
+            ) : (
+              <>
+                <div className="tile grid gap-2">
+                  <form.Field name="baseURL">
+                    {(f) => (
+                      <label className="font-semibold">
+                        <Icon icon={Globe02Icon} size={15} className="mr-2 inline" />
+                        Endpoint URL
+                        <input
+                          type="url"
+                          required
+                          aria-invalid={invalidEndpoint || undefined}
+                          aria-describedby="endpoint-hint"
+                          className="field mt-1.5"
+                          value={f.state.value}
+                          onChange={(e) => {
+                            clear()
+                            f.handleChange(e.target.value)
+                          }}
+                        />
+                      </label>
+                    )}
+                  </form.Field>
+                  <p
+                    id="endpoint-hint"
+                    role={invalidEndpoint ? 'alert' : undefined}
+                    className={`-mt-1 text-ui ${invalidEndpoint ? 'text-danger' : 'text-muted-foreground'}`}
+                  >
+                    {invalidEndpoint
+                      ? 'Enter an HTTPS or loopback URL without credentials, a query or a fragment.'
+                      : 'Use HTTPS or a loopback URL with API version.'}
+                  </p>
+                  <div className="flex items-center justify-between gap-2 font-semibold">
+                    <label htmlFor="settings-api-key">
+                      <Icon icon={Shield01Icon} size={15} className="mr-2 inline" />
+                      API key
+                    </label>
+                    {hasKey && !changed && (
+                      <button
+                        type="button"
+                        className="text-action font-semibold text-ink"
+                        onClick={() => {
+                          clear()
+                          setRemove(!remove)
+                        }}
+                      >
+                        {remove ? 'Undo' : 'Remove key'}
+                      </button>
+                    )}
+                  </div>
                   <input
+                    key={value.provider}
+                    id="settings-api-key"
                     ref={apiKey}
                     type="password"
                     autoComplete={localKeys ? 'off' : 'new-password'}
-                    placeholder={retained ? 'Enter a replacement key' : 'Enter API key'}
-                    className="field mt-1.5"
+                    placeholder={retained ? '••••••••••••' : 'Enter API key'}
+                    aria-describedby={hasKey && !typedKey ? 'key-status' : undefined}
+                    className="field"
                     onInput={(event) => {
                       setTypedKey(!!event.currentTarget.value.trim())
                       setRemove(false)
                       discardModels()
                     }}
                   />
-                </label>
-                <div className="-mt-1 flex justify-between gap-2 text-ui text-muted-foreground">
-                  <span>
-                    {retained
-                      ? 'Key set · value hidden'
-                      : initial.hasKey && initial.provider !== value.provider
-                        ? 'Previous provider stays available this session.'
-                        : initial.hasKey
-                          ? 'Existing key will be removed on save.'
-                          : 'No key saved'}
-                  </span>
-                  {initial.hasKey && !changed && (
-                    <button
-                      type="button"
-                      className="text-action font-semibold text-ink"
-                      onClick={() => {
-                        clear()
-                        setRemove(!remove)
+                  {hasKey && !typedKey && (
+                    <span
+                      id="key-status"
+                      className={retained ? 'sr-only' : '-mt-1 text-ui text-muted-foreground'}
+                    >
+                      {retained ? 'Saved key' : 'Existing key will be removed on save.'}
+                    </span>
+                  )}
+                  <div className="flex items-center justify-between gap-2 font-semibold">
+                    <span>
+                      <Icon icon={Chat01Icon} size={15} className="mr-2 inline" />
+                      Model
+                    </span>
+                    {fetchButton}
+                  </div>
+                  {modelInput('model')}
+                </div>
+                <div className="tile grid gap-3">
+                  <label className="flex items-center justify-between font-semibold">
+                    <span>
+                      <Icon icon={EyeIcon} size={15} className="mr-2 inline" />
+                      Separate vision model
+                    </span>
+                    <Switch.Root
+                      aria-label="Separate vision model"
+                      className="switch"
+                      checked={vision}
+                      disabled={busy}
+                      onCheckedChange={(checked) => {
+                        setVision(checked)
+                        setMessage('')
+                        if (!checked) changeModel('visionModel', '')
                       }}
                     >
-                      {remove ? 'Undo' : 'Remove key'}
-                    </button>
+                      <Switch.Thumb className="switch-thumb" />
+                    </Switch.Root>
+                  </label>
+                  {vision ? (
+                    modelInput('visionModel')
+                  ) : (
+                    <p className="-mt-1 text-ui text-muted-foreground">
+                      Images use the text model.
+                    </p>
                   )}
                 </div>
-                <div className="flex items-center justify-between gap-2 font-semibold">
-                  <span>
-                    <Icon icon={Chat01Icon} size={15} className="mr-2 inline" />
-                    Model
-                  </span>
-                  {fetchButton}
-                </div>
-                {modelInput('model')}
-              </div>
-              <div className="tile grid gap-3">
-                <label className="flex items-center justify-between font-semibold">
-                  <span>
-                    <Icon icon={EyeIcon} size={15} className="mr-2 inline" />
-                    Separate vision model
-                  </span>
-                  <Switch.Root
-                    aria-label="Separate vision model"
-                    className="switch"
-                    checked={vision}
-                    disabled={busy}
-                    onCheckedChange={(checked) => {
-                      setVision(checked)
-                      setMessage('')
-                      if (!checked) changeModel('visionModel', '')
-                    }}
-                  >
-                    <Switch.Thumb className="switch-thumb" />
-                  </Switch.Root>
-                </label>
-                {vision ? (
-                  modelInput('visionModel')
-                ) : (
-                  <p className="-mt-1 text-ui text-muted-foreground">Images use the text model.</p>
-                )}
-              </div>
-            </>
-          )}
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              disabled={testDisabled}
-              className="action px-2"
-              onClick={() => test()}
-            >
-              Test connection
-            </button>
-            <button
-              type="button"
-              disabled={testDisabled}
-              className="action px-2"
-              onClick={() => test({ kind: 'metadata' })}
-            >
-              {acp ? 'Check agent' : 'Check metadata'}
-            </button>
-            {!acp && (
+              </>
+            )}
+            <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
                 disabled={testDisabled}
                 className="action px-2"
-                onClick={() => test({ kind: 'probe', consent: true })}
+                onClick={() => test()}
               >
-                Test with image
+                Test connection
               </button>
-            )}
-          </div>
-          <p className="text-muted-foreground">
-            {acp
-              ? 'Check the agent’s image support without sending a prompt.'
-              : 'Connection lists models. Metadata checks image support without sending an image.'}
-          </p>
-          {notice}
-        </div>
-        <div className="flex min-w-0 flex-col gap-2">
-          <h2 className="label">Storage</h2>
-          <div className="tile grid gap-3">
-            <label className="flex items-center justify-between gap-2 font-semibold">
-              <span>
-                <Icon icon={SquareLock02Icon} size={15} className="mr-2 inline" aria-hidden />
-                {storageTitle}
-              </span>
-              {canRemember && (
-                <Switch.Root
-                  aria-label={storageTitle}
-                  aria-describedby="storage-hint"
-                  className="switch shrink-0"
-                  checked={localKeys ? remember : encrypt}
-                  disabled={busy}
-                  onCheckedChange={localKeys ? setRemember : setEncrypt}
-                >
-                  <Switch.Thumb className="switch-thumb" />
-                </Switch.Root>
-              )}
-            </label>
-            <p id="storage-hint" className="-mt-1 text-ui text-muted-foreground">
-              {storageHint()}
-            </p>
-            {encrypt && (
-              <label className="font-semibold">
-                Encryption password
-                <input
-                  ref={password}
-                  className="field mt-1.5"
-                  type="password"
-                  autoComplete="new-password"
-                  minLength={12}
-                  required
-                  placeholder="At least 12 characters"
-                />
-              </label>
-            )}
-          </div>
-          {initial.migrationPending && (
-            <div className="space-y-2">
-              <strong>Older API key found</strong>
-              <p className="text-muted-foreground">
-                {initial.secureAvailable
-                  ? 'Move the key to system storage and remove it from settings.json after verification. This replaces session settings.'
-                  : 'Secure storage is unavailable. The original file will not be changed.'}{' '}
-                Until then, saves last only for this session.
-              </p>
-              {initial.secureAvailable && (
+              <button
+                type="button"
+                disabled={testDisabled}
+                className="action px-2"
+                onClick={() => test({ kind: 'metadata' })}
+              >
+                {native && acp ? 'Check agent' : 'Check metadata'}
+              </button>
+              {!acp && (
                 <button
-                  className="action"
                   type="button"
-                  onClick={() => {
-                    if (
-                      confirm(
-                        'Move the older key into secure storage and remove it from settings.json?',
-                      )
-                    )
-                      void run(async () => {
-                        clear()
-                        await runtime.settings.migrate!()
-                        refresh()
-                      })
-                  }}
+                  disabled={testDisabled}
+                  className="action px-2"
+                  onClick={() => test({ kind: 'probe', consent: true })}
                 >
-                  Move key securely
+                  Test with image
                 </button>
               )}
             </div>
-          )}
-          <Thinking
-            config={{ ...value, acpModelID: acp ? agentModel : undefined }}
-            onChange={updateReasoning}
-            disabled={busy}
-            agy={!!profile?.agy && acp}
-            models={models}
-          />
-          <h2 className="label">Limits</h2>
-          <div className="tile grid grid-cols-2 gap-3">
-            {limitRows.map(([key, label, min, max]) => (
-              <label key={key} className="font-semibold">
-                {label}
-                <input
-                  type="number"
-                  className="field mt-1 [appearance:textfield] tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                  min={min}
-                  max={max}
-                  required
-                  step={key === 'maxTokens' || key === 'repairMaxRounds' ? 1 : 'any'}
-                  value={Number.isFinite(value.limits[key]) ? value.limits[key] : ''}
-                  onChange={(event) =>
-                    form.setFieldValue('limits', {
-                      ...value.limits,
-                      [key]: event.target.valueAsNumber,
-                    })
-                  }
-                />
-              </label>
-            ))}
-            {runtime.cad && (
-              <Select
-                label="3D renderer"
-                disabled={busy}
-                items={[
-                  { value: 'auto', label: 'Auto · prefer GPU' },
-                  { value: 'cpu', label: 'CPU · MeshRaster' },
-                ]}
-                value={value.useGPU ? 'auto' : 'cpu'}
-                onChange={(next) => form.setFieldValue('useGPU', next === 'auto')}
-              />
-            )}
-            <p className="col-span-full text-muted-foreground">
-              {localKeys
-                ? `Effective STL limit: ${Math.min(value.limits.maxSTLMB || 20, 20)} MiB (Local cap: 20 MiB).`
-                : 'Available memory may further limit file size.'}
+            <p className="text-muted-foreground">
+              {native && acp
+                ? 'Check the agent’s image support without sending a prompt.'
+                : 'Connection lists models. Metadata checks image support without sending an image.'}
             </p>
+            {notice}
           </div>
-          {initial.dataPath && initial.configPath && (
-            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 wrap-anywhere text-muted-foreground">
-              <dt className="font-semibold">Data</dt>
-              <dd>{initial.dataPath}</dd>
-              <dt className="font-semibold">Config</dt>
-              <dd>{initial.configPath}</dd>
-            </dl>
-          )}
-        </div>
-      </fieldset>
-      <footer className="flex flex-wrap items-center justify-end gap-4 border-t border-line px-5 py-3 font-semibold">
+          <div className="flex min-w-0 flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="label">Storage</h2>
+              {vault && (
+                <ConfirmAction
+                  label="Remove all keys"
+                  icon={Key01Icon}
+                  destructive
+                  disabled={
+                    busy ||
+                    !(
+                      initial.hasKey ||
+                      initial.httpProviders?.length ||
+                      typedKey ||
+                      [...drafts.values()].some((draft) => draft.typed) ||
+                      status === 'unlocked'
+                    )
+                  }
+                  onConfirm={removeKeys}
+                >
+                  {status === 'unavailable'
+                    ? 'This clears all API keys and unsaved settings in this tab. Browser storage is unavailable, so any encrypted copy will remain. Your projects won’t change.'
+                    : 'This clears all API keys and unsaved settings in this tab and deletes the encrypted provider settings from this browser. Your projects won’t change.'}
+                </ConfirmAction>
+              )}
+            </div>
+            <div className="tile grid gap-3">
+              <label className="flex items-center justify-between gap-2 font-semibold">
+                <span>
+                  <Icon icon={SquareLock02Icon} size={15} className="mr-2 inline" aria-hidden />
+                  {storageTitle}
+                </span>
+                {canRemember && (
+                  <Switch.Root
+                    aria-label={storageTitle}
+                    aria-describedby="storage-hint"
+                    className="switch shrink-0"
+                    checked={localKeys ? remember : encrypt}
+                    disabled={busy}
+                    onCheckedChange={localKeys ? setRemember : setEncrypt}
+                  >
+                    <Switch.Thumb className="switch-thumb" />
+                  </Switch.Root>
+                )}
+              </label>
+              <p id="storage-hint" className="-mt-1 text-ui text-muted-foreground">
+                {storageHint()}
+              </p>
+              {encrypt && status !== 'unlocked' && (
+                <label className="font-semibold">
+                  Encryption password
+                  <input
+                    ref={password}
+                    className="field mt-1.5"
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={12}
+                    required
+                    placeholder="At least 12 characters"
+                  />
+                </label>
+              )}
+            </div>
+            {initial.migrationPending && (
+              <div className="space-y-2">
+                <strong>Older API key found</strong>
+                <p className="text-muted-foreground">
+                  {initial.secureAvailable
+                    ? 'Move the key to system storage and remove it from settings.json after verification. This replaces session settings.'
+                    : 'Secure storage is unavailable. The original file will not be changed.'}{' '}
+                  Until then, saves last only for this session.
+                </p>
+                {initial.secureAvailable && (
+                  <button
+                    className="action"
+                    type="button"
+                    onClick={() => {
+                      if (
+                        confirm(
+                          'Move the older key into secure storage and remove it from settings.json?',
+                        )
+                      )
+                        void run(async () => {
+                          clear()
+                          await runtime.settings.migrate!()
+                          refresh()
+                        })
+                    }}
+                  >
+                    Move key securely
+                  </button>
+                )}
+              </div>
+            )}
+            <Thinking
+              config={native && acp ? { ...value, acpModelID: agentModel } : value}
+              onChange={updateReasoning}
+              disabled={busy}
+              usesVariants={!!profile?.agy && acp}
+              models={models}
+            />
+            <h2 className="label">Limits</h2>
+            <div className="tile grid grid-cols-2 gap-3">
+              {limitRows
+                .filter(([key]) => !vault || key !== 'maxSTLMB')
+                .map(([key, label, min, max]) => (
+                  <label key={key} className="font-semibold">
+                    {label}
+                    <input
+                      type="number"
+                      className="field mt-1 [appearance:textfield] tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      min={min}
+                      max={max}
+                      required
+                      step={key === 'maxTokens' || key === 'repairMaxRounds' ? 1 : 'any'}
+                      value={Number.isFinite(value.limits[key]) ? value.limits[key] : ''}
+                      onChange={(event) =>
+                        form.setFieldValue('limits', {
+                          ...value.limits,
+                          [key]: event.target.valueAsNumber,
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+              {runtime.cad && (
+                <Select
+                  label="3D renderer"
+                  disabled={busy}
+                  items={[
+                    { value: 'auto', label: 'Auto · prefer GPU' },
+                    { value: 'cpu', label: 'CPU · MeshRaster' },
+                  ]}
+                  value={value.useGPU ? 'auto' : 'cpu'}
+                  onChange={(next) => form.setFieldValue('useGPU', next === 'auto')}
+                />
+              )}
+              <p className="col-span-full text-muted-foreground">
+                {localKeys
+                  ? `Effective STL limit: ${Math.min(value.limits.maxSTLMB || 20, 20)} MiB (Local cap: 20 MiB).`
+                  : 'Use Pangrupa Local for STL attachments.'}
+              </p>
+            </div>
+            {initial.dataPath && initial.configPath && (
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 wrap-anywhere text-muted-foreground">
+                <dt className="font-semibold">Data</dt>
+                <dd>{initial.dataPath}</dd>
+                <dt className="font-semibold">Config</dt>
+                <dd>{initial.configPath}</dd>
+              </dl>
+            )}
+          </div>
+        </fieldset>
+      </ScrollArea>
+      <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-3 font-semibold sm:px-5 *:min-h-compact *:text-ui">
         {runtime.quit && (
           <button
             type="button"
@@ -957,15 +1163,23 @@ export function ProviderForm({
             Quit
           </button>
         )}
-        <button type="button" className="text-action mr-auto" disabled={busy} onClick={reset}>
-          Reset to defaults
-        </button>
-        <button type="button" className="text-action" onClick={close}>
+        <ConfirmAction
+          label="Reset to defaults"
+          confirm="Reset"
+          icon={RefreshCcwIcon}
+          className="mr-auto"
+          disabled={busy}
+          onConfirm={reset}
+        >
+          This replaces your unsaved changes with the default settings. Saved settings and keys
+          won’t change until you choose Save.
+        </ConfirmAction>
+        <button type="button" className="min-w-16 rounded-lg hover:bg-selection" onClick={close}>
           Cancel
         </button>
         <button
-          disabled={busy || (acp && !profiles.some((p) => p.id === agent))}
-          className="primary min-h-compact"
+          disabled={busy || (native && acp && !profiles.some((p) => p.id === agent))}
+          className="primary min-w-16"
         >
           Save
         </button>
@@ -973,11 +1187,3 @@ export function ProviderForm({
     </form>
   )
 }
-
-const limitRows: [keyof Limits, string, number, number][] = [
-  ['maxTokens', 'Max tokens', 256, 65536],
-  ['timeoutSeconds', 'AI timeout (s)', 1, 1800],
-  ['repairMaxRounds', 'Repair rounds', 0, 6],
-  ['turnBudgetSeconds', 'Turn budget (s)', 1, 3600],
-  ['maxSTLMB', 'STL limit (MiB)', 1, 200],
-]

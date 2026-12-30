@@ -94,7 +94,7 @@ test('pane focus, live reversal, same-slot replacement and breakpoint changes', 
   await expect(page.locator('#hide-parts')).toBeFocused()
   const search = page.getByLabel('Search parts')
   await search.fill('preserved')
-  for (const width of [1099, 820, 819, 720]) {
+  for (const width of [1099, 820]) {
     await page.setViewportSize({ width, height: 800 })
     await show.click()
     await expect(hide).toBeFocused()
@@ -104,6 +104,9 @@ test('pane focus, live reversal, same-slot replacement and breakpoint changes', 
     await expect(show).toBeFocused()
     await expect(search).toHaveValue('preserved')
   }
+  await page.setViewportSize({ width: 819, height: 800 })
+  await expect(search).toHaveValue('preserved')
+  await page.setViewportSize({ width: 720, height: 800 })
   await page.getByRole('button', { name: 'Close sidebar' }).click()
   await expect(page.locator('#show-parts')).toBeFocused()
   await show.click()

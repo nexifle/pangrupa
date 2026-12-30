@@ -4,6 +4,7 @@ import { AiBrain01Icon, GaugeIcon } from '@hugeicons/core-free-icons'
 import { Select } from './components/ui/select'
 import {
   defaultReasoning,
+  native,
   type Configuration,
   type ModelOption,
   type ModelSelection,
@@ -27,12 +28,12 @@ export const effortLabel = {
 }
 
 export function reasoningValue(config: Configuration, agy: boolean) {
-  if (agy) return variant(config.acpModelID).level
+  if (native && agy) return variant(config.acpModelID).level
   if (!supportsReasoning(config)) return
   const { thinking = 'default', effort = 'default' } = config
   if (thinking === 'off') return 'off'
   if (effort === 'default') return thinking
-  return thinking === 'on' || config.provider === 'acp' ? effort : 'custom'
+  return thinking === 'on' || (native && config.provider === 'acp') ? effort : 'custom'
 }
 export function reasoningLabel(config: Configuration, agy: boolean) {
   const value = reasoningValue(config, agy)
@@ -41,24 +42,25 @@ export function reasoningLabel(config: Configuration, agy: boolean) {
 export function Thinking({
   config,
   disabled,
-  agy,
+  usesVariants,
   models,
   onChange,
   compact = false,
 }: {
   config: Configuration
   disabled: boolean
-  agy: boolean
+  usesVariants: boolean
   models: ModelOption[]
   onChange: (change: ModelSelection) => void
   compact?: boolean
 }) {
   if (!supportsReasoning(config)) return null
+  const agy = native && usesVariants
   const { thinking = 'default', effort = 'default' } = config
   const choices = efforts(config, agy, models)
   const effortItems = choices.map((value) => ({ value, label: effortLabel[value] }))
   const off = !agy && canTurnOff(config) ? [{ value: 'off' as const, label: 'Off' }] : []
-  const { base, level } = variant(config.acpModelID)
+  const { base, level } = native ? variant(config.acpModelID) : { base: '', level: undefined }
   const problem = reasoningError(config, agy)
   if (compact) {
     const value = reasoningValue(config, agy)
@@ -97,7 +99,8 @@ export function Thinking({
             if (next === 'off' || next === 'on')
               return onChange({ thinking: next, effort: 'default' })
             onChange({
-              thinking: config.provider === 'acp' && !agy && thinking !== 'on' ? 'default' : 'on',
+              thinking:
+                native && config.provider === 'acp' && !agy && thinking !== 'on' ? 'default' : 'on',
               effort: next,
               ...(agy ? { acpModelID: `${base}-${next}` } : {}),
             })
@@ -108,6 +111,7 @@ export function Thinking({
             {problem}
           </p>
         ) : (
+          native &&
           config.provider === 'acp' &&
           !agy && <p className="text-xs text-muted-foreground">Support is checked when you send.</p>
         )}
@@ -120,7 +124,7 @@ export function Thinking({
       : !models.length
         ? 'Fetch models to see other effort levels.'
         : ''
-    : config.provider === 'acp'
+    : native && config.provider === 'acp'
       ? 'Support is checked when you send.'
       : !choices.length
         ? 'This model does not offer effort levels.'
@@ -163,7 +167,7 @@ export function Thinking({
               if (next === 'default') return onChange({ effort: next })
               const patch: ModelSelection = { effort: next }
               if (agy) patch.thinking = 'on'
-              if (agy) patch.acpModelID = `${base}-${next}`
+              if (native && agy) patch.acpModelID = `${base}-${next}`
               onChange(patch)
             }}
           />

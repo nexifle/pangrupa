@@ -18,7 +18,7 @@ for (const [label, test, native] of [
       'AI timeout (s)',
       'Repair rounds',
       'Turn budget (s)',
-      'STL limit (MiB)',
+      ...(native ? ['STL limit (MiB)'] : []),
     ]
     const saved = ['4096', '50', '0', '150', '2']
     const defaults = ['32768', '600', '3', '900', '20']
@@ -42,6 +42,8 @@ for (const [label, test, native] of [
       await selectOption(renderer, 'CPU · MeshRaster')
     } else {
       await expect(sheet).not.toContainText('settings.json')
+      await expect(sheet.getByLabel('STL limit (MiB)')).toHaveCount(0)
+      await expect(sheet).toContainText('Pangrupa Local for STL attachments')
       await expect(sheet.getByRole('button', { name: 'Quit' })).toHaveCount(0)
       await expect(sheet.getByRole('button', { name: 'ACP' })).toHaveCount(0)
     }
@@ -53,14 +55,28 @@ for (const [label, test, native] of [
       await expect(sheet.getByLabel(name)).toHaveValue(saved[i])
     if (native) await expect(renderer).toHaveText('CPU · MeshRaster')
     const reset = sheet.getByRole('button', { name: 'Reset to defaults' })
+    const confirm = page.getByRole('alertdialog', { name: 'Reset to defaults?' })
+    const applyReset = async () => {
+      await reset.click()
+      await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused()
+      await confirm.getByRole('button', { name: 'Reset', exact: true }).click()
+      await expect(confirm).toHaveCount(0)
+    }
+    await sheet.getByLabel('Max tokens').fill('5000')
     await reset.click()
+    // Escape during entry must dismiss only the nested alert, not Settings.
+    await page.keyboard.press('Escape')
+    await expect(confirm).toHaveCount(0)
+    await expect(reset).toBeFocused()
+    await expect(sheet.getByLabel('Max tokens')).toHaveValue('5000')
+    await applyReset()
     for (const [i, name] of fields.entries())
       await expect(sheet.getByLabel(name)).toHaveValue(defaults[i])
     if (native) await expect(renderer).toHaveText('Auto · prefer GPU')
     await page.keyboard.press('Escape')
     await open.click()
     await expect(sheet.getByLabel('Max tokens')).toHaveValue('4096')
-    await reset.click()
+    await applyReset()
     await save.click()
     await open.click()
     await expect(sheet.getByLabel('Max tokens')).toHaveValue('32768')

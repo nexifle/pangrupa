@@ -1,4 +1,7 @@
 import type { Capability, Configuration, VisionCheck } from './index'
+import { providerRequest } from './provider-http'
+import { probeImage } from './direct-ai'
+export { providerRequest }
 
 /** Only explicit input capabilities count. A model name, a successful GET and a
  * wrong probe answer are never evidence against (or for) image support. */
@@ -40,53 +43,20 @@ export function metadata(value: unknown): Capability {
   return explicit ? 'unsupported' : 'unknown'
 }
 
-export async function providerRequest(
-  config: Configuration,
-  key: string,
-  path: string,
-  body?: object,
-  signal?: AbortSignal,
-) {
-  if (config.provider === 'acp') throw new Error('Choose an HTTP provider.')
-  let base = config.baseURL.replace(/\/+$/, '')
-  const headers = new Headers()
-  if (config.provider === 'anthropic') {
-    if (!base.endsWith('/v1')) base += '/v1'
-    headers.set('anthropic-version', '2023-06-01')
-    headers.set('anthropic-dangerous-direct-browser-access', 'true')
-    if (key) headers.set('x-api-key', key)
-  } else if (key) headers.set('Authorization', `Bearer ${key}`)
-  if (body) headers.set('Content-Type', 'application/json')
-  const timeout = AbortSignal.timeout(body ? 30000 : 15000)
-  const response = await fetch(base + path, {
-    headers,
-    method: body ? 'POST' : 'GET',
-    body: body ? JSON.stringify(body) : undefined,
-    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
-    credentials: 'omit',
-    redirect: 'error',
-    cache: 'no-store',
-    referrerPolicy: 'no-referrer',
-  }).catch(() => {
-    throw new Error(
-      'Connection blocked or unreachable. Check the API URL and browser permissions, or use Local.',
-    )
-  })
-  if (!response.ok) throw new Error(`Provider returned HTTP ${response.status}.`)
-  return response.json().catch(() => null)
-}
-
 const palette = ['red', 'blue', 'yellow', 'lime', 'black', 'white']
 
 export async function checkVision(
   config: Configuration,
   key: string,
   check: VisionCheck,
+  signal?: AbortSignal,
 ): Promise<Capability> {
   const model = config.visionModel.trim() || config.model.trim()
   if (!model || model === '.' || model === '..') throw new Error('Enter a model name.')
   if (check.kind === 'metadata') {
-    return metadata(await providerRequest(config, key, '/models/' + encodeURIComponent(model)))
+    return metadata(
+      await providerRequest(config, key, '/models/' + encodeURIComponent(model), undefined, signal),
+    )
   }
   if (check.consent !== true) throw new Error('Confirm the image test first.')
   // New, unattached canvas; no project pixels, conversation or uploaded files.
@@ -102,49 +72,7 @@ export async function checkVision(
     ctx.fillRect(index * 32, 0, 32, 32)
     return color === 'lime' ? 'green' : color
   })
-  const url = canvas.toDataURL('image/png')
-  const text =
-    'This synthetic image shows three solid color bands. Reply with only the three color names, left to right, separated by commas.'
-  let answer: unknown
-  if (config.provider === 'openai-responses') {
-    const result = await providerRequest(config, key, '/responses', {
-      model,
-      max_output_tokens: 64,
-      store: false,
-      input: [
-        {
-          role: 'user',
-          content: [
-            { type: 'input_text', text },
-            { type: 'input_image', image_url: url },
-          ],
-        },
-      ],
-    })
-    answer =
-      result?.output_text ??
-      result?.output?.find?.((row: { type: string }) => row?.type === 'message')?.content?.[0]?.text
-  } else {
-    const anthropic = config.provider === 'anthropic'
-    const image = anthropic
-      ? {
-          type: 'image',
-          source: { type: 'base64', media_type: 'image/png', data: url.split(',')[1] },
-        }
-      : { type: 'image_url', image_url: { url } }
-    const result = await providerRequest(
-      config,
-      key,
-      anthropic ? '/messages' : '/chat/completions',
-      {
-        model,
-        max_tokens: 64,
-        messages: [{ role: 'user', content: [{ type: 'text', text }, image] }],
-      },
-    )
-    answer = anthropic ? result?.content?.[0]?.text : result?.choices?.[0]?.message?.content
-  }
-  if (typeof answer !== 'string') return 'unknown'
+  const answer = await probeImage(config, key, canvas.toDataURL('image/png').split(',')[1], signal)
   const words = answer
     .toLowerCase()
     .replace(/\blime\b/g, 'green')

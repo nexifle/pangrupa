@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwind from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import { offlineAssets } from './offline-assets'
+import { licenseData } from './license-data'
 
 export default defineConfig(({ mode }) => ({
   base: './',
@@ -11,6 +12,7 @@ export default defineConfig(({ mode }) => ({
     tanstackRouter({ target: 'react' }),
     react(),
     tailwind(),
+    licenseData(),
     mode === 'web' && offlineAssets(),
     {
       name: 'select-runtime',

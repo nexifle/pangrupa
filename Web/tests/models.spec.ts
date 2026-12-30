@@ -3,11 +3,122 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test as local, expect, selectOption } from './fixtures'
 import { web } from './web'
+import { provider } from './web-provider'
 
 for (const [label, test] of [
   ['Local', local],
   ['Web', web],
 ] as const) {
+  test(`${label}: the center of each model field opens its list without preventing custom IDs`, async ({
+    page,
+  }) => {
+    await provider(
+      (_, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(
+          JSON.stringify({
+            data: [
+              { id: 'studio-text', display_name: 'Writing assistant' },
+              { id: 'studio-vision', display_name: 'Picture assistant' },
+            ],
+          }),
+        )
+      },
+      async (endpoint) => {
+        const sheet = page.getByRole('dialog', { name: 'Settings' })
+        const open = page.locator('#settings-trigger')
+        const model = sheet.getByLabel('Model', { exact: true })
+        const vision = sheet.getByLabel('Vision model', { exact: true })
+        const list = page.getByRole('listbox')
+        await open.click()
+        await sheet.getByLabel('Endpoint URL').fill(endpoint)
+        await sheet.getByRole('switch', { name: 'Separate vision model' }).click()
+        await model.click()
+        await expect(list).toHaveCount(0)
+        await sheet.getByRole('button', { name: 'Fetch models' }).click()
+        await expect(sheet.getByRole('button', { name: /Refresh models/ })).toBeVisible()
+        const chevron = sheet.getByRole('button', { name: 'Choose model', exact: true })
+        await chevron.hover()
+        const field = (await model.boundingBox())!
+        const trigger = (await chevron.boundingBox())!
+        // Leave the 1px focus border visible, allowing Firefox's subpixel rounding.
+        expect(
+          Math.min(
+            trigger.y - field.y,
+            field.y + field.height - trigger.y - trigger.height,
+            field.x + field.width - trigger.x - trigger.width,
+          ),
+        ).toBeGreaterThanOrEqual(0.99)
+        if (process.env.PANGRUPA_SHOTS)
+          await page.screenshot({
+            path: `${process.env.PANGRUPA_SHOTS}/${label}-model-hover.png`,
+            animations: 'disabled',
+          })
+        for (const [input, id, filter] of [
+          [model, 'studio-text', 'WRIT'],
+          [vision, 'studio-vision', 'vis'],
+        ] as const) {
+          // Click the text input's center, not the adjacent chevron.
+          await input.click()
+          await expect(list.getByRole('option')).toHaveCount(2)
+          await expect(input).toBeFocused()
+          await expect(page.locator('.glass-popup input')).toHaveCount(0)
+          await expect(page.getByLabel('Search models')).toHaveCount(0)
+          await expect
+            .poll(() =>
+              input.evaluate(
+                (el: HTMLInputElement) =>
+                  el.selectionStart === 0 && el.selectionEnd === el.value.length,
+              ),
+            )
+            .toBe(true)
+          for (const letter of filter) {
+            await page.keyboard.type(letter)
+            await expect(input).toBeFocused()
+            await expect(input).toHaveAttribute('aria-expanded', 'true')
+            await expect(list).toBeVisible()
+          }
+          await expect(list.getByRole('option')).toHaveCount(1)
+          await expect(list.getByRole('option')).toContainText(id)
+          await list.getByRole('option').click()
+          await expect(input).toHaveValue(id)
+          await expect(list).toHaveCount(0)
+          await input.click()
+          await expect(list).toBeVisible()
+          await input.fill('discard-this-search')
+          await page.keyboard.press('Escape')
+          await expect(list).toHaveCount(0)
+          await expect(sheet).toBeVisible()
+          await expect(input).toBeFocused()
+          await expect(input).toHaveValue(id)
+        }
+        await model.click()
+        await expect(list).toBeVisible()
+        await sheet.getByLabel('Clear model', { exact: true }).click()
+        await expect(model).toHaveValue('')
+        await expect(model).toBeFocused()
+        await page.keyboard.type('custom/model')
+        await expect(page.getByText('No matching models')).toBeVisible()
+        await expect(model).toBeFocused()
+        await page.keyboard.press('Enter')
+        await expect(model).toHaveAttribute('aria-expanded', 'false')
+        await expect(model).toHaveValue('custom/model')
+        await vision.click()
+        await sheet.getByLabel('Clear vision model', { exact: true }).click()
+        await expect(vision).toHaveValue('')
+        await expect(vision).toBeFocused()
+        await page.keyboard.type('custom/vision')
+        await expect(page.getByText('No matching models')).toBeVisible()
+        await sheet.getByLabel('Endpoint URL').click()
+        await expect(vision).toHaveValue('custom/vision')
+        await sheet.getByRole('button', { name: 'Save', exact: true }).click()
+        await expect(sheet).toHaveCount(0)
+        await open.click()
+        await expect(model).toHaveValue('custom/model')
+        await expect(vision).toHaveValue('custom/vision')
+      },
+    )
+  })
+
   test(`${label}: explicit model lookup, search, refresh and manual fallback`, async ({ page }) => {
     const auth: string[] = []
     const changedTarget: (string | undefined)[] = []
@@ -46,8 +157,7 @@ for (const [label, test] of [
       const model = sheet.getByLabel('Model', { exact: true })
       const vision = sheet.getByLabel('Vision model', { exact: true })
       const lookup = sheet.getByRole('button', { name: 'Fetch models' })
-      const choose = sheet.getByRole('combobox', { name: 'Choose model', exact: true })
-      const search = page.getByLabel('Search models')
+      const choose = sheet.getByRole('button', { name: 'Choose model', exact: true })
       const shots = process.env.PANGRUPA_SHOTS
       await open.click()
       const endpoint = sheet.getByLabel('Endpoint URL')
@@ -65,20 +175,20 @@ for (const [label, test] of [
       expect(auth).toEqual([])
       await lookup.click()
       await choose.click({ timeout: 8000 })
-      await expect(search).toBeFocused()
+      await expect(model).toBeFocused()
       await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(3)
       await expect(page.locator('.glass-popup')).toHaveCSS('opacity', '1')
       if (shots) await page.screenshot({ path: `${shots}/${label}-models-light.png` })
       await page.keyboard.press('Escape')
-      await expect(choose).toBeFocused()
+      await expect(model).toBeFocused()
       await expect(model).toHaveValue('')
       await choose.click()
-      await search.fill('MINI')
+      await model.fill('MINI')
       await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(1)
-      await search.press('ArrowDown')
-      await search.press('Enter')
+      await model.press('ArrowDown')
+      await model.press('Enter')
       await expect(model).toHaveValue('gpt-5-mini')
-      await sheet.getByRole('combobox', { name: 'Choose vision model' }).click()
+      await sheet.getByRole('button', { name: 'Choose vision model' }).click()
       await page.getByRole('option', { name: 'studio-vision' }).click()
       await expect(vision).toHaveValue('studio-vision')
       await save.click()
@@ -92,9 +202,9 @@ for (const [label, test] of [
       await page.emulateMedia({ reducedMotion: 'reduce' })
       await lookup.click()
       await choose.click()
-      await expect(search).toBeFocused()
+      await expect(model).toBeFocused()
       if (shots) await page.screenshot({ path: `${shots}/${label}-models-dark.png` })
-      await search.fill('nothing matches')
+      await model.fill('nothing matches')
       await expect(page.getByText('No matching models')).toBeVisible()
       await page.keyboard.press('Escape')
       await sheet.getByRole('button', { name: /Refresh models/ }).click()
@@ -161,19 +271,19 @@ for (const [label, test] of [
 }
 
 local(
-  'Escape dismisses only the active model picker, even before search focus',
+  'Escape dismisses only the active model picker, even before the list appears',
   async ({ page }) => {
     await page.route('**/api/v1/provider/models', (route) =>
       route.fulfill({ json: { models: [{ id: 'item-1', name: 'item-1' }] } }),
     )
     const settings = page.locator('#settings-trigger')
     const sheet = page.getByRole('dialog', { name: 'Settings' })
-    const choose = sheet.getByRole('combobox', { name: 'Choose model' })
-    const search = page.getByLabel('Search models')
+    const choose = sheet.getByRole('button', { name: 'Choose model', exact: true })
+    const model = sheet.getByRole('combobox', { name: 'Model', exact: true })
     await settings.click()
     await sheet.getByRole('button', { name: 'Fetch models' }).click()
     await expect(choose).toBeVisible()
-    // Interrupt Base UI's next-frame pointer open without waiting for the popup.
+    // Interrupt the pointer open without waiting for the popup.
     const box = (await choose.boundingBox())!
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await page.keyboard.press('Escape')
@@ -183,13 +293,13 @@ local(
           requestAnimationFrame(() => requestAnimationFrame(() => done())),
         ),
     )
-    await expect(choose).toBeFocused()
-    await expect(choose).toHaveAttribute('aria-expanded', 'false')
-    await choose.press('Enter')
-    await expect(search).toBeFocused()
+    await expect(model).toBeFocused()
+    await expect(model).toHaveAttribute('aria-expanded', 'false')
+    await model.press('ArrowDown')
+    await expect(page.getByRole('listbox')).toBeVisible()
     await page.keyboard.press('Escape')
-    await expect(choose).toBeFocused()
-    await expect(sheet.getByLabel('Model', { exact: true })).toHaveValue('gpt-4.1')
+    await expect(model).toBeFocused()
+    await expect(model).toHaveValue('gpt-4.1')
     await page.keyboard.press('Escape')
     await expect(sheet).toHaveCount(0)
     await expect(settings).toBeFocused()
@@ -212,7 +322,7 @@ local(
     await expect.poll(() => count).toBe(1)
     await sheet.getByLabel('API key').fill('new-key')
     await fetch.click()
-    const choose = sheet.getByRole('combobox', { name: 'Choose model' })
+    const choose = sheet.getByRole('combobox', { name: 'Model', exact: true })
     await choose.click()
     paused.resolve()
     await expect(page.getByRole('listbox').getByRole('option')).toHaveText('item-2')

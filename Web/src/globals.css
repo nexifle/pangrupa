@@ -422,6 +422,14 @@
       --filter: none;
     }
   }
+  /* Firefox can advertise backdrop blur yet paint the workspace text at full sharpness. */
+  @supports (-moz-appearance: none) {
+    .sheet,
+    .glass-menu {
+      --tint: var(--sidebar);
+      --filter: none;
+    }
+  }
   .tool {
     @apply relative grid size-compact shrink-0 place-items-center rounded-full hover:bg-selection;
   }
@@ -605,7 +613,94 @@
       outline-color: currentColor;
     }
   }
+  /* Preserve form state and scroll position but hide passwords behind nested dialogs. */
+  .sheet:has(:is(.confirm-trigger, .license-trigger)[data-popup-open]) {
+    visibility: hidden;
+  }
+  /* WebKit can skip compositing sheet filters even when it reports support. */
+  @supports (-webkit-backdrop-filter: blur(1px)) {
+    .sheet {
+      --tint: var(--sidebar);
+      --filter: none;
+    }
+  }
+  .sheet.confirm-sheet {
+    --tint: var(--sidebar);
+    --filter: none;
+  }
+  .confirm-trigger:enabled:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
   .sheet {
     @apply fixed inset-0 z-50 m-auto max-h-dialog w-dialog max-w-dialog overflow-y-auto rounded-pane text-ui text-popover-foreground;
+  }
+  /* Filter the workspace, not its portal: some renderers report backdrop blur
+     but paint it sharply. Pad the sampling area to avoid a pale rim in dark mode. */
+  body:has(.settings-backdrop) .workspace {
+    box-shadow: 0 0 0 24px var(--background);
+    filter: blur(8px);
+  }
+
+  /* A drawer is the only interactive surface above the narrow canvas. */
+  @media (width < 51.25rem) {
+    .drawer-backdrop:not([data-open]) {
+      opacity: 0;
+      pointer-events: none;
+    }
+    /* Blur the canvas itself: not all renderers composite backdrop-filter. */
+    .model-surface[inert] {
+      filter: blur(16px);
+    }
+    .workspace .pane {
+      max-width: calc(100% - 2.5rem);
+      --tint: color-mix(in srgb, var(--glass-pane) 74%, transparent);
+      --filter: blur(30px) saturate(145%);
+      background-image:
+        linear-gradient(
+          transparent,
+          color-mix(in srgb, var(--glass-light) 28%, transparent) 18%,
+          transparent 72%
+        ),
+        radial-gradient(ellipse 110% 60% at 8% 0%, var(--glass-glint), transparent),
+        linear-gradient(
+          125deg,
+          transparent 65%,
+          color-mix(in srgb, var(--glass-glint) 55%, transparent)
+        );
+      background-position: right top;
+      background-size:
+        1px 100%,
+        cover,
+        cover;
+      background-repeat: no-repeat;
+      box-shadow: var(--shadow-sheet);
+    }
+    .workspace .pane.inspector {
+      background-position: left top;
+    }
+    [inert] > .model-header {
+      visibility: hidden;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      :root[data-input='pointer'] .drawer-backdrop {
+        transition: opacity var(--glass-travel) var(--glass-ease);
+        &:not([data-open]) {
+          transition-duration: var(--glass-exit);
+        }
+      }
+    }
+    @media (prefers-reduced-transparency: reduce),
+      (prefers-contrast: more),
+      (forced-colors: active) {
+      .workspace .pane {
+        --filter: none;
+        background: var(--sidebar);
+        box-shadow: none;
+      }
+      .drawer-backdrop {
+        background: var(--background);
+      }
+    }
   }
 }

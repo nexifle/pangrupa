@@ -1,8 +1,23 @@
-import type { Archive, Project, ProjectService } from '../runtime'
+import type { Archive, Job, Project, ProjectService } from '../runtime'
 import { portable } from '../runtime/portable'
 
 type Contents = Pick<Archive, 'messages' | 'references'>
-type HistoryRecord = Contents | { file: string; bytes: number }
+type HistoryRecord = (Contents | { file: string; bytes: number }) & { job?: Job }
+export interface TurnStore extends ProjectService {
+  snapshot(id: string): Promise<{ project: Project; archive: Archive; job?: Job }>
+  commit(project: Project, archive: Archive, job: Job, signal: AbortSignal): Promise<void>
+}
+// Keep a MiB for script edits (80,000 bytes before JSON escaping), name,
+// schema and the Local document envelope. Check UTF-8, not UTF-16 length.
+export function checkHistorySize({ messages, references }: Contents, reserve = 0) {
+  let bytes = 64 + reserve
+  const encoder = new TextEncoder()
+  for (const row of [...messages, ...references]) {
+    bytes += encoder.encode(JSON.stringify(row)).length + 1
+    if (bytes > 63 << 20)
+      throw new Error('This project is near the 64 MiB backup limit. Start a new part.')
+  }
+}
 const full = 'Browser storage is full. Download a backup and free space before trying again.'
 const unavailable = 'Browser storage is unavailable. Allow site storage or download your script.'
 
@@ -108,7 +123,53 @@ function read(id: string, includeHistory = true) {
   })
 }
 
-export function browserProjects(): ProjectService {
+// Close a fresh immutable file before publishing its pointer. A losing writer
+// must only remove its own file, never the winning tab's attachment history.
+async function stage({ messages, references }: Contents, id: string = crypto.randomUUID()) {
+  let history: HistoryRecord = { messages, references }
+  let folder: FileSystemDirectoryHandle | undefined
+  const file = `${id}.json`
+  if (references.length || messages.some((message) => message.attachments?.length)) {
+    try {
+      folder = await directory()
+      const handle = await folder.getFileHandle(file, { create: true })
+      const writer = await handle.createWritable()
+      const payload = new Blob([JSON.stringify(history)])
+      await writer.write(payload)
+      await writer.close()
+      history = { file, bytes: payload.size }
+    } catch (error) {
+      await folder?.removeEntry(file).catch(() => {})
+      if (error instanceof DOMException && error.name === 'QuotaExceededError')
+        throw storageError(error)
+      // Missing, disabled or read-only OPFS: keep the full history in IDB.
+    }
+  }
+  return { history, discard: () => folder?.removeEntry(file).catch(() => {}) }
+}
+
+async function snapshot(id: string) {
+  async function assemble({ project, history }: Awaited<ReturnType<typeof read>>) {
+    const { schemaVersion, name, script } = project
+    const { messages, references } = await contents(history)
+    return {
+      project,
+      archive: { schemaVersion, name, script, messages, references },
+      job: history?.job,
+    }
+  }
+  const initial = await read(id)
+  try {
+    return await assemble(initial)
+  } catch (error) {
+    // A concurrent commit may have retired this pointer between the two reads.
+    const newer = await read(id)
+    if (newer.project.updatedAt === initial.project.updatedAt) throw error
+    return assemble(newer)
+  }
+}
+
+export function browserProjects(): TurnStore {
   let listWarning: string | undefined
   return {
     async quotaWarning() {
@@ -135,36 +196,61 @@ export function browserProjects(): ProjectService {
       }
     },
     read: async (id) => (await read(id, false)).project,
-    history: async (id) => contents((await read(id)).history),
-    async export(id) {
-      const { project, history } = await read(id)
-      return portable({ ...project, ...(await contents(history)) })
+    snapshot,
+    async history(id) {
+      const {
+        archive: { messages, references },
+        job,
+      } = await snapshot(id)
+      return { messages, references, job }
+    },
+    export: async (id) => portable((await snapshot(id)).archive),
+    async commit(project, archive, job, signal) {
+      const { script, messages, references } = portable(archive)
+      checkHistorySize({ messages, references })
+      signal.throwIfAborted()
+      const { history, discard } = await stage({ messages, references })
+      let previous: HistoryRecord | undefined
+      let written = false
+      try {
+        await run('readwrite', (tx) => {
+          const store = tx.objectStore('projects')
+          const histories = tx.objectStore('histories')
+          const current = store.get(project.id)
+          const record = histories.get(project.id)
+          record.onsuccess = () => {
+            if (signal.aborted || current.result?.updatedAt !== project.updatedAt) return
+            previous = record.result
+            store.put({
+              ...project,
+              script,
+              updatedAt: Math.max(Date.now(), project.updatedAt + 1),
+            })
+            histories.put({ ...history, job }, project.id)
+            written = true
+          }
+          return () => {
+            if (!written) signal.throwIfAborted()
+            if (current.result?.updatedAt !== project.updatedAt)
+              throw new Error('Part changed in another tab. Reload before sending again.')
+          }
+        })
+      } catch (error) {
+        await discard()
+        throw error
+      }
+      if (previous && 'file' in previous) {
+        const file = previous.file
+        void directory()
+          .then((folder) => folder.removeEntry(file))
+          .catch(() => {})
+      }
     },
     async import(archive) {
       const { messages, references, ...fields } = portable(archive)
       const id = crypto.randomUUID()
       const project = { ...fields, id, updatedAt: Date.now() }
-      let history: HistoryRecord = { messages, references }
-      let folder: FileSystemDirectoryHandle | undefined
-      const file = `${id}.json`
-      // Each import has a fresh ID. Publish only closed, immutable files, then
-      // atomically add metadata + pointer. Never derive a path from an archive.
-      if (references.length || messages.some((message) => message.attachments?.length)) {
-        try {
-          folder = await directory()
-          const handle = await folder.getFileHandle(file, { create: true })
-          const writer = await handle.createWritable()
-          const payload = new Blob([JSON.stringify(history)])
-          await writer.write(payload)
-          await writer.close()
-          history = { file, bytes: payload.size }
-        } catch (error) {
-          await folder?.removeEntry(file).catch(() => {})
-          if (error instanceof DOMException && error.name === 'QuotaExceededError')
-            throw storageError(error)
-          // Missing, disabled or read-only OPFS: keep the full history in IDB.
-        }
-      }
+      const { history, discard } = await stage({ messages, references }, id)
       try {
         return await run('readwrite', (tx) => {
           tx.objectStore('projects').add(project)
@@ -172,7 +258,7 @@ export function browserProjects(): ProjectService {
           return () => project
         })
       } catch (error) {
-        if ('file' in history) await folder?.removeEntry(file).catch(() => {})
+        await discard()
         throw error
       }
     },

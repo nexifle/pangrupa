@@ -51,7 +51,7 @@ it('caches by credential and destination, not selection, with a bounded TTL and 
   client.clear()
 })
 
-it('keeps multiple HTTP destinations in memory, preserves the encrypted primary and revokes all on lock', async () => {
+it('encrypts all HTTP destinations together and revokes all on lock', async () => {
   const { runtime, store } = browser()
   const vault = runtime.credentials.vault!
   const first = { ...defaults('openai'), model: 'shared' }
@@ -59,7 +59,8 @@ it('keeps multiple HTTP destinations in memory, preserves the encrypted primary 
   await runtime.settings.save(first, 'openai-key', 'password-for-tests')
   const [[name, ciphertext]] = store.entries()
   await runtime.settings.save(second, 'anthropic-key')
-  expect(store.get(name)).toBe(ciphertext)
+  expect(store.size).toBe(1)
+  expect(store.get(name)).not.toBe(ciphertext)
   const both = await runtime.settings.read()
   const groups = modelGroups(both)
   expect(groups.map((g) => g.provider)).toEqual(['anthropic', 'openai'])
@@ -81,7 +82,10 @@ it('keeps multiple HTTP destinations in memory, preserves the encrypted primary 
   await expect(runtime.settings.select(active, { provider: 'acp' })).rejects.toThrow()
   const reload = webRuntime()
   await reload.credentials.vault!.unlock('password-for-tests')
-  expect(modelGroups(await reload.settings.read()).map((g) => g.provider)).toEqual(['openai'])
+  expect(modelGroups(await reload.settings.read()).map((g) => g.provider)).toEqual([
+    'anthropic',
+    'openai',
+  ])
   const pending = Promise.withResolvers<Response>()
   vi.stubGlobal('fetch', () => pending.promise)
   const result = runtime.ai.catalog!(modelGroups(active)[0])
@@ -91,7 +95,7 @@ it('keeps multiple HTTP destinations in memory, preserves the encrypted primary 
   await expect(result).rejects.toThrow()
   expect(modelGroups(await runtime.settings.read())).toEqual([])
   await expect(runtime.ai.catalog!(groups[1])).rejects.toThrow()
-  vault.remove()
+  await vault.remove()
   expect(modelGroups(await runtime.settings.read())).toEqual([])
   await reload.settings.read()
   expect(modelGroups(await reload.settings.read())).toEqual([])

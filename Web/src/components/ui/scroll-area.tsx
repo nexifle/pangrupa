@@ -4,6 +4,8 @@ import type { ComponentPropsWithRef } from 'react'
 type ScrollAreaProps = ComponentPropsWithRef<'div'> & {
   viewportClassName?: string
   contentClassName?: string
+  /** Keep the rail inside when the content supplies its own end padding. */
+  insetRail?: boolean
 }
 
 /** Vertical panel scroller. The rail overlays the parent's end padding (px-3).
@@ -12,6 +14,7 @@ export function ScrollArea({
   className,
   viewportClassName,
   contentClassName,
+  insetRail,
   children,
   ...viewport
 }: ScrollAreaProps) {
@@ -30,7 +33,10 @@ export function ScrollArea({
           {children}
         </Base.Content>
       </Base.Viewport>
-      <Base.Scrollbar data-slot="scrollbar" className="-end-3! w-3 py-1">
+      <Base.Scrollbar
+        data-slot="scrollbar"
+        className={`w-3 py-1 ${insetRail ? 'end-0!' : '-end-3!'}`}
+      >
         <Base.Thumb data-slot="scroll-thumb" />
       </Base.Scrollbar>
     </Base.Root>
