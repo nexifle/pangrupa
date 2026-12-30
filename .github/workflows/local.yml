@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, macos-26, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     env:
@@ -17,14 +17,51 @@ jobs:
       PANGRUPA_TEST_DIR: ${{ github.workspace }}/.build/smoke
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
+      - name: Select the macOS 26 SDK for Foundation Data.bytes
+        if: runner.os == 'macOS'
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.6.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
       - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'macOS'
         with:
           swift-version: '6.4.4'
-      - name: Record toolchain
-        run: swift --version
+      - name: Check the Swift toolchain against the selected Foundation SDK
+        if: runner.os == 'macOS'
+        run: |
+          printf 'import Foundation\nfunc check(_ data: Data) { _ = data.bytes }\n' | swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" -typecheck -
+      - name: Install official Swift 6.4.4 for Windows x64
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'swift-6.4.4.exe'
+          curl.exe --fail --location --retry 3 --silent --show-error --output $installer https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe
+          if ($LASTEXITCODE) { throw 'Swift download failed' }
+          # Microsoft winget-pkgs: manifests/s/Swift/Toolchain/6.4.4/Swift.Toolchain.installer.yaml
+          $expected = 'EAD2FD8269437D2FBB993F076F05D04824A93B685F0D290D0CEDF4C35A51A525'
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $expected) { throw 'Swift installer checksum mismatch' }
+          $process = Start-Process -FilePath $installer -ArgumentList '/quiet /norestart' -Wait -PassThru
+          if ($process.ExitCode -notin 0,3010) { throw "Swift installation failed: $($process.ExitCode)" }
+          foreach ($scope in 'Machine','User') {
+            $paths = [Environment]::GetEnvironmentVariable('Path', $scope) -split ';'
+            $paths | Where-Object { $_ -match 'Swift' } | Add-Content $env:GITHUB_PATH
+            foreach ($key in 'SDKROOT','DEVELOPER_DIR','TOOLCHAINS','SWIFTFLAGS') {
+              $value = [Environment]::GetEnvironmentVariable($key, $scope)
+              if ($value) { "$key=$value" >> $env:GITHUB_ENV }
+            }
+          }
+      - name: Check toolchain (preinstalled Swift on Ubuntu)
+        shell: pwsh
+        run: |
+          $version = swift --version
+          $version
+          if ($LASTEXITCODE -or ($version -join ' ') -notmatch 'Swift version 6\.4\.\d+') { throw 'Expected Swift 6.4.x' }
       - name: Install Linux build prerequisites
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y binutils libcurl4-openssl-dev desktop-file-utils
@@ -34,6 +71,22 @@ jobs:
       - name: Build native Windows package
         if: runner.os == 'Windows'
         run: pwsh -File Packaging/windows/build-local.ps1
+      - name: Select and checksum the trial package before extraction
+        id: trial
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, lstatSync, readFileSync, writeFileSync } from 'node:fs'
+          import { createHash } from 'node:crypto'
+          const platform = { linux: 'linux', darwin: 'macos', win32: 'windows' }[process.platform]
+          const arch = process.arch === 'x64' && platform !== 'windows' ? 'x86_64' : process.arch
+          const name = `Pangrupa-Local-trial-${platform}-${arch}.${platform === 'linux' ? 'tar.gz' : 'zip'}`
+          const file = `Packaging/out/${name}`
+          if (!lstatSync(file).isFile()) throw new Error(`Expected a regular file: ${file}`)
+          const hash = createHash('sha256').update(readFileSync(file)).digest('hex')
+          writeFileSync('Packaging/out/SHA256SUMS', `${hash}  ${name}\n`, { flag: 'wx' })
+          appendFileSync(process.env.GITHUB_OUTPUT, `file=${file}\nsha256=${hash}\n`)
+          NODE
       - name: Install browser
         working-directory: Web
         run: npx playwright install chromium
@@ -42,7 +95,7 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/Local check"
           mkdir -p "$dir"
-          tar -xzf Packaging/out/Pangrupa-Local-trial-linux-*.tar.gz -C "$dir"
+          tar -xzf "${{ steps.trial.outputs.file }}" -C "$dir"
           XDG_DATA_HOME="$dir/share" "$dir/local/install-local.sh"
           desktop-file-validate "$dir/share/applications/dev.pangrupa.Local.desktop"
           node Packaging/check-local.mjs "$dir/local/bin/pangrupa"
@@ -50,7 +103,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           dir="$RUNNER_TEMP/Local check"
-          ditto -x -k Packaging/out/Pangrupa-Local-trial-macos-*.zip "$dir"
+          ditto -x -k "${{ steps.trial.outputs.file }}" "$dir"
           app="$dir/Pangrupa Local.app"
           codesign --verify --strict "$app"
           node Packaging/check-local.mjs "$app/Contents/MacOS/pangrupa"
@@ -65,7 +118,7 @@ jobs:
           "TEMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
           "TMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
           $dir = Join-Path $env:RUNNER_TEMP 'Local check'
-          Expand-Archive Packaging/out/Pangrupa-Local-trial-windows-*.zip -DestinationPath $dir
+          Expand-Archive -LiteralPath '${{ steps.trial.outputs.file }}' -DestinationPath $dir
           & "$dir/local/install-local.ps1" -Programs "$dir/Programs"
           $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$dir/Programs/Pangrupa Local.lnk")
           if ($link.TargetPath -ne (Resolve-Path "$dir/local/pangrupa.exe").Path) { throw 'Bad shortcut target' }
@@ -76,3 +129,28 @@ jobs:
       - name: Launch, reopen IPC, leases and native storage
         if: runner.os != 'Linux'
         run: swift test --package-path .build/local-package --disable-automatic-resolution --filter 'ServerTests.testLocal|WindowsStorageTests'
+      - name: Confirm tested package is unchanged
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs'
+          import { createHash } from 'node:crypto'
+          import { basename } from 'node:path'
+          const file = '${{ steps.trial.outputs.file }}'
+          const hash = createHash('sha256').update(readFileSync(file)).digest('hex')
+          if (hash !== '${{ steps.trial.outputs.sha256 }}' ||
+              readFileSync('Packaging/out/SHA256SUMS', 'utf8') !== `${hash}  ${basename(file)}\n`) {
+            throw new Error('Trial package or checksum changed during verification')
+          }
+          NODE
+      - name: Keep only the verified package and checksum for a private trial
+        if: success() && github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/upload-artifact@v6
+        with:
+          name: local-trial-${{ matrix.os }}-${{ runner.arch }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.trial.outputs.file }}
+            Packaging/out/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
