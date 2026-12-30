@@ -23,7 +23,15 @@ if [ "$(uname -s):$configuration" = Linux:release ]; then
     # A normal SwiftPM link records the builder's Swift runtime directory.
     set -- "$@" --static-swift-stdlib
 fi
-swift build "$@"
+swift build "$@" || {
+    status=$?
+    # SwiftPM can segfault in libdispatch during pre-planning on Linux.
+    if [ "$status" -ne 139 ] || [ "$(uname -s):$configuration" != Linux:debug ]; then
+        exit "$status"
+    fi
+    echo 'Swift build exited with status 139 (SIGSEGV); retrying once.' >&2
+    swift build "$@"
+}
 mkdir -p Packaging/out/local/bin
 # Replace atomically: a running Local server may still be using the previous inode.
 stage=$(mktemp Packaging/out/local/bin/.pangrupa.XXXXXX)
