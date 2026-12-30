@@ -78,6 +78,7 @@ export function ModelPanel({
   onNewPart,
   cancelBuild,
   header,
+  children,
   inspector,
   split,
   obscured,
@@ -95,6 +96,7 @@ export function ModelPanel({
   cancelBuild?: () => void
   onNewPart: () => void
   header: ReactNode
+  children: ReactNode
   inspector: boolean
   split: boolean
   obscured: boolean
@@ -119,6 +121,7 @@ export function ModelPanel({
           inert={obscured}
           className="model-surface @container/model relative h-full min-w-0"
         >
+          {children}
           <header className="model-header pointer-events-none absolute inset-x-0 top-0 z-10 flex h-header items-center justify-end gap-2 px-2 @lg/model:px-4">
             {header}
             <Menu.Root

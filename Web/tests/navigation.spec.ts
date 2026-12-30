@@ -226,6 +226,19 @@ web('a stale edit cannot overwrite another tab’s save', async ({ page, context
   await expect(other.getByRole('link', { name: 'Updated' })).toBeVisible()
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Part changed in another tab')
+  // Unequal sidebars put the viewer center away from the window center.
+  const viewer = page.getByRole('region', { name: '3D model' })
+  const alert = page.getByRole('alert')
+  const checkCenter = async () => {
+    const bounds = (await viewer.boundingBox())!
+    const notice = (await alert.boundingBox())!
+    expect(Math.abs(notice.x + notice.width / 2 - (bounds.x + bounds.width / 2))).toBeLessThan(1)
+    expect(notice.width).toBeLessThan(bounds.width)
+  }
+  await checkCenter()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(viewer).toHaveCSS('width', '390px')
+  await checkCenter()
   await expect(page.getByLabel('Part name')).toHaveValue('Unsaved')
   await other.reload()
   await expect(other.getByLabel('Part name')).toHaveValue('Updated')

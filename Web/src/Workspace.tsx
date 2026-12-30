@@ -652,7 +652,35 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           rename={draftRename(patch)}
           dirty={!!patch}
           status={error ? 'Error' : status}
-        />
+        >
+          {error && !editor && (
+            <div
+              role="alert"
+              className="glass-menu absolute inset-x-3 bottom-16 z-10 mx-auto w-fit max-w-sm rounded-xl p-3 text-center text-ui text-danger wrap-anywhere"
+            >
+              {error}{' '}
+              {patch && (
+                <button
+                  className="text-action underline"
+                  onClick={async () => {
+                    if (!confirm('Discard your changes?')) return
+                    if (projectId)
+                      await Promise.all([
+                        queryClient.invalidateQueries({
+                          queryKey: readOptions(runtime, id).queryKey,
+                        }),
+                        queryClient.invalidateQueries({ queryKey: listOptions(runtime).queryKey }),
+                      ])
+                    edit(id)
+                    save.reset()
+                  }}
+                >
+                  Discard changes
+                </button>
+              )}
+            </div>
+          )}
+        </ModelPanel>
       </ResizablePanelGroup>
       {!split && (
         <div
@@ -661,32 +689,6 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           data-open={drawer || undefined}
           onClick={inspector ? toggle : () => changeSidebar(null)}
         />
-      )}
-      {error && !editor && (
-        <div
-          role="alert"
-          inert={!!drawer}
-          className="absolute bottom-16 left-1/2 z-30 max-split:z-10 max-w-sm -translate-x-1/2 rounded-xl glass-menu p-3 text-ui text-danger"
-        >
-          {error}{' '}
-          {patch && (
-            <button
-              className="text-action underline"
-              onClick={async () => {
-                if (!confirm('Discard your changes?')) return
-                if (projectId)
-                  await Promise.all([
-                    queryClient.invalidateQueries({ queryKey: readOptions(runtime, id).queryKey }),
-                    queryClient.invalidateQueries({ queryKey: listOptions(runtime).queryKey }),
-                  ])
-                edit(id)
-                save.reset()
-              }}
-            >
-              Discard changes
-            </button>
-          )}
-        </div>
       )}
       <Dialog.Root open={editor} onOpenChange={show}>
         <Dialog.Portal className={dark ? 'dark' : ''}>
