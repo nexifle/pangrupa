@@ -19,7 +19,8 @@ export interface Model {
   parts: { id: string; name: string; firstTriangle: number; triangleCount: number }[]
 }
 export interface CADService {
-  build(script: string, jobId: string): Promise<Model>
+  interruptible?: boolean
+  build(script: string, jobId: string, signal?: AbortSignal): Promise<Model>
   mesh(modelId: string, signal?: AbortSignal): Promise<ArrayBuffer>
   raster(modelId: string, request: object, signal?: AbortSignal): Promise<Blob>
   events?(
@@ -88,6 +89,7 @@ export interface Jobs {
   watch(listener: (job: Job) => void): () => void
 }
 export interface ProjectService {
+  quotaWarning?(): Promise<string | undefined>
   list(): Promise<Project[]>
   read(id: string): Promise<Project>
   save(draft: Draft): Promise<Project>
@@ -199,6 +201,8 @@ export interface AIService {
   jobs?: Jobs
 }
 export interface Runtime {
+  /** Projects and CAD work without a network connection. */
+  offline?: boolean
   quit?(): Promise<void>
   projects: ProjectService
   storage: string

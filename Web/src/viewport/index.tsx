@@ -50,6 +50,8 @@ interface Props {
   cad: CADService
   selectedPartId?: string
   onNewPart?: () => void
+  onEditScript?: () => void
+  cancelBuild?: () => void
 }
 
 // Only extend the rendered scene. The camera, input target, text and controls
@@ -100,15 +102,35 @@ export function Viewport(props: Props) {
         <div className="relative flex flex-col items-center gap-3">
           <Emblem />
           <div className="text-center">
-            <h2 className="text-base font-bold">No model yet.</h2>
-            <p className="text-xs text-muted-foreground">
-              Describe a part in Conversation or edit a script.
+            <h2 className="text-base font-bold" role="status">
+              {props.cancelBuild
+                ? 'Building model'
+                : props.onEditScript
+                  ? 'Modeling script'
+                  : 'No model yet.'}
+            </h2>
+            <p className="max-w-xs text-ui text-muted-foreground">
+              {props.cancelBuild
+                ? 'You can keep editing while the model builds.'
+                : props.onEditScript
+                  ? 'Edit a script or try an example to build a 3D model in this browser.'
+                  : 'Describe a part in Conversation or edit a script.'}
             </p>
           </div>
-          {props.onNewPart && (
-            <button className="primary mt-1" onClick={props.onNewPart}>
-              New part
+          {props.cancelBuild ? (
+            <button className="primary mt-1" onClick={props.cancelBuild}>
+              Cancel build
             </button>
+          ) : props.onEditScript ? (
+            <button className="primary mt-1" onClick={props.onEditScript}>
+              Open editor
+            </button>
+          ) : (
+            props.onNewPart && (
+              <button className="primary mt-1" onClick={props.onNewPart}>
+                New part
+              </button>
+            )
           )}
         </div>
       </div>

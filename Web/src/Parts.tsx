@@ -128,10 +128,17 @@ export function Parts({
   const { runtime, queryClient } = useRouteContext({ from: '__root__' })
   const navigate = useNavigate()
   const picker = useRef<HTMLInputElement>(null)
+  const { data: warning } = useQuery({
+    queryKey: ['storage-warning'],
+    queryFn: async () => (await runtime.projects.quotaWarning?.()) ?? null,
+    enabled: !!runtime.projects.quotaWarning,
+    staleTime: 0,
+  })
   const load = useMutation({
     gcTime: 0,
     mutationFn: async (file: File) => runtime.projects.import(await readArchive(file)),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['storage-warning'] }),
   })
   return (
     <section
@@ -162,7 +169,7 @@ export function Parts({
           <button
             className="tool"
             aria-label="Import project"
-            title="Import project"
+            title="Import a Pangrupa project backup (.json)"
             disabled={load.isPending}
             onClick={() => picker.current?.click()}
           >
@@ -225,6 +232,11 @@ export function Parts({
           {projects.length} · Stored {storage === 'on this computer' ? 'locally' : storage}
         </span>
       </div>
+      {warning && (
+        <p role="status" className="px-1 pb-2 text-xs leading-relaxed text-muted-foreground">
+          {warning}
+        </p>
+      )}
       {load.error && (
         <p role="alert" className="p-1 text-danger">
           {load.error.message}

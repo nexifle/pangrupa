@@ -146,6 +146,12 @@ for (const [label, test, native] of [
       await route.fulfill({ body: 'Reply to One' })
     })
     await page.goto(first)
+    // Avoid serving the production entry from the offline cache instead of the fixture.
+    if (!native)
+      await page.evaluate(async () => {
+        for (const registration of (await navigator.serviceWorker?.getRegistrations()) ?? [])
+          await registration.unregister()
+      })
     await page.reload()
     await page.getByLabel('Message').fill('Build One')
     await page.getByRole('button', { name: 'Send' }).click()

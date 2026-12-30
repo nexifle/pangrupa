@@ -76,6 +76,7 @@ export function ModelPanel({
   dirty,
   editScript,
   onNewPart,
+  cancelBuild,
   header,
   inspector,
   split,
@@ -90,6 +91,7 @@ export function ModelPanel({
   rename?: string
   dirty: boolean
   editScript: () => void
+  cancelBuild?: () => void
   onNewPart: () => void
   header: ReactNode
   inspector: boolean
@@ -106,7 +108,7 @@ export function ModelPanel({
   const pendingPress = useRef<MouseEvent | null>(null)
   const exports = useExports(runtime, model, draft, rename)
   const { files, transfer } = exports
-  const available = Boolean(model || !runtime.cad || draft.id || dirty)
+  const available = Boolean(model || runtime.offline || !runtime.cad || draft.id || dirty)
   const right = split && inspector
   return (
     <>
@@ -202,6 +204,8 @@ export function ModelPanel({
                 selectedPartId={selected || undefined}
                 cad={runtime.cad}
                 onNewPart={onNewPart}
+                onEditScript={!runtime.ai.jobs ? editScript : undefined}
+                cancelBuild={cancelBuild}
               />
             ) : (
               <div className="absolute inset-0 grid content-center justify-items-center gap-3 text-center">

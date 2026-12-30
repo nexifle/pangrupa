@@ -7,6 +7,7 @@ export default [
       'playwright-report/**',
       'test-results/**',
       'src/routeTree.gen.ts',
+      'src/wasm/generated/**',
     ],
   },
   ...tseslint.configs.recommended,

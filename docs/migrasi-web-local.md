@@ -254,17 +254,23 @@ Gunakan [matriks fase 0](fase-0-paritas.md) untuk skenario lengkap. Daftar berik
 
 ## 4. Mode A: CAD dalam peramban
 
-- [ ] Integrasikan dua modul dari prototipe ke build produksi. Pisahkan `CManifold` native dari target WASI. Aktifkan `-fwasm-exceptions` saat mengompilasi dan menautkan `bridge.cpp`. Uji penerusan status kesalahan ke React.
-- [ ] Jalankan interpreter di Web Worker melalui HTTPS. Uji kubus dan adaptor dari editor React tanpa server B. Batasi waktu dan memori, hentikan worker saat dibatalkan, lalu pulihkan skrip dan abaikan hasil pekerjaan lama.
-- [ ] Terapkan `WebRuntime` dengan kontrak mesh tahap 1. Bandingkan dimensi, volume, orientasi permukaan, keutuhan mesh, hasil ekspor, dan pesan kesalahan terhadap native. Jangan mensyaratkan urutan segitiga identik.
-- [ ] Terapkan penyimpanan lokal berversi, pemulihan setelah muat ulang, pemberitahuan kuota, dan ekspor cadangan. Jika OPFS tidak tersedia, sediakan jalur impor dan unduh berkas. Uji perpindahan proyek B → A → B.
-- [ ] Sajikan WASM dengan MIME yang benar melalui HTTPS. Simpan aset aplikasi berversi untuk penggunaan luring setelah pemuatan pertama. Jangan simpan permintaan AI, kredensial, atau respons pribadi di cache aplikasi. Uji pembaruan tanpa mencampur versi React dan WASM.
+- [x] Integrasikan dua modul dari prototipe ke build produksi. Pisahkan `CManifold` native dari target WASI. Aktifkan `-fwasm-exceptions` saat mengompilasi dan menautkan `bridge.cpp`. Uji penerusan status kesalahan ke React.
+- [x] Jalankan interpreter di Web Worker melalui HTTPS. Uji kubus dan adaptor dari editor React tanpa server B. Batasi waktu dan memori, hentikan worker saat dibatalkan, lalu pulihkan skrip dan abaikan hasil pekerjaan lama.
+- [x] Terapkan `WebRuntime` dengan kontrak mesh tahap 1. Bandingkan dimensi, volume, orientasi permukaan, keutuhan mesh, hasil ekspor, dan pesan kesalahan terhadap native. Jangan mensyaratkan urutan segitiga identik.
+- [x] Terapkan penyimpanan lokal berversi, pemulihan setelah muat ulang, pemberitahuan kuota, dan ekspor cadangan. Jika OPFS tidak tersedia, sediakan jalur impor dan unduh berkas. Uji perpindahan proyek B → A → B.
+- [x] Sajikan WASM dengan MIME yang benar melalui HTTPS. Simpan aset aplikasi berversi untuk penggunaan luring setelah pemuatan pertama. Jangan simpan permintaan AI, kredensial, atau respons pribadi di cache aplikasi. Uji pembaruan tanpa mencampur versi React dan WASM.
+
+Uji HTTPS di Chrome 158 mencakup perpindahan proyek B → A → B beserta riwayat dan lampiran, peningkatan versi IndexedDB, impor tanpa OPFS, kuota penuh, dan konflik penyimpanan antartab. Saat rilis baru belum lengkap, tab lama tetap memakai versi sebelumnya. Lihat [panduan penerapan dan hasil pengukuran Mode A](web-offline.md).
 
 ### 4.1. Optimasi dan pengujian lintas peramban
 
-- [ ] Muat modul hanya saat fitur CAD pertama kali diperlukan. Bandingkan ukuran build Swift yang dioptimalkan, Brotli, dan gzip. Ukur waktu sampai model tampil dengan cache kosong dan terisi. Pastikan pembukaan chat saja tidak mengunduh mesin CAD.
+Target uji pada Linux x86_64 (Core i5-12400, RAM 30 GiB): setelah mesin CAD termuat, model kotak harus tampil dalam waktu kurang dari 2 detik dan lensa kurang dari 10 detik. Antarmuka harus menanggapi pembatalan dalam waktu kurang dari 1 detik. Dibandingkan dengan hasil native, selisih absolut tiap koordinat batas model paling besar 0,0001 mm dan galat relatif volume paling besar 0,00001. Permukaan harus tertutup, memenuhi syarat *manifold*, dan menghadap ke luar.
+
+- [x] Muat modul hanya saat fitur CAD pertama kali diperlukan. Bandingkan ukuran build Swift yang dioptimalkan, Brotli, dan gzip. Ukur waktu sampai model tampil dengan cache kosong dan terisi. Pastikan pembukaan chat saja tidak mengunduh mesin CAD.
 - [ ] Ulangi evaluasi, ekspor, dan pembatalan di Chrome, Firefox, dan Safari. Periksa pelepasan buffer kedua modul, pertumbuhan memori, dan respons UI. Tetapkan batas performa dan toleransi numerik berdasarkan perangkat sasaran sebelum uji penerimaan.
-- [ ] Buka hasil ekspor di aplikasi lain yang mendukung setiap format. Periksa skala, orientasi, dan keutuhan model, termasuk satuan STEP.
+- [x] Periksa skala, orientasi, dan keutuhan hasil ekspor dengan pembaca terpisah. Trimesh membaca STL dan GLB, lib3mf memeriksa 3MF, dan OpenCascade membaca STEP. Hasil pengukuran kotak 40 × 30 × 20 mm cocok di ketiga peramban, termasuk volume STEP sebesar 24.000 mm³.
+
+Chrome 158, Firefox 162, dan WebKit 27.2 di Linux berhasil memuat ulang proyek tanpa jaringan, mengekspor model, mengganti skrip dengan adaptor lensa, menyimpan proyek, lalu memuatnya kembali. Pengujian WebKit di Linux belum mencakup Safari. Pengukuran pertumbuhan memori dan waktu tanggap pembatalan berulang pada perangkat sasaran masih diperlukan.
 
 **Syarat lanjut:** matikan server B dan jaringan setelah aset siap. Buka proyek, edit skrip, render, simpan, muat ulang, lalu ekspor. Ulangi pada peramban sasaran dan dokumentasikan batas perangkat.
 

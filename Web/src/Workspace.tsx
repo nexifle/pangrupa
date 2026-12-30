@@ -21,6 +21,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { Link } from '@tanstack/react-router'
 import { Dialog } from '@base-ui/react/dialog'
+import { AlertDialog } from '@base-ui/react/alert-dialog'
 import { useSyncExternalStore } from 'react'
 import adapter from '../../examples/lens-adapter.pgs?raw'
 import tag from '../../examples/name-tag.pgs?raw'
@@ -317,27 +318,46 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
     setEditor(open)
   }
   const open = () => show(true)
-  function load(name: string, script: string) {
-    if ((original || patch) && !confirm('Replace the current script?')) return
-    update({ name: name.split(',')[0], script })
+  const [replacement, setReplacement] = useState<Draft>()
+  function loadExample(title: string) {
+    const example = examples.find(([name]) => name === title)
+    if (!example) return
+    const next = { name: title.split(',')[0], script: example[1] }
+    if (original || patch) setReplacement(next)
+    else update(next)
     open()
   }
   const key = buildKey(id, script)
+  const [cancelled, setCancelled] = useState<string>()
+  const interruptible = runtime.cad?.interruptible
   const job = useQuery({
     queryKey: key,
     gcTime: 0,
-    queryFn: async () => {
+    queryFn: async (context) => {
+      // A browser worker holds one model. Drop any cached IDs from earlier saves.
+      if (interruptible)
+        queryClient.removeQueries({
+          queryKey: ['build'],
+          type: 'inactive',
+          predicate: ({ queryKey }) => queryKey[1] !== id || queryKey[2] !== script,
+        })
       const jobId = crypto.randomUUID()
       const stop = runtime.cad!.events?.((event) => {
         if (event.jobId === jobId) queryClient.setQueryData(['job', id, script], event.state)
       })
       try {
-        return await runtime.cad!.build(script, jobId)
+        return await runtime.cad!.build(script, jobId, interruptible ? context.signal : undefined)
       } finally {
         stop?.()
       }
     },
-    enabled: Boolean(runtime.cad && original && script.trim() && original.script === script),
+    enabled: Boolean(
+      runtime.cad &&
+      original &&
+      script.trim() &&
+      original.script === script &&
+      cancelled !== script,
+    ),
     retryOnMount: false,
   })
   const { data: phase } = useQuery<string>({ queryKey: ['job', id, script], enabled: false })
@@ -346,23 +366,23 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   const saving = useIsMutating({ mutationKey }) > 0 || conversation.pending || conversation.running
   const save = useMutation({
     mutationKey,
-    mutationFn: ({ draft }: { draft: Draft; patch?: Draft; model: Model | null }) =>
+    mutationFn: ({ draft }: { draft: Draft; patch?: Draft }) =>
       runtime.projects.save({
         id: draft.id,
         updatedAt: draft.updatedAt,
         name: draft.name.trim(),
         script: draft.script,
       }),
-    onSuccess: async (result, { patch, model, draft: { script } }) => {
+    onSuccess: async (result, { patch }) => {
       queryClient.setQueryData(readOptions(runtime, result.id).queryKey, result)
       queryClient.setQueryData(listOptions(runtime).queryKey, (list) =>
         list?.map((project) => (project.id === result.id ? result : project)),
       )
-      if (model) queryClient.setQueryData(buildKey(result.id, script), model)
       if (!projectId && edits.state[id] === patch) moveComposer(result.id)
       if (edits.state[id] === patch) edit(id)
       await queryClient.invalidateQueries({ queryKey: listOptions(runtime).queryKey })
     },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['storage-warning'] }),
   })
   const [saved, setSaved] = useState(false)
   const mounted = useRef(true)
@@ -379,6 +399,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
     }
   }, [saved])
   async function build() {
+    setCancelled(undefined)
     const token = ++generation.current
     const pointer = document.documentElement.dataset.input === 'pointer'
     panel({ selected: '' })
@@ -393,9 +414,15 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
       show(false)
     }
   }
-  const ready = Boolean(script.trim() && name.trim() && (!runtime.cad || model))
+  function cancelBuild() {
+    generation.current++
+    setCancelled(script)
+    void queryClient.cancelQueries({ queryKey: key, exact: true })
+  }
+  const canStop = job.isFetching && interruptible
+  const ready = Boolean(script.trim() && name.trim() && (runtime.offline || !runtime.cad || model))
   const status = job.isFetching
-    ? phase === 'running'
+    ? interruptible || phase === 'running'
       ? 'Building'
       : 'Starting'
     : conversation.running
@@ -406,9 +433,11 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           ? 'Saving'
           : saved
             ? 'Saved'
-            : patch
-              ? 'Edited'
-              : 'Ready'
+            : cancelled === script
+              ? 'Cancelled'
+              : patch
+                ? 'Edited'
+                : 'Ready'
   const saveButton = (
     <button
       className="capsule justify-center gap-1.5 text-ui font-bold @xl/model:px-3 @max-xl/model:size-[calc(var(--spacing-compact)+0.5rem)]"
@@ -416,13 +445,15 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
       disabled={!ready || saving || job.isFetching}
       onClick={() =>
         save.mutate(
-          { draft, patch, model },
+          { draft, patch },
           {
             onSuccess: (result) => {
               if (!mounted.current || edits.state[id]) return
               setSaved(true)
-              if (!projectId)
+              if (!projectId) {
+                if (model) queryClient.setQueryData(buildKey(result.id, script), model)
                 void navigate({ to: '/projects/$projectId', params: { projectId: result.id } })
+              }
             },
           },
         )
@@ -551,6 +582,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
                 projectId={projectId}
                 draft={draft}
                 show={open}
+                loadExample={loadExample}
                 maxSTL={Math.min(provider?.limits?.maxSTLMB ?? 20, 20)}
                 provider={provider}
                 hasKey={provider?.hasKey || provider?.provider === 'acp'}
@@ -571,6 +603,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
         )}
         <ModelPanel
           split={split}
+          cancelBuild={canStop ? cancelBuild : undefined}
           trackWidth={trackWidth}
           header={header}
           runtime={runtime}
@@ -627,10 +660,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
                 value={null}
                 disabled={saving || job.isFetching}
                 items={examples.map(([title]) => ({ value: title, label: title }))}
-                onChange={(value) => {
-                  const example = examples.find(([title]) => title === value)
-                  if (example) load(example[0], example[1])
-                }}
+                onChange={loadExample}
               />
               <Dialog.Close className="tool" aria-label="Close editor">
                 <Icon icon={MultiplicationSignIcon} size={16} />
@@ -639,7 +669,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
             <textarea
               aria-label="Script"
               spellCheck={false}
-              className="min-h-0 flex-1 resize-none rounded-lg bg-card p-3 font-mono text-ui leading-relaxed inset-ring-1 inset-ring-border"
+              className="min-h-0 flex-1 resize-none rounded-lg bg-background p-3 font-mono text-ui leading-relaxed inset-ring-1 inset-ring-border"
               disabled={saving}
               value={script}
               onChange={(e) => update({ script: e.target.value })}
@@ -661,20 +691,63 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
               </p>
             )}
             <footer className="flex items-center justify-end gap-3">
-              <span className="grow text-muted-foreground">PGS · {lineCount(script)}</span>
+              <span role="status" className="grow text-muted-foreground">
+                {canStop
+                  ? 'Building'
+                  : cancelled === script
+                    ? 'Build cancelled'
+                    : `PGS · ${lineCount(script)}`}
+              </span>
               <Dialog.Close className="text-action">Done</Dialog.Close>
-              {runtime.cad && (
-                <button
-                  className="primary"
-                  title="Build (Ctrl + Enter)"
-                  disabled={!script.trim() || job.isFetching || saving}
-                  onClick={build}
-                >
-                  <Icon icon={PlayIcon} size={16} />
-                  {job.isFetching ? 'Building' : 'Build'}
+              {canStop ? (
+                <button className="primary" onClick={cancelBuild}>
+                  <Icon icon={StopIcon} size={16} />
+                  Cancel build
                 </button>
+              ) : (
+                runtime.cad && (
+                  <button
+                    className="primary"
+                    title="Build (Ctrl + Enter)"
+                    disabled={!script.trim() || job.isFetching || saving}
+                    onClick={build}
+                  >
+                    <Icon icon={PlayIcon} size={16} />
+                    {job.isFetching ? 'Building' : 'Build'}
+                  </button>
+                )
               )}
             </footer>
+            <AlertDialog.Root
+              open={!!replacement}
+              onOpenChange={(next) => {
+                if (!next) setReplacement(undefined)
+              }}
+            >
+              <AlertDialog.Portal className={dark ? 'dark' : ''}>
+                <AlertDialog.Backdrop className="sheet-backdrop fixed inset-0 z-60 bg-overlay" />
+                <AlertDialog.Popup inert={!replacement} className="sheet z-70 h-fit w-sm p-5">
+                  <AlertDialog.Title className="text-heading font-bold">
+                    Replace this script?
+                  </AlertDialog.Title>
+                  <AlertDialog.Description className="mt-2 leading-relaxed text-muted-foreground">
+                    Loading an example replaces the part name and script. Unsaved edits will be
+                    lost.
+                  </AlertDialog.Description>
+                  <div className="mt-5 flex justify-end gap-3">
+                    <AlertDialog.Close className="action">Cancel</AlertDialog.Close>
+                    <AlertDialog.Close
+                      className="primary"
+                      onClick={() => {
+                        if (replacement) update(replacement)
+                      }}
+                    >
+                      Replace script
+                    </AlertDialog.Close>
+                  </div>
+                </AlertDialog.Popup>
+              </AlertDialog.Portal>
+            </AlertDialog.Root>
           </Dialog.Popup>
         </Dialog.Portal>
       </Dialog.Root>
@@ -689,6 +762,7 @@ function Chat({
   draft,
   show,
   maxSTL,
+  loadExample,
   provider,
   hasKey,
   changed,
@@ -700,6 +774,7 @@ function Chat({
   draft: Draft
   show: () => void
   maxSTL: number
+  loadExample: (title: string) => void
   provider?: Status
   hasKey?: boolean
   changed: boolean
@@ -867,7 +942,7 @@ function Chat({
           ) : (
             <>
               <h3 className="mb-3 text-caption font-semibold text-muted-foreground uppercase">
-                Try a suggestion
+                {conversation.available ? 'Try a suggestion' : 'Example scripts'}
               </h3>
               {examples.map(([title]) => (
                 <button
@@ -875,6 +950,7 @@ function Chat({
                   className="mb-2.5 flex min-h-11 w-full items-center gap-2 rounded-lg border border-border bg-card px-2.5 text-left font-medium hover:bg-selection"
                   disabled={saving}
                   onClick={() => {
+                    if (!conversation.available) return loadExample(title)
                     setPrompt(title)
                     message.current?.focus()
                   }}
@@ -885,7 +961,9 @@ function Chat({
                 </button>
               ))}
               <p className="text-xs text-muted-foreground">
-                Tip: include dimensions in mm for precise builds.
+                {conversation.available
+                  ? 'Tip: include dimensions in mm for precise builds.'
+                  : 'Open an example to edit and build it in this browser.'}
               </p>
             </>
           )}
@@ -987,7 +1065,13 @@ function Chat({
               if (!event.repeat) event.currentTarget.form?.requestSubmit()
             }
           }}
-          placeholder={running ? 'Add an instruction' : 'What would you like to model?'}
+          placeholder={
+            running
+              ? 'Add an instruction'
+              : conversation.available
+                ? 'What would you like to model?'
+                : 'Draft a message · Sending unavailable'
+          }
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
         />

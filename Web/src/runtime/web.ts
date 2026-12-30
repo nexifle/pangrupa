@@ -6,7 +6,8 @@ import {
   type Runtime,
   type Status,
 } from './index'
-import { browserProjects } from './projects'
+import { browserProjects } from '../persistence/projects'
+import { browserCAD } from './browser-cad'
 import { checkVision, providerRequest } from './vision'
 import { normalizeReasoning, reasoningError } from './reasoning'
 
@@ -199,6 +200,8 @@ export function webRuntime(): Runtime {
     return Array.from(ids, ([id, name]) => ({ id, name }))
   }
   return {
+    offline: true,
+    ...browserCAD(),
     storage: 'in this browser',
     projects: browserProjects(),
     credentials: { session: 'Tab memory until you reload or close this page', vault },

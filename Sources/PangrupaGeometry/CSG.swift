@@ -588,7 +588,12 @@ public enum CSG {
             }
         }
         defer { pangrupa_manifold_free(res) }
-        guard res.status == 0 else { return nil }
+        guard res.status == 0 else {
+            #if os(WASI)
+            if failureStatus == nil { failureStatus = res.status }
+            #endif
+            return nil
+        }
         guard res.triangle_count > 0, let vPtr = res.vertices, let iPtr = res.indices else {
             return .empty
         }
@@ -612,12 +617,21 @@ public enum CSG {
         return Mesh(triangles: out)
     }
 
+    #if os(WASI)
+    // One synchronous reactor per dedicated worker. Never publish a partial
+    // solid or attempt recursive BSP recovery on the limited WASM stack.
+    public static var failureStatus: Int32?
+    #endif
     /// Runs the boolean via Manifold first for watertight manifold output, then
     /// retries with the pure-Swift BSP ladder if either input is non-manifold.
     internal static func perform(_ op: Operation, _ a: Mesh, _ b: Mesh) -> Mesh {
         if let result = manifoldBoolean(op, a, b) {
             return result
         }
+        #if os(WASI)
+        if failureStatus == nil { failureStatus = -1 }
+        return .empty
+        #else
         let attempts: [(epsilon: Double, offset: Vec3)] = [
             (1e-6, .zero),
             (1e-4, .zero),
@@ -634,6 +648,7 @@ public enum CSG {
             if !isSuspicious(op, a, b, mesh) { return mesh }
         }
         return fallback(op, a, b)
+        #endif
     }
 
     /// True when an empty result cannot be explained by the operands.

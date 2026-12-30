@@ -6,8 +6,18 @@
 // with `.runtime` stage and, where possible, the offending line.
 
 import Foundation
-import Dispatch
 import PangrupaGeometry
+#if os(WASI)
+// Dispatch isn't part of the WASI SDK. systemUptime uses CLOCK_MONOTONIC.
+private struct DispatchTime {
+    let uptimeNanoseconds: UInt64
+    static func now() -> Self {
+        Self(uptimeNanoseconds: UInt64(ProcessInfo.processInfo.systemUptime * 1e9))
+    }
+}
+#else
+import Dispatch
+#endif
 
 /// Executions limits from §7 of the language contract.
 public struct InterpreterLimits: Sendable, Equatable {

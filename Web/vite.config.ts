@@ -2,13 +2,16 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwind from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
+import { offlineAssets } from './offline-assets'
 
 export default defineConfig(({ mode }) => ({
   base: './',
+  worker: { format: 'es' },
   plugins: [
     tanstackRouter({ target: 'react' }),
     react(),
     tailwind(),
+    mode === 'web' && offlineAssets(),
     {
       name: 'select-runtime',
       transformIndexHtml: {

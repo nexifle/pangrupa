@@ -32,8 +32,13 @@ declare module '@tanstack/react-router' {
   }
 }
 export function start(runtime: Runtime) {
+  // Browser storage and the CAD worker are available even when navigator.onLine is false.
+  const networkMode = runtime.offline ? 'always' : 'online'
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    defaultOptions: {
+      queries: { networkMode, retry: false, staleTime: Infinity },
+      mutations: { networkMode, retry: false },
+    },
   })
   runtime.credentials.vault?.onStorageChange(() => {
     queryClient.removeQueries({ queryKey: catalogKey })
