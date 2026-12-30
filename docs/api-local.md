@@ -14,7 +14,7 @@ Tanpa argumen, `pangrupa` membuka peramban bawaan setelah server siap. Klik ikon
 
 Jika Anda menjalankan pintasan **Pangrupa Local** lagi, proses kedua meminta server yang memegang kunci ruang kerja untuk membuka tab baru. Pesan antarproses hanya berisi permintaan **Open**. Server aktif membuat kode sekali pakai untuk setiap tab. Port, kode, dan URL tidak melewati saluran ini.
 
-- Linux dan macOS memakai pipa bernama `.open` dengan izin `0600`. Di Linux, ikon memerlukan GTK 3 dan panel XEmbed. Di macOS, aplikasi memakai ikon di bar menu dan menangani permintaan buka ulang dari sistem.
+- Linux dan macOS memakai pipa bernama `.open` dengan izin `0600`. Di Linux, ikon panel memakai GTK 3. Di GNOME Wayland, aktifkan ekstensi AppIndicator dan pasang `libayatana-appindicator3-1` (Ubuntu). Pilih **Open** untuk membuka tab baru atau **Quit** untuk menghentikan server. Di X11, Local mengutamakan panel XEmbed agar klik utama langsung membuka tab. Di macOS, aplikasi memakai ikon di bar menu dan menangani permintaan buka ulang dari sistem.
 - Di Windows, `pangrupa.exe` memakai ikon area notifikasi Windows dan semafor bernama dalam sesi masuk pengguna. Nama semafor mengacu pada identitas direktori ruang kerja. Hanya akun pengguna tersebut yang mendapat izin untuk mengirim permintaan.
 
 Integrasi macOS dan Windows masih memerlukan pengujian di masing-masing sistem.

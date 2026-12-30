@@ -45,8 +45,18 @@ system libraries are still required. The archive contains only `local/bin/pangru
 its CLI symlink, an icon and the optional shortcut installer. The executable alone
 contains the Swift runtime, UI, prompts and skills. Debug builds require Swift.
 Keep `Packaging/out/local` together or move it before installing the shortcut.
-The Linux launcher uses GTK 3 and an XEmbed tray host when available; quit from
-web Settings on desktops with no tray.
+The Linux launcher loads GTK 3 at runtime for the optional tray. On GNOME Wayland,
+enable the AppIndicator extension and install `libayatana-appindicator3-1` (Ubuntu).
+Use the icon menu to **Open** a new tab or **Quit** Local. On X11, an XEmbed panel
+also supports opening a tab with a primary click. Without a tray, launch the shortcut
+again to reopen Local or quit from web Settings. CLI and `serve --no-open` need
+neither GUI library.
+
+Optional manual tray check: launch Local in a test account on GNOME Wayland.
+Confirm a single Pangrupa icon appears, close the browser tab, and choose **Open**.
+The new tab should load the same workspace on the same port. Choose **Quit** and
+check that the icon disappears and the port closes. Repeat on Xfce/X11, checking
+both primary click and the right-click menu.
 
 On macOS the shell build creates `Pangrupa-Local-trial-macos-<arch>.zip`.
 Extract `Pangrupa Local.app` and run `Contents/MacOS/pangrupa` for the CLI.
