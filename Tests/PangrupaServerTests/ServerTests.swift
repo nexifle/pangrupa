@@ -183,11 +183,11 @@ final class ServerTests: XCTestCase {
         let missingCSRF = await allowed(host, origin, false, nil, cookie)
         XCTAssertFalse(missingCSRF)
     }
-    func testSingleUseLaunchAndBoundedEvents() async throws {
+    func testInvalidLaunchAndBoundedEvents() async throws {
         let session = Session(port: 8765, code: "launch")
         let result = try await session.redeem("launch")
         XCTAssertTrue(result.cookie.contains("HttpOnly; SameSite=Strict"))
-        do { _ = try await session.redeem("launch"); XCTFail("reused launch code") }
+        do { _ = try await session.redeem("invalid"); XCTFail("accepted invalid launch code") }
         catch let error as Failure { XCTAssertEqual(error, .forbidden) }
         let events = Events()
         let stream = await events.subscribe()

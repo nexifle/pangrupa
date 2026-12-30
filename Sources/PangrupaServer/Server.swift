@@ -49,28 +49,20 @@ actor Session {
 
     nonisolated let host: String
     nonisolated var origin: String { "http://" + host }
-    private var launches: [String: ContinuousClock.Instant] = [:]
+    // One private link per running instance, shared across browser profiles.
+    private let launchCode: String
     private var authenticated = false
     private var stopping = false
     private(set) var didBind = false
     func bound() { didBind = true }
 
     func issue() -> String? {
-        guard !stopping else { return nil }
-        let now = ContinuousClock.now
-        launches = launches.filter { $0.value > now }
-        if launches.count >= 32, let oldest = launches.min(by: { $0.value < $1.value }) {
-            launches[oldest.key] = nil
-        }
-        let code = Self.token()
-        launches[code] = now + .seconds(300)
-        return origin + "/#code=" + code
+        stopping ? nil : origin + "/#code=" + launchCode
     }
 
     func stop() -> Bool {
         guard !stopping else { return false }
         stopping = true
-        launches.removeAll()
         return true
     }
     private let cookie: String
@@ -78,7 +70,7 @@ actor Session {
 
     init(port: Int, code: String) {
         host = "127.0.0.1:\(port)"
-        launches[code] = .now + .seconds(300)
+        launchCode = code
         cookie = "pangrupa_\(port)=\(Self.token())"
     }
 
@@ -99,7 +91,7 @@ actor Session {
     }
 
     func redeem(_ code: String) throws -> (cookie: String, csrf: String) {
-        guard !stopping, let expiry = launches.removeValue(forKey: code), .now < expiry else { throw Failure.forbidden }
+        guard !stopping, code == launchCode else { throw Failure.forbidden }
         authenticated = true
         return (cookie + "; Path=/api/v1; HttpOnly; SameSite=Strict", csrf)
     }

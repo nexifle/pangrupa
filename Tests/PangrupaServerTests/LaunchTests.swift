@@ -41,11 +41,13 @@ extension ServerTests {
         XCTAssertThrowsError(try LocalServer.validateWindowsTempPath(over, processID: 1234, ticks: 99_999_999))
     }
 
-    func testLocalLaunchCodesAreSingleUseAndPreserveOpenTabs() async throws {
-        let session = Session(port: 55000, code: "initial")
-        let first = try await session.redeem("initial")
-        let replay = try? await session.redeem("initial")
-        XCTAssertNil(replay)
+    func testLocalLaunchLinkWorksAcrossProfilesUntilQuit() async throws {
+        let code = Session.token()
+        let session = Session(port: 55000, code: code)
+        let first = try await session.redeem(code)
+        let restarted = Session(port: 55000, code: Session.token())
+        let staleLink = try? await restarted.redeem(code)
+        XCTAssertNil(staleLink)
         let url = await session.issue()
         let second = try await session.redeem(String(try XCTUnwrap(url).suffix(64)))
         XCTAssertEqual(first.cookie, second.cookie)

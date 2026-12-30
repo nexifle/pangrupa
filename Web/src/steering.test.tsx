@@ -8,6 +8,7 @@ import { localRuntime } from './runtime/local'
 const context = vi.hoisted(() => ({ current: {} }))
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
+  useRouter: () => ({ state: { location: { pathname: '/' } } }),
   useRouteContext: () => context.current,
 }))
 afterEach(() => {

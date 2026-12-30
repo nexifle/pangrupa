@@ -160,7 +160,7 @@ Kapasitas gabungan memori linear WASM mencapai 84,67 MB setelah evaluasi dan 105
 
 ### Server lokal
 
-- [x] Dengarkan hanya pada alamat loopback. Validasi `Host`, `Origin`, dan sesi pada HTTP serta WebSocket. Gunakan kode pembuka sekali pakai, kuki sesi `HttpOnly` dan `SameSite=Strict`, perlindungan CSRF, serta kebijakan konten yang membatasi koneksi React ke server sendiri. Jangan mencatat kode atau kunci.
+- [x] Dengarkan hanya pada alamat loopback. Validasi `Host`, `Origin`, dan sesi pada HTTP serta WebSocket. Gunakan tautan privat yang berlaku hingga server berhenti, kuki sesi `HttpOnly` dan `SameSite=Strict`, perlindungan CSRF, serta kebijakan konten yang membatasi koneksi React ke server sendiri. Jangan mencatat kode atau kunci.
 - [x] Jangan sediakan proksi URL bebas atau eksekusi perintah shell dari halaman web. Batasi akses berkas ke proyek yang disetujui. Ikat rahasia ke penyedia dan alamat tujuan. Minta konfirmasi saat alamat berubah dan jangan teruskan kredensial lintas tujuan saat pengalihan.
 - [x] Pertahankan server dan pekerjaan aktif saat tab atau peramban ditutup. Tangani port sibuk dan konflik perubahan proyek antartab. Hentikan proses anak ACP saat server keluar.
 
@@ -211,7 +211,7 @@ Perintah `models` memakai layanan Swift yang sama dengan B untuk HTTP dan `agy`,
 Di Linux, uji CLI tanpa sesi grafis dan pembukaan sesi antara CLI dan Local lulus. Uji pintasan, ikon tray, `Open`, `Quit`, serta peluncuran ulang lulus di Xfce pada Xvfb. Lihat [hasil uji Linux](fase-3-paritas.md#peluncuran-di-linux). Pengujian ini belum mencakup Wayland, macOS, atau Windows.
 
 - [ ] Saat pengguna membuka pintasan desktop atau menjalankan `pangrupa` tanpa argumen, tampilkan ikon tray dan buka UI di peramban bawaan segera setelah server siap. Jika Pangrupa sudah berjalan, minta proses yang aktif membuka UI tanpa membuat server atau ikon kedua. Batasi komunikasi antarproses ke pengguna yang sama.
-- [ ] Klik utama pada ikon membuka UI. Menu konteks hanya berisi **Open** dan **Quit**. **Open** melakukan tindakan yang sama dengan klik utama. Gunakan kode pembuka sekali pakai yang baru untuk setiap pembukaan. Menutup tab tidak menghapus ikon atau menghentikan server.
+- [ ] Klik utama pada ikon membuka UI. Menu konteks hanya berisi **Open** dan **Quit**. **Open** melakukan tindakan yang sama dengan klik utama. Gunakan tautan privat yang sama selama server berjalan. Menutup tab tidak menghapus ikon atau menghentikan server.
 - [ ] **Quit** menghentikan penerimaan pekerjaan baru, membatalkan pekerjaan aktif secara aman, menyelesaikan penulisan jurnal, menghentikan agen ACP milik server, menutup koneksi dan port, lalu menghapus ikon dan mengakhiri proses. Jangan tutup peramban atau proses CLI mandiri.
 - [ ] Uji pintasan berulang, klik ikon, kedua pilihan menu, penutupan tab, pembukaan kembali, dan peluncuran setelah **Quit** di desktop nyata Linux, macOS, dan Windows. Catat lingkungan yang membatasi klik utama atau tidak menyediakan tray. Sediakan cara keluar dari UI lokal jika tray tidak tersedia. Uji pula bahwa subperintah CLI berjalan tanpa sesi grafis.
 

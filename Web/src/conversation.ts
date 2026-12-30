@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { createStore, useSelector } from '@tanstack/react-store'
-import { useRouteContext, useNavigate } from '@tanstack/react-router'
+import { useRouteContext, useNavigate, useRouter } from '@tanstack/react-router'
 import { skipToken, useQuery, useMutation } from '@tanstack/react-query'
 import type { Direction, Draft, History, Job } from './runtime'
 import { attachments, validateFiles } from './runtime/portable'
@@ -63,6 +63,7 @@ export function useConversation(projectId?: string) {
   const { runtime, queryClient: cache } = useRouteContext({ from: '__root__' })
   const jobs = runtime.ai.jobs
   const navigate = useNavigate()
+  const router = useRouter()
   const key = projectId ?? 'new'
   const { input, attempt, delivery } = useSelector(composers, (state) => state[key] ?? empty)
   const steering = !!delivery && !delivery.error
@@ -201,7 +202,7 @@ export function useConversation(projectId?: string) {
         cache.setQueryData(['admission', target], { pending: true })
         cache.setQueryData(['admission', undefined], { pending: false })
         // Give a first prompt its own reloadable URL before waiting for the job.
-        if (mounted.current && !edits.state.new && (location.hash === '#/' || !location.hash)) {
+        if (mounted.current && !edits.state.new && router.state.location.pathname === '/') {
           void navigate({ to: '/projects/$projectId', params: { projectId: target } })
         }
       }

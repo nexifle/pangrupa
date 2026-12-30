@@ -85,8 +85,7 @@ public enum LocalServer {
                         }
                         if shouldOpen {
                             tray.start(directory: vault.directory)
-                            if launch == nil { openBrowserURL(url) }
-                            else { tray.open() } // The launch file has its own single-use code.
+                            openBrowserURL(url)
                         }
                     }
                     ProcessACPTransport.shutdownAll()

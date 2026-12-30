@@ -109,7 +109,7 @@ try {
   page.setDefaultTimeout(30000)
   const external = []
   // Log fixed route labels and known codes only. URLs, headers, response text
-  // and browser console messages may contain one-time codes or credentials.
+  // and browser console messages may contain private links or credentials.
   const stage = label => console.log(`Smoke: ${label}`)
   const routeLabel = request => {
     const { origin, pathname } = new URL(request.url())
@@ -206,7 +206,7 @@ try {
   assert.equal(fromReact.script, script)
   assert.equal(fromReact.session.title, 'From React')
   assert.equal(json('sessions').length, 2)
-  await page.waitForURL(`${url.origin}/#/projects/${project.id}`)
+  await page.waitForURL(current => current.hash === `${url.hash}#/projects/${project.id}`)
   // Start observing at document commit, before the application issues its
   // first request but after speculative paints from the prior page.
   stage('reloading saved project')
@@ -225,7 +225,15 @@ try {
   const { csrf } = await (await client.get(api + 'session')).json()
   const headers = { Origin: url.origin, 'X-CSRF-Token': csrf }
   const post = (path, data, h = headers) => client.post(api + path, { headers: h, data })
-  assert.equal((await post('session', { code: url.hash.slice(6) })).status(), 403)
+  assert.equal((await post('session', { code: 'invalid' })).status(), 403)
+  stage('opening the copied project link in an independent browser profile')
+  const other = await browser.newPage()
+  assert.equal((await other.request.get(api + 'session')).status(), 403)
+  await other.goto(page.url()).catch(() => { throw new Error('Copied link navigation failed') })
+  await other.getByTestId('dimensions').waitFor({ timeout: 30000 })
+  assert.equal((await other.request.get(api + 'session')).status(), 200)
+  assert.equal((await client.get(api + 'session')).status(), 200)
+  await other.close()
   assert.equal((await post('projects', project)).status(), 409)
   assert.equal((await post('quit', {}, { Origin: url.origin })).status(), 403)
   assert.equal((await post('quit', {}, { ...headers, Origin: 'https://invalid.example' })).status(), 403)
@@ -240,7 +248,7 @@ try {
   await assert.rejects(fetch(url.origin))
   assert(!page.isClosed())
   assert.equal(json('show', project.id).messages.length, 2)
-  console.log('React ↔ CLI, stale save, single-use code, WebSocket auth, Quit with idle TCP and stalled WebSocket, and port closure passed')
+  console.log('React ↔ CLI, stale save, cross-profile link, WebSocket auth, Quit with idle TCP and stalled WebSocket, and port closure passed')
 } finally {
   idle?.destroy()
   stalled?.destroy()

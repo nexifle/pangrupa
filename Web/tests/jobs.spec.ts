@@ -194,7 +194,7 @@ test('Local streaming without CORS: one paid request across navigation, disconne
   }
 })
 
-test('Local rejects invalid session, origin, reused launch code, missing CSRF and out-of-project paths', async ({
+test('Local rejects invalid session, origin, wrong launch code, missing CSRF and out-of-project paths', async ({
   page,
   localURL,
   request,
@@ -204,7 +204,7 @@ test('Local rejects invalid session, origin, reused launch code, missing CSRF an
   const api = origin + '/api/v1'
   const cookies = await context.cookies(api + '/session')
   expect(cookies[0]).toMatchObject({ httpOnly: true, sameSite: 'Strict' })
-  expect(page.url()).not.toContain('code=')
+  expect(new URL(page.url()).hash.startsWith(hash)).toBe(true)
   const headers = { Origin: origin }
   const session = await page.request.get(api + '/session')
   const { csrf } = await session.json()
@@ -215,7 +215,7 @@ test('Local rejects invalid session, origin, reused launch code, missing CSRF an
       await page.request.get(api + '/provider', { headers: { Origin: 'https://example.invalid' } })
     ).status(),
   ).toBe(403)
-  const code = new URLSearchParams(hash.slice(1)).get('code')
+  const code = 'invalid'
   expect((await page.request.post(api + '/session', { data: { code }, headers })).status()).toBe(
     403,
   )

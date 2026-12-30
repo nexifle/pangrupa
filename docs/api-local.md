@@ -12,7 +12,7 @@ Skrip pengemasan memasang dependensi dari `Web/package-lock.json`, menjalankan `
 
 Tanpa argumen, `pangrupa` membuka peramban bawaan setelah server siap. Klik ikon di area notifikasi atau pilih **Open** untuk membuka tab baru. Jika ikon tidak muncul, gunakan **Quit** di pengaturan web.
 
-Jika Anda menjalankan pintasan **Pangrupa** lagi, proses kedua meminta server yang memegang kunci ruang kerja untuk membuka tab baru. Pesan antarproses hanya berisi permintaan **Open**. Server aktif membuat kode sekali pakai untuk setiap tab. Port, kode, dan URL tidak melewati saluran ini.
+Jika Anda menjalankan pintasan **Pangrupa** lagi, proses kedua meminta server yang memegang kunci ruang kerja untuk membuka tab baru. Pesan antarproses hanya berisi permintaan **Open**. Server membuka tautan yang sama selama masih berjalan. Port, kode, dan URL tidak melewati saluran ini.
 
 - Linux dan macOS memakai pipa bernama `.open` dengan izin `0600`. Di Linux, ikon panel memakai GTK 3. Di GNOME Wayland, aktifkan ekstensi AppIndicator dan pasang `libayatana-appindicator3-1` (Ubuntu). Pilih **Open** untuk membuka tab baru atau **Quit** untuk menghentikan server. Di X11, Local mengutamakan panel XEmbed agar klik utama langsung membuka tab. Di macOS, aplikasi memakai ikon di bar menu dan menangani permintaan buka ulang dari sistem.
 - Di Windows, `pangrupa.exe` memakai ikon area notifikasi Windows dan semafor bernama dalam sesi masuk pengguna. Nama semafor mengacu pada identitas direktori ruang kerja. Hanya akun pengguna tersebut yang mendapat izin untuk mengirim permintaan.
@@ -42,8 +42,8 @@ Opsi `--port` menerima angka 1024 sampai 65535. Tanpa opsi itu, server memilih p
 
 Alamat dasar API adalah `http://127.0.0.1:PORT/api/v1`. Dalam tabel berikut, semua jalur relatif terhadap alamat itu. Server memeriksa `Host` beserta port. `Origin` harus sama persis jika ada dan wajib untuk `POST` serta WebSocket. Aset publik tidak memerlukan sesi.
 
-1. Ambil `code` dari fragmen `#code=...`, lalu segera hapus fragmen dari riwayat peramban. Kirim `POST /session` dengan JSON `{"code":"..."}`. Kode berlaku lima menit dan hanya sekali pakai.
-2. Simpan `csrf` dari respons `{"csrf":"..."}` di memori. Peramban menyimpan kuki `HttpOnly; SameSite=Strict; Path=/api/v1`. Saat memuat ulang halaman, gunakan `GET /session` dengan kuki untuk memperoleh `csrf` lagi.
+1. Salin seluruh URL dari bilah alamat untuk membuka proyek yang sama di peramban atau profil lain di komputer ini, termasuk jendela privat. Tautan memberi akses ke seluruh ruang kerja hingga server berhenti. Jangan bagikan tautan atau tangkapan layar yang menampilkan kode. Kode dapat tersimpan dalam riwayat peramban.
+2. Pada URL `#code=...#/projects/...`, ambil kode sebelum tanda `#` kedua. Kirim `POST /session` dengan JSON `{"code":"..."}`. Simpan `csrf` dari respons di memori. Peramban menyimpan kuki `HttpOnly; SameSite=Strict; Path=/api/v1`. Tanpa kode, `GET /session` memerlukan kuki yang masih berlaku.
 3. Setiap `POST` memakai `Content-Type: application/json`. Setelah sesi terbentuk, sertakan `X-CSRF-Token: <csrf>` pada setiap `POST`. Batas bawaan untuk isi JSON adalah 512.000 bita. Pengecualian: 64 MiB untuk `/projects/import`, 40 MiB untuk `/jobs`, dan 200 KiB untuk `/jobs/:jobId/steer`. Server tidak memberikan izin CORS.
 
 Menutup tab tidak menghentikan server. Pilih **Quit** atau kirim `POST /quit` dengan isi `{}`, kuki, dan token CSRF. Di Linux dan macOS, `Ctrl+C` atau `SIGTERM` juga memulai penghentian. Respons `{"quitting":true}` menandai awal penghentian. Server menolak pekerjaan baru, membatalkan pekerjaan aktif, dan menyelesaikan penulisan proyek. Peramban dan proses CLI mandiri tetap berjalan.
