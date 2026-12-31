@@ -13,7 +13,9 @@ jobs:
       fail-fast: false
       matrix:
         # VS 2022's STL supports Swift 6.4's Clang; VS 2026 requires Clang 22.
-        os: [ubuntu-24.04, xcode-27, windows-2022]
+        os: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows-only')
+              && '["windows-2022"]' || '["ubuntu-24.04","xcode-27","windows-2022"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 100
     env:
@@ -105,6 +107,28 @@ jobs:
       - name: Build native Linux or macOS package
         if: runner.os != 'Windows'
         run: sh Packaging/build-local.sh release
+      - name: Prepare private Windows test directory
+        id: windows_temp
+        if: runner.os == 'Windows'
+        run: |
+          # SwiftNIO appends a wakeup socket name to TMP (108 bytes including NUL).
+          $env:PANGRUPA_TEST_DIR = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName())
+          New-Item -ItemType Directory -Path $env:PANGRUPA_TEST_DIR | Out-Null
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          icacls $env:PANGRUPA_TEST_DIR /setowner "*$sid"
+          if ($LASTEXITCODE) { throw 'Cannot set test directory owner' }
+          icacls $env:PANGRUPA_TEST_DIR /inheritance:r /grant:r "*${sid}:(OI)(CI)F"
+          if ($LASTEXITCODE) { throw 'Cannot secure test directory' }
+          $acl = Get-Acl -LiteralPath $env:PANGRUPA_TEST_DIR
+          if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid -or !$acl.AreAccessRulesProtected) {
+            throw 'Expected current user ownership and a protected test directory ACL'
+          }
+          "PANGRUPA_TEST_DIR=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
+          "TEMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
+          "TMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
+      - name: Test Windows IPC, leases and native storage before packaging
+        if: runner.os == 'Windows'
+        run: swift test --disable-automatic-resolution --filter 'ServerTests.testLocal|WindowsStorageTests'
       - name: Build the Windows installer and verification ZIP
         if: runner.os == 'Windows'
         run: |
@@ -143,25 +167,6 @@ jobs:
           writeFileSync('Packaging/out/SHA256SUMS', `${hash}  ${name}\n`, { flag: 'wx' })
           appendFileSync(process.env.GITHUB_OUTPUT, `file=${file}\nsha256=${hash}\n`)
           NODE
-      - name: Prepare private Windows test directory
-        id: windows_temp
-        if: runner.os == 'Windows'
-        run: |
-          # SwiftNIO appends a wakeup socket name to TMP (108 bytes including NUL).
-          $env:PANGRUPA_TEST_DIR = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName())
-          New-Item -ItemType Directory -Path $env:PANGRUPA_TEST_DIR | Out-Null
-          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-          icacls $env:PANGRUPA_TEST_DIR /setowner "*$sid"
-          if ($LASTEXITCODE) { throw 'Cannot set test directory owner' }
-          icacls $env:PANGRUPA_TEST_DIR /inheritance:r /grant:r "*${sid}:(OI)(CI)F"
-          if ($LASTEXITCODE) { throw 'Cannot secure test directory' }
-          $acl = Get-Acl -LiteralPath $env:PANGRUPA_TEST_DIR
-          if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid -or !$acl.AreAccessRulesProtected) {
-            throw 'Expected current user ownership and a protected test directory ACL'
-          }
-          "PANGRUPA_TEST_DIR=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
-          "TEMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
-          "TMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
       - name: Install browser
         working-directory: Web
         run: npx playwright install chromium
@@ -217,7 +222,7 @@ jobs:
         if: runner.os == 'Linux'
         run: swift test --disable-automatic-resolution
       - name: Launch, reopen IPC, leases and native storage
-        if: ${{ !cancelled() && ((runner.os == 'Windows' && steps.windows_temp.outcome == 'success') || (runner.os == 'macOS' && success())) }}
+        if: runner.os == 'macOS'
         run: swift test --disable-automatic-resolution --filter 'ServerTests.testLocal|WindowsStorageTests'
       - name: Confirm tested package is unchanged
         shell: bash

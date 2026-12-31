@@ -62,7 +62,13 @@ final class WindowsStorageTests: XCTestCase {
         let regular = root.appendingPathComponent("source")
         let alias = root.appendingPathComponent("alias")
         try WindowsStorage.createExclusive(regular, data: Data([1]))
-        try FileManager.default.linkItem(at: regular, to: alias)
+        // Foundation's Windows linkItem creates a symbolic link, not an NTFS hard link.
+        let linked = alias.path.withCString(encodedAs: UTF16.self) { newName in
+            regular.path.withCString(encodedAs: UTF16.self) { existingName in
+                CreateHardLinkW(newName, existingName, nil)
+            }
+        }
+        guard linked else { return XCTFail("CreateHardLinkW failed: \(GetLastError())") }
         for name in ["source:ads", "NUL.log", "COM1", "alias", "source"] {
             let file = root.appendingPathComponent(name)
             XCTAssertThrowsError(try WindowsStorage.read(file, limit: 10), name)
