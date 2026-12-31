@@ -1,0 +1,116 @@
+.missing-page {
+  height: 100dvh;
+  overflow: auto;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  padding: 90px 22px;
+  background: var(--background);
+  color: var(--foreground);
+  font:
+    14px/1.55 Inter,
+    sans-serif;
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background:
+      repeating-linear-gradient(25deg, var(--border) 0 1px, transparent 1px 80px),
+      repeating-linear-gradient(-25deg, var(--border) 0 1px, transparent 1px 80px);
+    mask-image: linear-gradient(transparent 5%, black 35%, transparent 62%);
+  }
+  header {
+    position: absolute;
+    top: 22px;
+    left: clamp(20px, 3vw, 48px);
+    right: clamp(20px, 3vw, 48px);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  header a,
+  .back,
+  header button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+  header a {
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    font-size: 15px;
+  }
+  header button {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: var(--glass-pill);
+    box-shadow:
+      0 0 0 1px var(--border),
+      0 4px 14px var(--border);
+    cursor: pointer;
+  }
+  section {
+    margin: auto;
+    text-align: center;
+    max-width: 100%;
+  }
+  section > svg {
+    width: min(345px, 100%);
+    margin: 0 auto 18px;
+  }
+  h1 {
+    font-size: clamp(26px, 4vw, 34px);
+    line-height: 1.2;
+    letter-spacing: -0.045em;
+    font-weight: 700;
+  }
+  p {
+    max-width: 350px;
+    color: var(--muted-foreground);
+    margin: 12px auto 24px;
+    text-wrap: balance;
+  }
+  .back {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 10px 17px;
+    border-radius: 12px;
+    gap: 8px;
+  }
+  .back,
+  header button,
+  .back svg {
+    transition:
+      transform var(--glass-exit) var(--glass-ease),
+      background-color var(--glass-exit) ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .back:hover {
+      background: color-mix(in srgb, var(--primary) 85%, var(--clay));
+    }
+    .back:hover svg {
+      transform: translateX(-2px);
+    }
+    header button:hover {
+      background: var(--sidebar);
+    }
+  }
+  & :is(a, button):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 4px;
+  }
+  & :is(.back, button):active {
+    transform: scale(0.97);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & :is(.back, button, .back svg) {
+      transition: none;
+      transform: none !important;
+    }
+  }
+}

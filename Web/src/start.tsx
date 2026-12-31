@@ -5,17 +5,14 @@ import type { Runtime } from './runtime'
 import { catalogKey } from './runtime/catalog'
 import { routeTree } from './routeTree.gen'
 import './globals.css'
+import { NotFound } from './NotFound'
 
 function makeRouter(runtime: Runtime, queryClient: QueryClient, history = createHashHistory()) {
   return createRouter({
     routeTree,
     history,
     context: { runtime, queryClient },
-    defaultNotFoundComponent: () => (
-      <Link className="inline-block rounded-md p-1" to="/">
-        Page not found. Return to Parts
-      </Link>
-    ),
+    defaultNotFoundComponent: () => <NotFound />,
     defaultErrorComponent: ({ error }) => (
       <div role="alert" className="p-6">
         {error instanceof Error ? error.message : 'Page unavailable.'}{' '}

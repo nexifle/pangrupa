@@ -1,4 +1,4 @@
-import type { Archive, Job, Project, ProjectService } from '../runtime'
+import { MissingItem, type Archive, type Job, type Project, type ProjectService } from '../runtime'
 import { portable } from '../runtime/portable'
 
 type Contents = Pick<Archive, 'messages' | 'references'>
@@ -114,7 +114,7 @@ function read(id: string, includeHistory = true) {
     const project = tx.objectStore('projects').get(id)
     const history = includeHistory ? tx.objectStore('histories').get(id) : undefined
     return () => {
-      if (!project.result) throw new Error('Part not found.')
+      if (!project.result) throw new MissingItem('Part not found.')
       return {
         project: project.result as Project,
         history: history?.result as HistoryRecord | undefined,

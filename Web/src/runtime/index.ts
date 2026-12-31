@@ -1,3 +1,5 @@
+export class MissingItem extends Error {}
+
 export type Point3 = [number, number, number]
 export interface Model {
   modelId: string

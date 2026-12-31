@@ -9,7 +9,9 @@ export const Route = createRootRouteWithContext<Context>()({
 
 // A route-backed sheet must not tear down a camera, pending build or unsaved script.
 function Shell() {
-  const leaf = useMatches({ select: (matches) => matches.at(-1) })
+  const leaf = useMatches({
+    select: (matches) => (matches.some((match) => match._notFound) ? undefined : matches.at(-1)),
+  })
   if (!leaf || leaf.status === 'error' || leaf.status === 'notFound') return <Outlet />
   const projectId =
     leaf.routeId === '/projects/$projectId'

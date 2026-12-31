@@ -1,4 +1,4 @@
-import type { Runtime, Status } from './index'
+import { MissingItem, type Runtime, type Status } from './index'
 
 const root = '/api/v1'
 class Busy extends Error {}
@@ -20,6 +20,7 @@ async function request(path: string, csrf?: string, body?: unknown, signal?: Abo
   })
   if (!response.ok) {
     const error = await response.json().catch(() => null)
+    if (response.status === 404) throw new MissingItem(error?.message ?? 'Request failed (404)')
     if (response.status === 429 && error?.code === 'busy') throw new Busy(error.message)
     throw new Error(error?.message ?? `Request failed (${response.status})`)
   }
