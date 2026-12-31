@@ -107,8 +107,8 @@ enum Help {
         Overrides apply only to this turn and its repairs. Omitted options use
         saved settings, then provider defaults. Unsupported combinations fail.
         Do not combine model options with --offline-demo.
-        The turn needs an API key: set it in the app's Settings screen (or with
-        `\(PangrupaProduct.cliName) settings set apiKey -`). `--offline-demo` needs none.
+        For HTTP providers, set an API key in Local Settings or with
+        `\(PangrupaProduct.cliName) settings set apiKey -`. ACP and `--offline-demo` need none.
 
         EXIT
           1  the turn finished without a model, or the provider refused
@@ -221,13 +221,12 @@ enum Help {
           turnBudgetSeconds    whole-turn budget for repairs
           execTimeoutSeconds   engine timeout per execution
           maxSTLMB             largest STL the app will attach
-          acpAgent             id of the ACP agent profile to run (alias of
-                               acpAgentId; the profiles themselves are added and
-                               edited in the app's Settings screen)
+          acpAgent             saved ACP agent profile id (alias of acpAgentId)
 
-        The `acp` provider runs any Agent Client Protocol server: no API key and
-        no base URL, just the agent profile picked with `acpAgent`. `settings
-        show` lists the saved profiles read-only.
+        ACP uses the agent's own sign-in, not an API key or base URL. Select a
+        saved profile in Local Settings or with `settings set acpAgent <id>`.
+        To add or edit profiles, edit `llm.acp_agents` in settings.json.
+        Run `\(PangrupaProduct.cliName) doctor` to find the file.
 
         OPTIONS
           --json        Print the settings as JSON (the API key is masked)

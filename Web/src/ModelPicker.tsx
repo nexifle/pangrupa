@@ -67,7 +67,7 @@ export function ModelPicker({
           cancel()
           return
         }
-        pending.current = null
+        if (!next) pending.current = null
         setOpen(next)
         if (next) {
           if (event.type === 'mousedown' || event.type === 'click') input.current?.select()
@@ -84,8 +84,12 @@ export function ModelPicker({
         }}
         onKeyDownCapture={(event) => {
           if (event.nativeEvent.isComposing) return
-          if (event.key === 'Escape' && !open && pending.current) {
+          // The deferred open can precede Base UI mounting its Escape handler.
+          if (event.key === 'Escape' && (open || pending.current)) {
             pending.current = null
+            setOpen(false)
+            setQuery(null)
+            input.current?.focus()
             event.preventDefault()
             event.stopPropagation()
           }

@@ -1,6 +1,6 @@
 # Fase 6: uji `Auto` di Web dan Local
 
-[Uji Playwright](../Web/tests/phase6-renderer.spec.ts) memakai paket produksi Web (Swift WASM dalam Web Worker) dan `pangrupa-local` dengan aset bawaan. Keduanya menampilkan balok 40 × 30 × 20 mm dalam mode `Auto`. Chrome 158.0.8127.107 berjalan di Linux dengan Xvfb, Vulkan, GPU NVIDIA Ampere, dan jendela konten 1440 × 900 piksel.
+[Uji Playwright](../Web/tests/phase6-renderer.spec.ts) memakai paket produksi Web (Swift WASM dalam Web Worker) dan `pangrupa` dengan aset bawaan. Keduanya menampilkan balok 40 × 30 × 20 mm dalam mode `Auto`. Chrome 158.0.8127.107 berjalan di Linux dengan Xvfb, Vulkan, GPU NVIDIA Ampere, dan jendela konten 1440 × 900 piksel.
 
 Ketujuh skenario lulus dalam tiga pengulangan (21/21). Setelah kehilangan akses, IoU siluet terendah mencapai 99,89% untuk WebGPU dan 99,92% untuk WebGL2. Pada kedua mode, tinjauan 34 tangkapan layar pengulangan terakhir memperlihatkan sudut balok dan garis dimensi yang tetap sejajar saat beralih. Pada gambar `-zoom.png`, selisih mutlak rata-rata per kanal RGB terhadap WebGPU sebesar 0,09 untuk WebGL2 dan 0,40 untuk `MeshRaster` pada skala 0 sampai 255 (potongan x 360 sampai 1129, y 90 sampai 809).
 
@@ -37,9 +37,9 @@ Di Local, penguji menahan jawaban `/mesh`, membuka `Section`, mengeklik `Face` d
 Dari `Web/`, arahkan kedua variabel pertama ke paket yang akan diuji. Gunakan direktori bukti baru. Tanpa `PANGRUPA_TEST_GPU=1`, Playwright melewati WebGPU dan mengizinkan WebGL2 berbasis perangkat lunak, sehingga hasilnya tidak cukup untuk meluluskan uji perangkat keras.
 
 ```sh
-export PANGRUPA_WEB_DIST="$HOME/.pangrupa-sup/phase6/release/web"
-export PANGRUPA_TEST_BINARY="$HOME/.pangrupa-sup/phase6/release/pangrupa-local"
-export PANGRUPA_VIEWPORT_EVIDENCE="$HOME/.pangrupa-sup/phase6/renderer/ulang"
+export PANGRUPA_WEB_DIST="$PWD/dist/web"
+export PANGRUPA_TEST_BINARY="$PWD/../Packaging/out/local/bin/pangrupa"
+export PANGRUPA_VIEWPORT_EVIDENCE="$PWD/../Packaging/out/renderer/ulang"
 export TMPDIR="$PANGRUPA_VIEWPORT_EVIDENCE/tmp" PANGRUPA_TEST_DIR="$PANGRUPA_VIEWPORT_EVIDENCE/data"
 mkdir -p "$TMPDIR"
 PANGRUPA_TEST_GPU=1 PANGRUPA_BROWSER=chrome xvfb-run -a -s '-screen 0 1600x1000x24' \

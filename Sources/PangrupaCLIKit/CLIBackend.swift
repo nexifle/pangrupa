@@ -1,8 +1,7 @@
 import Foundation
 import PangrupaCore
 
-/// A host may present its own document store through the CLI's normal commands.
-/// No local-server dependency is required by the standalone desktop CLI.
+/// Local supplies its document store without coupling the CLI kit to the server.
 public protocol CLIBackend: Sendable {
     var paths: AppPaths { get }
     func lockSettings() throws -> AnyObject

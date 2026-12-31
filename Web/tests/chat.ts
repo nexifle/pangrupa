@@ -1,9 +1,10 @@
 // Test composition only. Never imported from either production entry point.
+import { openLocal } from '../src/localHistory'
 import { start } from '../src/start'
-import { localRuntime } from '../src/runtime/local'
 import { webRuntime } from '../src/runtime/web'
 
-const runtime = import.meta.env.MODE === 'native' ? await localRuntime() : webRuntime()
+const local = import.meta.env.MODE === 'native' ? await openLocal() : undefined
+const runtime = local?.runtime ?? webRuntime()
 const read = runtime.settings.read
 runtime.settings.read = async () => ({ ...(await read()), hasKey: true })
 const replies = new Map<string, { prompt: string; reply: string }>()
@@ -41,4 +42,4 @@ runtime.ai.jobs = {
     return () => {}
   },
 }
-start(runtime)
+start(runtime, local?.history)

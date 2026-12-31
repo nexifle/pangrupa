@@ -30,7 +30,7 @@ export const test = base.extend<{ localURL: string }>({
     const proc = spawn(
       process.env.PANGRUPA_TEST_BINARY ??
         process.env.PANGRUPA_DEV_BINARY ??
-        resolve('../.build/debug/pangrupa-local'),
+        resolve('../.build/debug/pangrupa'),
       [
         'serve',
         ...(process.env.PANGRUPA_TEST_BINARY ? [] : ['--assets', resolve('dist/local')]),
@@ -78,20 +78,24 @@ export async function build(page: Page, script = 'let part = Box(40, 30, 20)') {
 }
 
 // Runs in the page, before building the first model. Leave the 2D context intact.
-export function disableAccelerators(adapter?: 'null' | 'reject' | void) {
+export function disableAccelerators(adapter?: 'null' | 'reject' | 'readback' | void) {
   Object.defineProperty(navigator, 'gpu', {
-    value: adapter
-      ? {
-          async requestAdapter() {
-            if (adapter === 'reject') throw Error('Adapter failed')
-            return null
-          },
-        }
-      : undefined,
+    value:
+      adapter && adapter !== 'readback'
+        ? {
+            async requestAdapter() {
+              if (adapter === 'reject') throw Error('Adapter failed')
+              return null
+            },
+          }
+        : undefined,
   })
   const proto = HTMLCanvasElement.prototype
   proto.getContext = new Proxy(proto.getContext, {
     apply(target, canvas, args) {
+      // Repeated readbacks can switch Chrome from GPU to CPU antialiasing mid-test.
+      if (adapter === 'readback' && args[0] === '2d')
+        args[1] = { ...args[1], willReadFrequently: true }
       return args[0] === 'webgl2' ? null : Reflect.apply(target, canvas, args)
     },
   })

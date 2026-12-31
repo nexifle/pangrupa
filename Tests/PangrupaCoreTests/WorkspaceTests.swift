@@ -215,6 +215,13 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(workspace.retryMessage(sessionID: session.id), "what is a fillet?")
         let messages = workspace.messages(sessionID: session.id)
         XCTAssertEqual(messages[1].meta["code_missing"]?.boolValue, true)
+
+        // Retry after a relaunch must not pick up a different part's prompt.
+        let other = workspace.newSession()
+        let reopened = makeWorkspace(transport: FakeLLMTransport(replies: []))
+        XCTAssertEqual(reopened.retryMessage(sessionID: session.id), "what is a fillet?")
+        XCTAssertNil(reopened.retryMessage(sessionID: other.id))
+        XCTAssertTrue(reopened.messages(sessionID: other.id).isEmpty)
     }
 
     func testCancelTurnIsSafeWhenIdle() {

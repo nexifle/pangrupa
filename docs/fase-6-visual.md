@@ -1,6 +1,6 @@
 # Fase 6: tampilan dan interaksi Web serta Local
 
-[Uji Playwright](../Web/tests/phase6-visual.spec.ts) mengganti 31 keadaan dan lima langkah dari [pemeriksaan desktop](../Packaging/visual-check.sh). Setiap nama di tabel menunjuk ke berkas PNG dengan nama yang sama di direktori `Web/` atau `Local/`. Hanya Local yang menampilkan ACP. Uji Web memastikan pilihan itu tidak muncul. `probe` di skrip lama hanya mencari koordinat kontrol, sedangkan Playwright mencari kontrol berdasarkan peran dan namanya.
+[Uji Playwright](../Web/tests/phase6-visual.spec.ts) mencakup 31 keadaan dan lima langkah interaksi. [Skrip pengganti](../Packaging/visual-check.sh) menjalankan uji tersebut beserta [galeri README](ux.md#reproduce-the-gallery-and-interaction-checks). Setiap nama di tabel menunjuk ke berkas PNG dengan nama yang sama di direktori `Web/` atau `Local/`. Hanya Local yang menampilkan ACP. Uji Web memastikan pilihan itu tidak muncul. Playwright mencari kontrol berdasarkan peran dan namanya.
 
 Uji dibuka di jendela Chrome dengan proyek kosong. Penyedia simulasi di alamat lokal mengirim potongan jawaban, skrip yang sengaja salah, perbaikan, dan galat HTTP. Web menjalankan skrip lewat Swift WASM. Local memakai mesin Swift dari paket produksi. Uji ini tidak memanggil agen ACP atau memakai akun penyedia sungguhan.
 
@@ -43,9 +43,8 @@ Beberapa nama merekam tindakan yang sama. Pemeriksaan memakai hasil tindakan dan
 Jalankan dari `Web/`. Arahkan `PANGRUPA_WEB_DIST` dan `PANGRUPA_TEST_BINARY` ke hasil produksi yang akan ditinjau. Pilih direktori bukti baru agar gambar lama tidak ikut terhitung.
 
 ```sh
-release="$HOME/.pangrupa-sup/phase6/release/final"
-export PANGRUPA_WEB_DIST="$release/web" PANGRUPA_TEST_BINARY="$release/local/bin/pangrupa"
-export PANGRUPA_SHOTS="$HOME/.pangrupa-sup/phase6/visual/ulang"
+export PANGRUPA_WEB_DIST="$PWD/dist/web" PANGRUPA_TEST_BINARY="$PWD/../Packaging/out/local/bin/pangrupa"
+export PANGRUPA_SHOTS="$PWD/../Packaging/out/visual/ulang"
 export TMPDIR="$PANGRUPA_SHOTS/tmp" PANGRUPA_TEST_DIR="$PANGRUPA_SHOTS/data"
 mkdir -p "$TMPDIR"
 PANGRUPA_BROWSER=chrome xvfb-run -a -s '-screen 0 1920x1200x24' \

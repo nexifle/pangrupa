@@ -1,6 +1,6 @@
 // Pangrupa — the settings keys the CLI can read and change.
 //
-// The settings live in the app's JSON file; `pangrupa-cli settings set` maps
+// The settings live in the app's JSON file; `pangrupa settings set` maps
 // one key onto an `AppSettings` field, validates the whole document with the
 // same rules the Settings screen uses and only then writes it back. Nothing
 // here knows about files: the caller loads and saves.
@@ -8,7 +8,7 @@
 import Foundation
 import PangrupaCore
 
-/// The keys `pangrupa-cli settings` understands.
+/// The keys `pangrupa settings` understands.
 public enum SettingsKey: String, CaseIterable, Sendable {
     case provider
     case baseURL
@@ -27,8 +27,7 @@ public enum SettingsKey: String, CaseIterable, Sendable {
     case maxSTLMB
     /// The selected ACP agent profile (`llm.acp_agent_id`).
     case acpAgentId
-    /// The ACP agent profile list (`llm.acp_agents`) — read-only here: profiles
-    /// are created and edited in the app's Settings screen.
+    /// The ACP profile list is editable only in settings.json, not via scalar keys.
     case acpAgents
 
     /// Friendly aliases, so `settings set acpAgent <id>` reaches the same key as
@@ -218,10 +217,8 @@ public enum SettingsKey: String, CaseIterable, Sendable {
         case .acpAgentId:
             settings.llm.acpAgentId = text
         case .acpAgents:
-            // The profile list is a structured document, not a scalar: it is
-            // created and edited in the app's Settings screen.
             throw CLIUsage(
-                "acp_agents is edited in the app's Settings screen — pick a profile with `settings set acpAgent <id>`"
+                "Edit llm.acp_agents in settings.json, or select a saved profile with `settings set acpAgent <id>`."
             )
         }
         // Reasoning options belong to the active destination, not to a new model.

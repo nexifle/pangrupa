@@ -1,14 +1,13 @@
 # API lokal Pangrupa v1
 
-Paket uji Mode B berisi satu biner `pangrupa` untuk server dan CLI. Target SwiftPM tetap bernama `pangrupa-local` agar instalasi desktop lama tidak berubah. Di Linux, jalankan perintah ini dari akar repositori:
+Mode B memakai satu produk SwiftPM, `pangrupa`, untuk server dan CLI. Di Linux, jalankan perintah ini dari akar repositori:
 
 ```sh
 sh Packaging/build-local.sh release
-sh Packaging/out/local/install-local.sh
 Packaging/out/local/bin/pangrupa
 ```
 
-Skrip pengemasan memasang dependensi dari `Web/package-lock.json`, menjalankan `npm run build:local`, lalu meminta SwiftPM menanam hasilnya beserta panduan pemodelan. Node.js hanya diperlukan saat membuat paket. Biner memakai pustaka sistem dan pustaka Swift yang sesuai dengan platformnya. `swift build --product pangrupa` tetap membuat aplikasi desktop lama meski `Web/dist/local` belum ada.
+Skrip pengemasan memasang dependensi dari `Web/package-lock.json`, menjalankan `npm run build:local`, lalu meminta SwiftPM menanam hasilnya beserta panduan pemodelan. Node.js hanya diperlukan saat membuat paket. Biner memakai pustaka sistem dan pustaka Swift yang sesuai dengan platformnya. Untuk membuat biner debug, jalankan `npm --prefix Web run build:local` sebelum `swift build --disable-build-manifest-caching --product pangrupa`. Lihat [petunjuk pemasangan](../Packaging/README.md).
 
 Tanpa argumen, `pangrupa` membuka peramban bawaan setelah server siap. Klik ikon di area notifikasi atau pilih **Open** untuk membuka tab baru. Jika ikon tidak muncul, gunakan **Quit** di pengaturan web.
 
@@ -19,7 +18,7 @@ Jika Anda menjalankan pintasan **Pangrupa** lagi, proses kedua meminta server ya
 
 Integrasi macOS dan Windows masih memerlukan pengujian di masing-masing sistem.
 
-Untuk skrip lama, `bin/pangrupa-cli` adalah tautan ke `bin/pangrupa`. Tanpa argumen, tautan itu menulis bantuan ke `stderr` dan keluar dengan kode 2. Ganti nama perintah dalam skrip dengan `pangrupa` tanpa mengubah argumennya. `--help`, `run`, `ask`, `profile`, `render`, `sessions`, `show`, `settings`, dan `doctor` berjalan di terminal tanpa memulai server. Jalankan `pangrupa serve --help` untuk melihat opsi server.
+Untuk skrip lama, `bin/pangrupa-cli` adalah tautan ke `bin/pangrupa`. Tanpa argumen, tautan itu menulis bantuan ke `stderr` dan keluar dengan kode 2. Ganti nama perintah dalam skrip dengan `pangrupa` tanpa mengubah argumennya. `--help`, `run`, `ask`, `models`, `profile`, `render`, `sessions`, `show`, `settings`, dan `doctor` berjalan di terminal tanpa memulai server. Jalankan `pangrupa serve --help` untuk melihat opsi server.
 
 `ask` menyimpan percakapan di ruang kerja web. Buka kembali daftar proyek untuk melihat perubahan dari CLI. Gunakan `sessions --json` untuk mencari ID proyek, lalu `show ID --json` untuk membaca pesan dan skrip. `ask --session ID` mengunci proyek sampai penulisan selesai. Jika proyek sedang diperbarui, tunggu lalu buka ulang sebelum mencoba lagi. Pengaturan dan profil ACP tersimpan berlaku untuk kedua antarmuka. Kunci yang hanya disimpan di memori server tidak tersedia untuk CLI.
 
@@ -90,7 +89,7 @@ Server dan CLI berbagi hingga 256 proyek di `~/.pangrupa-local/v1`. Untuk penguj
 
 `builtAt` mencatat waktu Unix saat model selesai dibangun (milidetik), sedangkan `buildDurationMS` mengukur lama pembuatan model dalam milidetik. Menyimpan proyek mengubah `updatedAt`. Laporan `printability` memuat keutuhan mesh (`isWatertight`), jumlah benda (`components`), fraksi luas permukaan yang menggantung (`overhangFraction`, 0 sampai 1), luas bagian yang menggantung (`overhangAreaMM2`), luas kontak alas (`baseContactAreaMM2`), dan posisi alas terhadap bidang cetak (`restsOnBuildPlate`). Kedua luas tersebut dalam mm².
 
-Server mengekspor koordinat asli tanpa menjalankan ulang skrip. Garis bantu (`guides`) hanya untuk tampilan. Jika ukuran hasil melebihi 64 MiB, server mengembalikan galat `export_size` tanpa mengirim sebagian berkas. Untuk unduhan GLB dari Local, matriks simpul mengubah posisi `(x, y, z)` dalam mm menjadi `(x, z, −y) / 1000` dalam meter. Ekspor CLI dan desktop tetap memakai koordinat asli tanpa matriks.
+Server mengekspor koordinat asli tanpa menjalankan ulang skrip. Garis bantu (`guides`) hanya untuk tampilan. Jika ukuran hasil melebihi 64 MiB, server mengembalikan galat `export_size` tanpa mengirim sebagian berkas. Untuk unduhan GLB dari Local, matriks simpul mengubah posisi `(x, y, z)` dalam mm menjadi `(x, z, −y) / 1000` dalam meter. Ekspor CLI tetap memakai koordinat asli tanpa matriks.
 
 Ekspor STEP memerlukan permukaan tertutup dengan orientasi ke luar. Server mengembalikan galat `step_shell` jika mesh terbuka, ada sisi yang menghubungkan lebih dari dua segitiga, atau ada permukaan tertutup yang menghadap ke dalam, misalnya dinding rongga.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build the two independent worker modules. No SwiftPM desktop dependencies or
-# source rewriting. Requires the Swift 6.4.4 toolchain and Packaging/setup-wasm.sh.
+# Build both worker modules directly from source, without SwiftPM or rewriting.
+# Requires the Swift 6.4.4 toolchain and Packaging/setup-wasm.sh.
 set -eo pipefail
 cd "$(dirname "$0")/.."
 cache=${PANGRUPA_WASM_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pangrupa-wasm}

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -60,6 +60,13 @@ try {
   const result = await json('ask', 'A cube', '--model', 'temporary', '--vision-model', 'eyes', '--effort', 'low')
   assert(result.ok && result.repaired)
   assert.equal(requests.length, 2)
+  const prompt = requests[0].messages.find(message => message.role === 'system').content
+  const resources = new URL('../Sources/PangrupaCore/Resources/', import.meta.url)
+  const skills = readdirSync(new URL('Skills/', resources)).filter(name => name.endsWith('.md'))
+  assert(skills.length > 0)
+  for (const file of ['Prompts/Base.md', ...skills.map(name => `Skills/${name}`)]) {
+    assert(prompt.includes(readFileSync(new URL(file, resources), 'utf8').trim()), `Missing embedded ${file}`)
+  }
   for (const body of requests) {
     assert.equal(body.model, 'temporary')
     assert.equal(body.reasoning_effort, 'low')

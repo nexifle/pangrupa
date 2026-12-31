@@ -8,7 +8,7 @@ struct EmbedAssets: BuildToolPlugin {
         let root = skills ? target.directory.appending("Resources") : context.package.directory.appending("Web/dist/local")
         let output = context.pluginWorkDirectory.appending("EmbeddedAssets.swift")
         let fm = FileManager.default
-        // An ordinary desktop/test build need not have Node or a built Web app.
+        // CLI and test builds need not have Node or a built Web app.
         let paths = fm.fileExists(atPath: root.string) ? try fm.subpathsOfDirectory(atPath: root.string) : []
         #if os(Windows)
         let normalized = paths.map { $0.replacingOccurrences(of: "\\", with: "/") }

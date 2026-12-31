@@ -1,10 +1,8 @@
 // Pangrupa — the release assets: the app icon set, the `.desktop` entry and
 // the macOS `Info.plist`.
 //
-// Everything is generated from Swift: the emblem is `PangrupaDesign.Emblem`
-// (the same drawing the app shows in its top bar), encoded with
-// `PangrupaGeometry.PNG`. No external tool is needed to produce the assets —
-// only `iconutil` (macOS) and the Windows installer's `.ico` step sit outside.
+// `PangrupaDesign.Emblem` supplies the artwork for both the packaging tool
+// and the native tray. `PangrupaGeometry.PNG` encodes the raster icons.
 
 import Foundation
 import PangrupaDesign
@@ -17,21 +15,18 @@ public enum PangrupaProduct {
     /// One-line description used by the `.desktop` entry and the plist.
     public static let tagline = "Parametric 3D Modeling"
     /// Comment shown by desktop menus and package metadata.
-    public static let summary = "Conversational parametric 3D modeling on your desktop"
+    public static let summary = "Conversational parametric 3D modeling in your browser"
     /// Release version.
     public static let version = "0.1.0"
     /// Reverse-DNS identifier (macOS bundle id, Linux app id, Windows AppUserModelID).
     public static let bundleID = "com.nexifle.pangrupa"
     /// Executable name inside every bundle.
     public static let executableName = "pangrupa"
-    /// Headless CLI executable name.
+    /// The compatibility link must stay in CLI mode even without arguments.
+    public static let cliAlias = "pangrupa-cli"
     public static let cliName: String = {
         let executable = URL(fileURLWithPath: CommandLine.arguments[0])
-        switch executable.deletingPathExtension().lastPathComponent.lowercased() {
-        case "pangrupa-local": return "pangrupa-local"
-        case "pangrupa": return "pangrupa"
-        default: return "pangrupa-cli"
-        }
+        return executable.deletingPathExtension().lastPathComponent.lowercased() == cliAlias ? cliAlias : executableName
     }()
     /// Icon base name (without extension) used by the desktop entry and the plist.
     public static let iconBaseName = "pangrupa"
@@ -59,9 +54,6 @@ public enum BundleAssets {
     // MARK: Icons
 
     /// The emblem at `pixels` × `pixels`, straight-alpha RGBA.
-    ///
-    /// The art is `PangrupaDesign.Emblem` — the same drawing the app shows in
-    /// its top bar — so the icon set and the app can never drift apart.
     public static func iconImage(pixels: Int) -> RGBAImage {
         Emblem.image(pixels: max(8, pixels))
     }
@@ -81,7 +73,7 @@ public enum BundleAssets {
         Data(Emblem.traySymbolicSVG().utf8)
     }
 
-    /// The plain set: `16.png` … `512.png` (AppImage, AppDir, `.deb`, `.ico`).
+    /// The plain set: `16.png` … `512.png` for native launchers.
     public static func iconSet() -> [IconFile] {
         iconSizes.map { size in
             IconFile(name: "\(size).png", pixels: size, data: iconPNG(pixels: size))
@@ -129,10 +121,7 @@ public enum BundleAssets {
             Terminal=false
             Categories=\(categories)
             Keywords=\(keywords)
-            StartupNotify=true
-            StartupWMClass=\(PangrupaProduct.name)
-            SingleMainWindow=true
-            X-GNOME-UsesNotifications=false
+            StartupNotify=false
 
             """
     }
@@ -187,8 +176,6 @@ public enum BundleAssets {
             	<string>\(xmlEscaped(copyright))</string>
             	<key>NSPrincipalClass</key>
             	<string>NSApplication</string>
-            	<key>NSSupportsAutomaticGraphicsSwitching</key>
-            	<true/>
             </dict>
             </plist>
 

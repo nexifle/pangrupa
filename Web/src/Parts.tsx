@@ -194,6 +194,7 @@ export function Parts({
           </Link>
           <Link
             id="settings-trigger"
+            data-settings-opener=""
             to="/settings/providers"
             search={{ project: projectId }}
             aria-label="Settings"

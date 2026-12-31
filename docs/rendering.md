@@ -130,10 +130,9 @@ The interactive 3D viewport, tuned to look like a CAD preview rather than a diag
   Pillow-written PNG decoded pixel-exact, stored + fixed + dynamic blocks in one stream, the
   16/17/18 repeat codes, a maximum-length match at a far distance, and refusal of reserved block
   types, truncated or over-subscribed headers and blocks without an end-of-block code.
-* `Tests/PangrupaUITests/PaletteShareTests.swift` — measures ΔE*ab nearest-anchor
-  shares for both [desktop fixture sets](../Tests/PangrupaUITests/PaletteFixtures/README.md).
-  The historical §8 rail bands apply only to the archived layout. Glass frames
-  check rendered title contrast and theme polarity instead.
+* [Browser renderer tests](../Web/tests/phase6-renderer.spec.ts) — silhouette,
+  zoom, device loss and camera continuity across WebGPU, WebGL2 and MeshRaster.
+  See [workspace design](design.md) for theme and interaction checks.
 * `Tests/PangrupaGeometryTests/MeshRasterTests.swift` — background/centre pixels, determinism,
   supersampling, 5k triangles at 400×300, empty mesh, camera edge cases, four valid
   orthographic PNGs, greyscale 145…255 centre, 90 % fit with 5 % margins, backface culling.

@@ -129,7 +129,7 @@ function offset(p: Point, n: Point, d: number) {
   return { x: p.x + n.x * d, y: p.y + n.y * d }
 }
 
-// Like desktop GuideLayout, snap overall dimensions to the outer projected
+// Snap overall dimensions to the outer projected
 // box edge. The measured distance is in mm; spacing, ticks and type are CSS px.
 function silhouette(segment: Segment, model: Model, corners: (Point | null)[]) {
   const size = model.max.map((v, i) => v - model.min[i])

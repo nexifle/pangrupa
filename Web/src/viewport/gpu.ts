@@ -56,7 +56,7 @@ export async function startGPU(
       ],
     },
     fragment: { module, entryPoint: 'shade', targets: [{ format }] },
-    // Match the desktop GL polygon offset: let coplanar feature lines win.
+    // Use polygon offset to let coplanar feature lines win.
     depthStencil: {
       format: 'depth24plus',
       depthWriteEnabled: true,

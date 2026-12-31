@@ -88,7 +88,7 @@ public struct OrbitCamera: Equatable, Sendable {
     }
 }
 
-/// Shared camera basis and projection math for CPU raster, studio overlays, and OpenGL.
+/// Shared camera basis and projection math for CPU rasterization and overlays.
 public struct ProjectionCamera: Equatable, Sendable {
     public let eye: Vec3
     public let right: Vec3

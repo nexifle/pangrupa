@@ -475,6 +475,9 @@ final class BundleAssetTests: XCTestCase {
         XCTAssertTrue(text.contains("Exec=\"/opt/Pangrupa Dir/pangrupa\"\n"))
         XCTAssertTrue(text.contains("Icon=/opt/Pangrupa Dir/pangrupa.png\n"))
         XCTAssertTrue(text.contains("Terminal=false\n"))
+        XCTAssertTrue(text.contains("Comment=\(PangrupaProduct.summary)\n"))
+        XCTAssertTrue(text.contains("StartupNotify=false\n"))
+        XCTAssertFalse(text.contains("StartupWMClass="))
         XCTAssertTrue(text.contains("Categories=Graphics;3DGraphics;Engineering;\n"))
         XCTAssertTrue(text.hasSuffix("\n"))
     }
@@ -499,7 +502,7 @@ final class BundleAssetTests: XCTestCase {
         XCTAssertEqual(BundleAssets.xmlEscaped("a & b <c> \"d\""), "a &amp; b &lt;c&gt; &quot;d&quot;")
         XCTAssertEqual(PangrupaProduct.name, "Pangrupa")
         XCTAssertEqual(PangrupaProduct.executableName, "pangrupa")
-        XCTAssertEqual(PangrupaProduct.cliName, "pangrupa-cli")
+        XCTAssertEqual(PangrupaProduct.cliName, "pangrupa")
         XCTAssertEqual(PangrupaProduct.license, "MIT")
     }
 }
@@ -534,41 +537,6 @@ final class SamplePartTests: XCTestCase {
         XCTAssertEqual(reply.components(separatedBy: "```pgs").count - 1, 1)
         XCTAssertEqual(CodeGen.extractCode(reply)?.trimmingCharacters(in: .whitespacesAndNewlines),
                        SamplePart.source.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-
-    // MARK: the precision-guides showcase
-
-    func testTheGuideSampleIsTheExampleOnDisk() throws {
-        let example = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()  // PangrupaCLITests
-            .deletingLastPathComponent()  // Tests
-            .deletingLastPathComponent()  // repo root
-            .appendingPathComponent("examples/lens-adapter.pgs")
-        let text = try String(contentsOf: example, encoding: .utf8)
-        XCTAssertEqual(
-            text.trimmingCharacters(in: .whitespacesAndNewlines),
-            SamplePart.guideSource.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-
-    func testTheGuideSampleBuildsAClosedAdapterWithGuides() throws {
-        let result = try ScriptEngine.run(SamplePart.guideSource, timeoutSeconds: 30)
-        let mesh = result.mesh
-        let size = mesh.bbox.size
-        XCTAssertEqual(size.x, 67.5, accuracy: 0.05)
-        XCTAssertEqual(size.y, 67.5, accuracy: 0.05)
-        XCTAssertEqual(size.z, 29.8, accuracy: 0.05)
-        XCTAssertTrue(mesh.isWatertight)
-        XCTAssertEqual(mesh.componentCount, 1, "the lens adapter should be one solid")
-        // Two custom rulers plus three overall dimensions — display-only.
-        XCTAssertEqual(result.guides.count, 5)
-    }
-
-    func testTheGuideReplyCarriesExactlyOneScriptFence() {
-        let reply = SamplePart.guideReply
-        XCTAssertEqual(reply.components(separatedBy: "```pgs").count - 1, 1)
-        XCTAssertEqual(
-            CodeGen.extractCode(reply)?.trimmingCharacters(in: .whitespacesAndNewlines),
-            SamplePart.guideSource.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 }
 

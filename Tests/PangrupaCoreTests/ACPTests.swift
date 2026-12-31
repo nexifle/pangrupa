@@ -1131,8 +1131,6 @@ final class ACPSettingsTests: XCTestCase {
     }
 
     func testACPProfileRulesOnlyApplyWhileACPIsSelected() {
-        // The sheet hides the ACP rows for the HTTP providers, so a rule on them
-        // would disable Save with nothing on screen to read.
         var settings = AppSettings()
         settings.llm.provider = "openai"
         settings.llm.acpAgents = [ACPAgent(id: "a", command: "")]

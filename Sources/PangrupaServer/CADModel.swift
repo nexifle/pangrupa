@@ -131,7 +131,7 @@ struct Raster: Codable {
     }
 
     private func renderStyle() -> RenderStyle {
-        // Match ViewportRenderer's linen/clay/white matte mix without importing the desktop UI.
+        // Linen, clay and white give the CPU fallback its matte finish.
         let color = selectedPartId != nil ? Vec3(216, 153, 98) : Vec3(228.54258, 199.2632, 176.12216)
         let edge = dark ? Vec3(228, 224, 225) : Vec3(73, 54, 40)
         var style = RenderStyle(background: .zero, baseColor: color * (1.0 / 255),

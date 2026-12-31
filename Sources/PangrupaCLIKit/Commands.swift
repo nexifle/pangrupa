@@ -907,8 +907,7 @@ public enum CLI {
                 "PANGRUPA_API_KEY: \(envKey.isEmpty ? "not set" : "set") · PANGRUPA_DATA_DIR: \(dataOverride.isEmpty ? "not set" : dataOverride)"
             ),
         ]
-        // The `acp` provider runs an agent profile the user configured in the
-        // app; `doctor` names it right under the provider it belongs to.
+        // Show the selected ACP profile below the provider.
         if settings.llm.provider == SettingsValidation.acpProviderID {
             let agentRows: [(String, String)]
             if let agent = settings.llm.selectedACPAgent {

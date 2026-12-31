@@ -203,8 +203,8 @@ glTF 2.0 binary: `glTF`, u32(2), u32 total length; JSON chunk padded with
 primitive, two accessors — indices (5125 SCALAR, min `[0]`, max `[3n−1]`,
 bufferView 0 at offset 0, 12n bytes) and POSITION (5126 VEC3 with min/max,
 bufferView 1 at offset 12n, 36n bytes); buffer byte length 48n. By default
-there is no node transform: the frame stays Z-up millimetres for the CLI and
-desktop. Local browser downloads opt into `applyGLTFWorldTransform: true`,
+there is no node transform: the frame stays Z-up millimetres for the CLI.
+Web and Local browser downloads opt into `applyGLTFWorldTransform: true`,
 adding a single glTF node matrix mapping `(x, y, z)` to `(x, z, −y) / 1000`
 in metres, Y-up. This preserves winding and leaves accessor bounds and raw
 positions in model space. JSON key order is fixed, so the same mesh and option

@@ -417,9 +417,7 @@ public enum SettingsValidation {
         if let message = s.llm.reasoningValidationError {
             errors.append(FieldError(field: "llm.thinking", message: message))
         }
-        // The ACP rules only apply while `acp` is selected: the settings sheet
-        // draws those rows only for that provider, and an error on a row the
-        // sheet does not draw would disable Save with nothing to read.
+        // Inactive ACP profiles must not prevent saving an HTTP provider.
         if s.llm.provider == acpProviderID {
             if s.llm.acpAgents.isEmpty {
                 errors.append(

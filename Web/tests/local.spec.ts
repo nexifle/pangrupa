@@ -6,7 +6,10 @@ import type { Project } from '../src/runtime'
 
 const expected = fixture.build
 
-test('native build, rotate, save, reload, reopen and export a binary STL', async ({ page }) => {
+test('native build, rotate, save, reload, reopen and export a binary STL', async ({
+  page,
+  localURL,
+}) => {
   const external: string[] = []
   const origin = new URL(page.url()).origin
   page.on('request', (r) => {
@@ -40,7 +43,7 @@ test('native build, rotate, save, reload, reopen and export a binary STL', async
     id: expect.any(String),
     updatedAt: expect.any(Number),
   })
-  await expect(page).toHaveURL(`${origin}/#/projects/${project.id}`)
+  await expect(page).toHaveURL(`${localURL}#/projects/${project.id}`)
   await page.reload()
   await expect(page.getByTestId('dimensions')).toContainText('2.0 × 2.0 × 2.0 mm')
   await page.getByRole('link', { name: 'New part' }).click()

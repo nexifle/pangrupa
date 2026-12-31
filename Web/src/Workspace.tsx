@@ -1051,6 +1051,7 @@ function Chat({
       )}
       {!running && !hasKey && (
         <Link
+          data-settings-opener=""
           to="/settings/providers"
           search={{ project: projectId }}
           className="flex items-center gap-1 rounded-lg p-2 text-muted-foreground hover:text-foreground"

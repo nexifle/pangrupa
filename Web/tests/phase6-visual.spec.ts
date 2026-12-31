@@ -64,7 +64,7 @@ for (const [mode, test] of [
   ['Web', web],
   ['Local', local],
 ] as const) {
-  test(`${mode}: legacy visual states and five-step interaction smoke`, async ({ page }, info) => {
+  test(`${mode}: visual states and five-step interaction smoke`, async ({ page }, info) => {
     test.setTimeout(180000)
     const dir = join(process.env.PANGRUPA_SHOTS ?? info.outputDir, mode)
     const shot = async (name: string, target = page) => {

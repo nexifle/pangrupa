@@ -1,4 +1,4 @@
-// Pangrupa — the offline demo provider for `pangrupa-cli ask --offline-demo`.
+// Pangrupa — the offline demo provider for `pangrupa ask --offline-demo`.
 //
 // It is a transport, not a mock of the pipeline: the turn still goes through
 // `Workspace.send`, the script is still extracted from the reply, checked,

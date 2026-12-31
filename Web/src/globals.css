@@ -211,7 +211,7 @@
   body {
     @apply bg-page text-ink text-sm leading-snug;
   }
-  /* Match the desktop's 4px thumb inside a 14px native drag target. Let the
+  /* Keep a 4px thumb inside a 14px native drag target. Let the
      platform draw high-contrast scrollbars and handle all scrolling. */
   @media (forced-colors: none) and (prefers-contrast: no-preference) {
     @supports selector(::-webkit-scrollbar) {

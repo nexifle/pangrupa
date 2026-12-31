@@ -1,11 +1,7 @@
 // Pangrupa — the brand emblem, drawn in Swift.
 //
-// One source for the system tray icon, local app icons, empty-state mark and
-// top-bar tile: a rounded tile carrying the "P Monumental" isometric letterform
-// (exact 30°/90°/150° geometry matching `brand/kit/masters/`). No asset file,
-// no foreign glyph, no color outside `Palette`/`ThemeColors`. Rendered 4×
-// supersampled and box-filtered, with a simplified 3-face cut at ≤ 36 px so it
-// stays crisp from a 16 px icon to a 1024 px app icon.
+// The system tray and package icons use the same isometric letterform as
+// `brand/kit/masters/`, with a simplified cut at small sizes.
 
 import Foundation
 import PangrupaGeometry
@@ -28,19 +24,6 @@ public enum Emblem {
             front: Palette.sand,
             left: Palette.linen,
             base: Palette.clay
-        )
-    }
-
-    /// The same emblem in the colors of a theme, for the in-app mark: tile
-    /// `accentFill`, front `P` face `onAccent`, left wall `onAccent` at 76%,
-    /// base planes `borderStrong`.
-    public static func image(pixels: Int, colors: ThemeColors) -> RGBAImage {
-        render(
-            pixels: pixels,
-            tile: colors.accentFill,
-            front: colors.onAccent,
-            left: colors.onAccent.opacity(0.76),
-            base: colors.borderStrong
         )
     }
 

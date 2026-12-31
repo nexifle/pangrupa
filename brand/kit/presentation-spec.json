@@ -1,6 +1,6 @@
 {
   "brand": "Pangrupa",
-  "tagline": "Conversational parametric 3D modeling on your desktop",
+  "tagline": "Conversational parametric 3D modeling in your browser",
   "brief": "Pangrupa ('Sang Pembentuk Rupa') mengubah percakapan menjadi model 3D parametrik lokal (.pgs → kernel CSG Manifold v3.5.5 → STL, 3MF, STEP, GLB). Identitasnya tenang, hangat, arsitektural, dan presisi — kontras dengan alat CAD lama yang kaku dan aplikasi AI neon.",
   "adjectives": [
     "calm",
@@ -44,7 +44,7 @@
       ]
     }
   ],
-  "recommendation": "P Monumental siap digunakan sebagai identitas resmi lintas desktop, CLI, web/WASM, dokumentasi README, dan paket instalasi.",
+  "recommendation": "Gunakan P Monumental sebagai identitas resmi Pangrupa Web dan Pangrupa Local, termasuk pada CLI, README, dan paket instalasi.",
   "next_steps": [
     "Lakukan pengecekan merek dagang & reverse image search sebelum rilis publik",
     "Lakukan proofing cetak bila logo akan dipakai pada stiker, kemasan, atau merchandise",

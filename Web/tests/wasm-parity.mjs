@@ -1,4 +1,4 @@
-// Run after build:web and swift build --product pangrupa-local. The native CLI
+// Run after build:web and swift build --product pangrupa. The native CLI
 // is an independent oracle; the browser only has access to Vite's static files.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -9,7 +9,7 @@ import { chromium, firefox, webkit } from '@playwright/test'
 import { preview } from 'vite'
 
 const outDir = process.env.PANGRUPA_WEB_DIST ?? 'dist/web'
-const binary = process.env.PANGRUPA_TEST_BINARY ?? resolve('../.build/debug/pangrupa-local')
+const binary = process.env.PANGRUPA_TEST_BINARY ?? resolve('../.build/debug/pangrupa')
 const worker = (await readdir(resolve(outDir, 'assets'))).filter((name) =>
   /^cad\.worker-.*\.js$/.test(name),
 )

@@ -1,4 +1,4 @@
-name: Native Local release gates
+name: Web and Local release gates
 on:
   workflow_dispatch:
   pull_request:
@@ -12,9 +12,9 @@ jobs:
         # VS 2022's STL supports Swift 6.4's Clang; VS 2026 requires Clang 22.
         os: [ubuntu-24.04, xcode-27, windows-2022]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 100
     env:
-      PANGRUPA_LOCAL_ONLY: '1'
+      PANGRUPA_REUSE_NODE_MODULES: '1'
       PANGRUPA_TEST_DIR: ${{ github.workspace }}/.build/smoke
     steps:
       - uses: actions/checkout@v5
@@ -23,6 +23,14 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
+      - name: Install pinned Web dependencies once
+        working-directory: Web
+        run: npm ci
+      # The WASI SDK must match the host patch version, not just Swift 6.4.x.
+      - uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9  # v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.4.4'
       # Hummingbird's Swift 6.4 path requires span APIs from the macOS 27 SDK.
       - name: Select Xcode 27.1 and its bundled Swift toolchain
         if: runner.os == 'macOS'
@@ -60,7 +68,7 @@ jobs:
               if ($value) { "$key=$value" >> $env:GITHUB_ENV }
             }
           }
-      - name: Check toolchain (preinstalled Swift on Ubuntu)
+      - name: Check toolchain
         shell: pwsh
         run: |
           $version = swift --version
@@ -77,14 +85,21 @@ jobs:
       - name: Install Linux build prerequisites
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y binutils libcurl4-openssl-dev desktop-file-utils
+      - name: Build and test the static Web release
+        if: runner.os == 'Linux'
+        run: |
+          bash Packaging/setup-wasm.sh
+          npm --prefix Web run build:web
+          npm --prefix Web run check
+          npm --prefix Web test
       - name: Build native Linux or macOS package
         if: runner.os != 'Windows'
         run: sh Packaging/build-local.sh release
       - name: Build native Windows package
         if: runner.os == 'Windows'
         run: pwsh -File Packaging/windows/build-local.ps1
-      - name: Select and checksum the trial package before extraction
-        id: trial
+      - name: Select and checksum the package before extraction
+        id: archive
         shell: bash
         run: |
           node --input-type=module <<'NODE'
@@ -92,7 +107,9 @@ jobs:
           import { createHash } from 'node:crypto'
           const platform = { linux: 'linux', darwin: 'macos', win32: 'windows' }[process.platform]
           const arch = process.arch === 'x64' && platform !== 'windows' ? 'x86_64' : process.arch
-          const name = `Pangrupa-Local-trial-${platform}-${arch}.${platform === 'linux' ? 'tar.gz' : 'zip'}`
+          const source = readFileSync('Sources/PangrupaCLIKit/BundleAssets.swift', 'utf8')
+          const [, version] = source.match(/public static let version = "([0-9.]+)"/)
+          const name = `Pangrupa-Local-${version}-${platform}-${arch}.${platform === 'linux' ? 'tar.gz' : 'zip'}`
           const file = `Packaging/out/${name}`
           if (!lstatSync(file).isFile()) throw new Error(`Expected a regular file: ${file}`)
           const hash = createHash('sha256').update(readFileSync(file)).digest('hex')
@@ -126,33 +143,43 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/Local check"
           mkdir -p "$dir"
-          tar -xzf "${{ steps.trial.outputs.file }}" -C "$dir"
+          tar -xzf "${{ steps.archive.outputs.file }}" -C "$dir"
           XDG_DATA_HOME="$dir/share" "$dir/local/install-local.sh"
           desktop-file-validate "$dir/share/applications/com.nexifle.pangrupa.desktop"
-          node Packaging/check-local.mjs "$dir/local/bin/pangrupa"
+          node Packaging/check-models.mjs "$dir/local/bin/pangrupa"
+          echo "PANGRUPA_TEST_BINARY=$dir/local/bin/pangrupa" >> "$GITHUB_ENV"
+          node Packaging/check-local.mjs "$dir/local/bin/pangrupa" Web/dist/local
       - name: Exercise the extracted app, CLI and browser
         if: runner.os == 'macOS'
         run: |
           dir="$RUNNER_TEMP/Local check"
-          ditto -x -k "${{ steps.trial.outputs.file }}" "$dir"
+          ditto -x -k "${{ steps.archive.outputs.file }}" "$dir"
           app="$dir/Pangrupa.app"
           codesign --verify --strict "$app"
-          node Packaging/check-local.mjs "$app/Contents/MacOS/pangrupa"
+          test -s "$app/Contents/Resources/AppIcon.icns"
+          node Packaging/check-local.mjs "$app/Contents/MacOS/pangrupa" Web/dist/local
       - name: Exercise the Windows ZIP, shortcut, CLI and browser
         if: runner.os == 'Windows'
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'Local check'
-          Expand-Archive -LiteralPath '${{ steps.trial.outputs.file }}' -DestinationPath $dir
+          Expand-Archive -LiteralPath '${{ steps.archive.outputs.file }}' -DestinationPath $dir
           & "$dir/local/install-local.ps1" -Programs "$dir/Programs"
           $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$dir/Programs/Pangrupa.lnk")
           if ($link.TargetPath -ne (Resolve-Path "$dir/local/pangrupa.exe").Path) { throw 'Bad shortcut target' }
-          node Packaging/check-local.mjs "$dir/local/pangrupa.exe"
-      - name: All Local test targets
+          if ($link.IconLocation -notlike '*Pangrupa.ico,*') { throw 'Bad shortcut icon' }
+          node Packaging/check-local.mjs "$dir/local/pangrupa.exe" Web/dist/local
+      - name: Web and packaged Local browser parity and interactions
         if: runner.os == 'Linux'
-        run: swift test --package-path .build/local-package --disable-automatic-resolution
+        run: |
+          npm --prefix Web run test:wasm
+          npm --prefix Web run e2e -- --grep-invert '(phase6-visual|gallery)\.spec\.ts'
+          sh Packaging/visual-check.sh all
+      - name: All Swift test targets
+        if: runner.os == 'Linux'
+        run: swift test --disable-automatic-resolution
       - name: Launch, reopen IPC, leases and native storage
         if: ${{ !cancelled() && ((runner.os == 'Windows' && steps.windows_temp.outcome == 'success') || (runner.os == 'macOS' && success())) }}
-        run: swift test --package-path .build/local-package --disable-automatic-resolution --filter 'ServerTests.testLocal|WindowsStorageTests'
+        run: swift test --disable-automatic-resolution --filter 'ServerTests.testLocal|WindowsStorageTests'
       - name: Confirm tested package is unchanged
         shell: bash
         run: |
@@ -160,20 +187,20 @@ jobs:
           import { readFileSync } from 'node:fs'
           import { createHash } from 'node:crypto'
           import { basename } from 'node:path'
-          const file = '${{ steps.trial.outputs.file }}'
+          const file = '${{ steps.archive.outputs.file }}'
           const hash = createHash('sha256').update(readFileSync(file)).digest('hex')
-          if (hash !== '${{ steps.trial.outputs.sha256 }}' ||
+          if (hash !== '${{ steps.archive.outputs.sha256 }}' ||
               readFileSync('Packaging/out/SHA256SUMS', 'utf8') !== `${hash}  ${basename(file)}\n`) {
-            throw new Error('Trial package or checksum changed during verification')
+            throw new Error('Package or checksum changed during verification')
           }
           NODE
-      - name: Keep only the verified package and checksum for a private trial
+      - name: Keep only the verified package and checksum for private verification
         if: success() && github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@v6
         with:
-          name: local-trial-${{ matrix.os }}-${{ runner.arch }}-${{ github.run_attempt }}
+          name: local-${{ matrix.os }}-${{ runner.arch }}-${{ github.run_attempt }}
           path: |
-            ${{ steps.trial.outputs.file }}
+            ${{ steps.archive.outputs.file }}
             Packaging/out/SHA256SUMS
           if-no-files-found: error
           compression-level: 0

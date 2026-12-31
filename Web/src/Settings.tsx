@@ -81,7 +81,7 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
     if (!open) return
     const source = document.activeElement
     trigger.current =
-      source instanceof HTMLAnchorElement && source.hash.startsWith('#/settings/providers')
+      source instanceof HTMLAnchorElement && source.hasAttribute('data-settings-opener')
         ? source
         : null
     wasOpen.current = true

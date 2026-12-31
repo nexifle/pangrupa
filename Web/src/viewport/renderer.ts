@@ -219,7 +219,7 @@ export function renderer(
             Math.sqrt(4500000 / (width * height)),
           )
         : Math.min(devicePixelRatio, 2048 / Math.max(width, height))
-    // Desktop ViewportRequest.fittedCamera leaves room for both toolbars.
+    // Leave room for both toolbars.
     const frame = {
       ...options,
       ...camera.current,

@@ -73,7 +73,7 @@ async function capture(page: Page, name: string) {
 test('Section cuts a bored block, flips, aligns to faces and restores the uncut view', async ({
   page,
 }) => {
-  await page.evaluate(disableAccelerators)
+  await page.evaluate(disableAccelerators, 'readback')
   await build(
     page,
     `let part = Box(50, 35, 25) - Cylinder(10, 40)

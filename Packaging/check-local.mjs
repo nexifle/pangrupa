@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { createConnection } from 'node:net'
 import { createRequire } from 'node:module'
@@ -14,6 +14,7 @@ const { chromium } = createRequire(new URL('../Web/package.json', import.meta.ur
 const bin = resolve(process.argv[2] ?? 'Packaging/out/local/bin/pangrupa')
 const windows = process.platform === 'win32'
 const alias = join(dirname(bin), windows ? 'pangrupa-cli.exe' : 'pangrupa-cli')
+assert(!existsSync(join(dirname(bin), windows ? 'pangrupa-bundle.exe' : 'pangrupa-bundle')), 'Build helper in package')
 if (windows) {
   const { dev, ino } = statSync(bin, { bigint: true })
   const link = statSync(alias, { bigint: true })
@@ -104,6 +105,19 @@ try {
     await delay(50)
   }
   const url = new URL(readFileSync(launch, 'utf8').trim())
+  // Compare the executable, not an --assets override, with this build's Vite output.
+  if (process.argv[3]) {
+    const dist = resolve(process.argv[3])
+    for (const file of readdirSync(dist, { recursive: true, withFileTypes: true })) {
+      if (!file.isFile()) continue
+      const path = join(file.parentPath, file.name)
+      const name = path.slice(dist.length + 1).replaceAll('\\', '/')
+      const response = await fetch(`${url.origin}/${name}`, { redirect: 'error', signal: AbortSignal.timeout(10000) })
+      assert.equal(response.status, 200, name)
+      assert(readFileSync(path).equals(Buffer.from(await response.arrayBuffer())), `Stale embedded asset: ${name}`)
+    }
+    console.log('Embedded Web assets match production output')
+  }
   browser = await chromium.launch({ channel: process.env.PANGRUPA_BROWSER || undefined })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(30000)

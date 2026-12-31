@@ -9,10 +9,10 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-assert.equal(process.argv.length, 4, 'Usage: node Packaging/linux/check-rollback.mjs LOCAL_DIR DESKTOP_DIR')
+assert.equal(process.argv.length, 4, 'Usage: node Packaging/linux/check-rollback.mjs LOCAL_DIR PREVIOUS_DIR')
 process.umask(0o077)
 const local = resolve(process.argv[2], 'bin/pangrupa')
-const desktop = resolve(process.argv[3], 'bin/pangrupa-cli')
+const previousCLI = resolve(process.argv[3], 'bin/pangrupa-cli')
 const root = process.env.PANGRUPA_TEST_DIR || join(homedir(), '.cache/pangrupa-tests')
 mkdirSync(root, { recursive: true })
 const cwd = mkdtempSync(join(resolve(root), 'rollback-'))
@@ -36,7 +36,7 @@ function cli(exe, vars, ...args) {
 const original = join(cwd, 'original')
 const incoming = join(cwd, 'import')
 const restore = join(cwd, 'restore')
-const old = (dir, ...args) => cli(desktop, { PANGRUPA_DATA_DIR: dir }, ...args)
+const old = (dir, ...args) => cli(previousCLI, { PANGRUPA_DATA_DIR: dir }, ...args)
 const current = (...args) => cli(local, {}, ...args)
 const result = old(original, 'ask', 'Trial holder', '--offline-demo', '--out', 'exports')
 assert(result.ok && result.session_id)
@@ -87,8 +87,11 @@ try {
     return JSON.parse(text)
   }
   const code = url.hash.slice(6)
+  // A copied link works across profiles until shutdown; a different code must fail.
+  assert((await api('session', { code })).csrf)
+  delete headers.Cookie
+  await api('session', { code: 'invalid' }, 403)
   headers['X-CSRF-Token'] = (await api('session', { code })).csrf
-  await api('session', { code }, 403)
   assert((await api('provider/migrate', { consent: false })).migrationPending)
   assert(readFileSync(settings, 'utf8') === fixture)
   const migrated = await api('provider/migrate', { consent: true })
@@ -110,7 +113,7 @@ try {
   assert.deepEqual(await Promise.race([stopped, delay(10000, null, { ref: false })]), [0, null])
   clean(output)
   assert.equal(current('show', id).messages.length, 4)
-  console.log('Local import, one-use launch, consent, secure key readback, continuation and quit passed')
+  console.log('Local import, reusable launch link, consent, secure key readback, continuation and quit passed')
 } finally {
   // The private keyring exits on session bus disconnect.
   for (const child of [server, bus]) {
@@ -135,10 +138,10 @@ for (const [kind, path] of Object.entries(before.files)) {
   assert.deepEqual(readFileSync(restored.files[kind]), readFileSync(path))
 }
 assert.equal(old(restore, 'doctor').api_key_set, false)
-const session = cli(desktop, { PANGRUPA_DATA_DIR: restore, PANGRUPA_API_KEY: marker }, 'doctor')
+const session = cli(previousCLI, { PANGRUPA_DATA_DIR: restore, PANGRUPA_API_KEY: marker }, 'doctor')
 assert.equal(session.api_key_source, 'PANGRUPA_API_KEY')
 assert.equal(old(restore, 'doctor').api_key_set, false)
 for (const entry of readdirSync(cwd, { recursive: true })) {
   if (/\.jsonl?$/.test(entry)) clean(readFileSync(join(cwd, entry), 'utf8'))
 }
-console.log('Desktop rollback, restored history and model files, session-only key and JSON scan passed')
+console.log('Previous package rollback, restored history and model files, session-only key and JSON scan passed')
