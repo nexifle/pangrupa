@@ -1,8 +1,21 @@
 import Foundation
 import XCTest
 @testable import PangrupaServer
+#if os(macOS)
+import AppKit
+#endif
 
 extension ServerTests {
+    #if os(macOS)
+    @MainActor func testMenuBarTemplateImage() async throws {
+        let image = try XCTUnwrap(Tray.statusImage())
+        XCTAssertTrue(image.isTemplate)
+        XCTAssertEqual(image.size, NSSize(width: 18, height: 18))
+        let bitmap = try XCTUnwrap(image.representations.first)
+        XCTAssertEqual(bitmap.pixelsWide, 36)
+        XCTAssertEqual(bitmap.pixelsHigh, 36)
+    }
+    #endif
     #if os(Windows)
     func testLocalWindowsCADWorkerRuntime() throws {
         let parent = ["SYSTEMROOT": "C:\\Windows", "PATH": "C:\\unrelated", "PANGRUPA_API_KEY": "secret"]

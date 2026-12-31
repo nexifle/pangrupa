@@ -28,6 +28,7 @@ let package = Package(
         .plugin(name: "EmbedAssets", capability: .buildTool(), dependencies: ["PangrupaAssetCompiler"]),
         .target(name: "PangrupaServer", dependencies: [
             "PangrupaCLIKit", "PangrupaCore", "PangrupaScript", "PangrupaGeometry",
+            .target(name: "PangrupaDesign", condition: .when(platforms: [.macOS])),
             .product(name: "HummingbirdCore", package: "hummingbird"),
             .product(name: "WSCore", package: "swift-websocket"),
             .product(name: "NIOCore", package: "swift-nio"),

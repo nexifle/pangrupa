@@ -34,7 +34,12 @@ final class Tray: @unchecked Sendable {
             do { try runGTK(directory) } catch { unavailable() }
         }
         #elseif os(macOS)
-        Task { @MainActor in await StatusItem(tray: self).run() }
+        Task { @MainActor in
+            // AppKit holds both the delegate and the button target weakly.
+            let statusItem = StatusItem(tray: self)
+            defer { withExtendedLifetime(statusItem) {} }
+            await statusItem.run()
+        }
         #elseif os(Windows)
         thread.enter()
         Thread.detachNewThread { [self] in
@@ -272,6 +277,25 @@ private final class GTKWatch {
 }
 #elseif os(macOS)
 import AppKit
+import PangrupaDesign
+
+extension Tray {
+    @MainActor static func statusImage() -> NSImage? {
+        // Use the original straight-alpha RGBA pixels. Decoding a PNG here can
+        // crash in ImageIO's PNGReadPlugin during menu bar startup.
+        let glyph = Emblem.trayImage(pixels: 36, lightGlyph: false)
+        guard let provider = CGDataProvider(data: Data(glyph.pixels) as CFData),
+              let bitmap = CGImage(
+                width: glyph.width, height: glyph.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: glyph.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
+              ) else { return nil }
+        let image = NSImage(cgImage: bitmap, size: NSSize(width: 18, height: 18))
+        image.isTemplate = true
+        return image
+    }
+}
 
 @MainActor private final class StatusItem: NSObject, NSApplicationDelegate {
     let tray: Tray
@@ -285,18 +309,13 @@ import AppKit
         guard tray.running else { return }
         let app = NSApplication.shared
         app.delegate = self
-        defer {
-            app.delegate = nil
-            withExtendedLifetime(self) {} // Both delegate and button target are weak.
-        }
+        defer { app.delegate = nil }
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         defer { NSStatusBar.system.removeStatusItem(item) }
         guard let button = item.button else { return tray.unavailable() }
-        let image = NSImage(data: BundleAssets.trayIconPNG(pixels: 36, lightGlyph: false))
-        image?.size = NSSize(width: 18, height: 18)
-        image?.isTemplate = true
+        guard let image = Tray.statusImage() else { return tray.unavailable() }
         button.image = image
         button.toolTip = "Pangrupa"
         button.target = self
