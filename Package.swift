@@ -55,6 +55,8 @@ let package = Package(
                 .headerSearchPath("manifold/include"),
                 .headerSearchPath("manifold/src"),
                 .define("MANIFOLD_PAR", to: "-1"),
+                // Vendored Manifold 3.5.5 triggers -Wshorten-64-to-32 under SwiftBuild's default Clang flags.
+                .unsafeFlags(["-Wno-shorten-64-to-32"]),
             ]
         ),
         .target(
