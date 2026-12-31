@@ -107,7 +107,7 @@ jobs:
           import { createHash } from 'node:crypto'
           const platform = { linux: 'linux', darwin: 'macos', win32: 'windows' }[process.platform]
           const arch = process.arch === 'x64' && platform !== 'windows' ? 'x86_64' : process.arch
-          const source = readFileSync('Sources/PangrupaCLIKit/BundleAssets.swift', 'utf8')
+          const source = readFileSync('Sources/PangrupaCore/AppVersion.swift', 'utf8')
           const [, version] = source.match(/public static let version = "([0-9.]+)"/)
           const name = `Pangrupa-Local-${version}-${platform}-${arch}.${platform === 'linux' ? 'tar.gz' : 'zip'}`
           const file = `Packaging/out/${name}`

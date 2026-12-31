@@ -56,6 +56,10 @@ Packaging/out/local/bin/pangrupa
 
 Skrip memasang dependensi web sesuai versi di `package-lock.json`, lalu menghasilkan `Web/dist/local` sebelum SwiftPM menyematkannya. Jangan membangun ulang antarmuka selama proses penyematan. Di Windows, jalankan `pwsh -File Packaging/windows/build-local.ps1`. Alat `pangrupa-bundle` membuat aset saat pengemasan dan tidak ikut terpasang.
 
+Untuk membuat pemasang Windows x64, gunakan Inno Setup 6.5 atau versi yang lebih baru. Jalankan `pwsh -File Packaging/windows/build-local.ps1 -Installer`. Buka berkas `Pangrupa-<versi>-windows-x64-Setup.exe` di folder `Packaging/out`, lalu pilih bahasa Indonesia atau Inggris.
+
+Pangrupa hanya terpasang untuk akun Windows Anda. Anda tidak perlu memasang Swift di komputer tujuan. Untuk membaca lisensi, buka **Mulai** → **Pangrupa** → **Lisensi dan atribusi**.
+
 ## Menjalankan Web
 
 Di Linux x86_64 dengan perangkat pengembangan yang sama, siapkan SDK WASI dan Emscripten, lalu buat situs statis:

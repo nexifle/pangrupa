@@ -33,6 +33,11 @@ from the root manifest. Never rebuild the frontend concurrently. If interrupted,
 check no build is active before removing `Packaging/out/.building-local`.
 `sh Packaging/build-local.sh debug` only updates the preview, not the archive.
 
+Set the application version in `Sources/PangrupaCore/AppVersion.swift` using
+`major.minor.patch` (for example `0.1.1` for a patch). Rebuild the frontend and
+native package together. No Git tag is needed. Check Settings, `pangrupa --version`
+or the Windows executable's Properties → Details after building.
+
 Archives go into `Packaging/out/`. The version comes from `PangrupaProduct.version`
 via `pangrupa-bundle --version`. The build tool also generates the icons and
 macOS plist; it is not distributed. Running `pangrupa`
@@ -70,6 +75,27 @@ Extract the ZIP using Finder or `ditto -x -k`. Open `Pangrupa.app` in its own
 folder. Do not merge it into a previous app. Use `Contents/MacOS/pangrupa` inside
 the app for CLI commands. The bundle is ad hoc signed, **not** Developer ID
 signed or notarized.
+
+## Windows installer (x64)
+
+Run `pwsh -File Packaging/windows/build-local.ps1 -Installer` with the official
+Swift 6.4.4 x64 distribution and Inno Setup 6.5+ (standard location or `ISCC.exe`
+on PATH). This creates `Packaging/out/Pangrupa-<version>-windows-x64-Setup.exe`.
+It is unsigned. Sign the final installer before public distribution.
+
+Setup offers English and Indonesian. It installs for the current user in
+`%LOCALAPPDATA%\Programs\Pangrupa` with app-local runtime DLLs, a Start menu
+entry and an optional desktop shortcut. No Swift installation or PATH change is
+needed on the target PC. Quit Pangrupa from the tray before updating. Remove it
+from Windows Settings → Apps; project data stays outside the install directory.
+
+The Start menu includes a link to `licenses`. The build collects notices from
+`Package.resolved` checkouts, the Web license dialog inputs and Inno Setup.
+Review `Packaging/windows/licenses` when updating dependencies: Swift, Foundation,
+FoundationICU and libdispatch use tag `swift-6.4.4-RELEASE`; ICU uses `release-76-1`.
+The BoringSSL license is identical at both revisions in the Swift Crypto and
+NIO SSL `hash.txt` files. The folder also includes curl, zlib and the
+[Microsoft Visual C++ runtime terms](https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/).
 
 ## Windows: `Pangrupa-Local-<version>-windows-x64.zip`
 

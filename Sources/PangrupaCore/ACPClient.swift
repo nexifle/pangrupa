@@ -519,9 +519,8 @@ public actor ACPClient {
     public static let protocolVersion = 1
     /// `clientInfo.name` sent in `initialize`.
     public static let clientName = "Pangrupa"
-    /// `clientInfo.version` sent in `initialize` (mirrors the app version; the
-    /// core cannot import the CLI kit that declares it).
-    public static let clientVersion = "0.1.0"
+    /// `clientInfo.version` sent in `initialize`.
+    public static let clientVersion = AppVersion.version
     /// The message used when the server closed the pipe mid-request.
     public static let closedMessage = "the ACP server closed the connection"
     /// How many stderr lines are kept for diagnostics.

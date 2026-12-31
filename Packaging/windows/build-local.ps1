@@ -1,6 +1,7 @@
 #Requires -Version 7.0
-# Build one executable. The Swift runtime is a system prerequisite on Windows.
-param([switch]$Zip)
+# Only the installer includes the runtime.
+param([switch]$Zip, [switch]$Installer)
+if ($Zip -and $Installer) { throw 'Choose either -Zip or -Installer.' }
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Build this package on Windows.' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -49,9 +50,19 @@ function New-IcoFile {
     $writer.Dispose()
     $stream.Dispose()
 }
-# Explorer reads RT_GROUP_ICON and RT_ICON from the executable itself.
-function Set-ExecutableIcon {
-    param([string]$Executable, [string]$Icon)
+# Compile the icon and version together for Explorer's Properties dialog.
+function Set-ExecutableResources {
+    param([string]$Executable, [string]$Version, [string]$Stage)
+    $rc = Join-Path (Split-Path (Get-Command swift.exe).Source) 'llvm-rc.exe'
+    $template = Get-Content "$PSScriptRoot\Pangrupa.rc" -Raw
+    $numbers = $Version.Replace('.', ',') + ',0'
+    Push-Location $Stage
+    try {
+        $template.Replace('VERSION_NUMBERS', $numbers).Replace('VERSION_TEXT', "`"$Version`"") |
+            Set-Content Pangrupa.rc -Encoding ascii
+        & $rc /no-preprocess /fo Pangrupa.res Pangrupa.rc
+        if ($LASTEXITCODE) { throw 'Cannot compile Windows resources' }
+    } finally { Pop-Location }
     if (-not ('Pangrupa.IconResources' -as [type])) {
         Add-Type -Namespace Pangrupa -Name IconResources -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
@@ -62,31 +73,26 @@ public static extern bool UpdateResource(IntPtr handle, IntPtr type, IntPtr id, 
 public static extern bool EndUpdateResource(IntPtr handle, bool discard);
 '@
     }
-    $ico = [IO.File]::ReadAllBytes($Icon)
-    $count = [BitConverter]::ToUInt16($ico, 4)
-    $group = [byte[]]::new(6 + 14 * $count)
-    [Array]::Copy($ico, $group, 6)
+    $res = [IO.File]::ReadAllBytes("$Stage\Pangrupa.res")
     $handle = [Pangrupa.IconResources]::BeginUpdateResource($Executable, $false)
     if (!$handle) { throw [ComponentModel.Win32Exception]::new() }
     $discard = $true
     try {
-        for ($i = 0; $i -lt $count; $i++) {
-            # Group entries replace the ICO file offset with a 16-bit resource ID.
-            $entry = 6 + 16 * $i
-            $dest = 6 + 14 * $i
-            $id = $i + 1
-            [Array]::Copy($ico, $entry, $group, $dest, 12)
-            [BitConverter]::GetBytes([uint16]$id).CopyTo($group, $dest + 12)
-            $size = [BitConverter]::ToInt32($ico, $entry + 8)
-            $offset = [BitConverter]::ToInt32($ico, $entry + 12)
-            $png = [byte[]]::new($size)
-            [Array]::Copy($ico, $offset, $png, 0, $size)
-            if (![Pangrupa.IconResources]::UpdateResource($handle, 3, $id, 0, $png, $size)) {
+        # Skip the null entry. Each numeric resource has a 32-byte header
+        # followed by its data, padded to the next DWORD boundary.
+        $pos = 32
+        while ($pos -lt $res.Length) {
+            $size = [BitConverter]::ToInt32($res, $pos)
+            if ([BitConverter]::ToInt32($res, $pos + 4) -ne 32) { throw 'Unexpected resource header' }
+            $type = [int][BitConverter]::ToUInt16($res, $pos + 10)
+            $id = [int][BitConverter]::ToUInt16($res, $pos + 14)
+            $lang = [BitConverter]::ToUInt16($res, $pos + 22)
+            $data = [byte[]]::new($size)
+            [Array]::Copy($res, $pos + 32, $data, 0, $size)
+            if (![Pangrupa.IconResources]::UpdateResource($handle, $type, $id, $lang, $data, $size)) {
                 throw [ComponentModel.Win32Exception]::new()
             }
-        }
-        if (![Pangrupa.IconResources]::UpdateResource($handle, 14, 1, 0, $group, $group.Length)) {
-            throw [ComponentModel.Win32Exception]::new()
+            $pos += 32 + (($size + 3) -band -4)
         }
         $discard = $false
     } finally {
@@ -129,7 +135,19 @@ try {
         & $helper icons --out $icons
         if ($LASTEXITCODE) { throw 'Cannot render icons' }
         New-IcoFile -SourceDir $icons -Destination (Join-Path $app 'Pangrupa.ico')
-        Set-ExecutableIcon (Join-Path $app 'pangrupa.exe') (Join-Path $app 'Pangrupa.ico')
+        if ($Installer) {
+            $strip = Join-Path (Split-Path (Get-Command swift.exe).Source) 'llvm-strip.exe'
+            & $strip --strip-debug (Join-Path $app 'pangrupa.exe')
+            if ($LASTEXITCODE) { throw 'Cannot strip Windows debug sections' }
+        }
+        $exe = Join-Path $app 'pangrupa.exe'
+        Set-ExecutableResources $exe $version $stage
+        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+        if ($info.ProductVersion -ne $version -or $info.FileVersion -ne $version) { throw 'Incorrect executable version' }
+        if ($Installer) {
+            & "$PSScriptRoot\package-installer.ps1" -App $app -Version $version -OutDir $out
+            return
+        }
         Copy-Item Packaging/windows/install-local.ps1 $app
         if ($Zip) {
             $arch = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()

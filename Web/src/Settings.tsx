@@ -183,7 +183,12 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
         >
           <header className="flex shrink-0 items-center gap-3 border-b border-line px-5 py-4">
             <Icon icon={Settings01Icon} size={19} />
-            <Dialog.Title className="grow text-heading font-bold">Settings</Dialog.Title>
+            <div className="grow">
+              <Dialog.Title className="text-heading font-bold">Settings</Dialog.Title>
+              <p className="text-xs text-muted-foreground">
+                Pangrupa v{import.meta.env.PANGRUPA_VERSION}
+              </p>
+            </div>
             {native && data && (
               <span className="hidden max-w-80 truncate text-muted-foreground sm:block">
                 {data.provider === 'acp'

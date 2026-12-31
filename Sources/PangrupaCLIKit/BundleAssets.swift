@@ -5,6 +5,7 @@
 // and the native tray. `PangrupaGeometry.PNG` encodes the raster icons.
 
 import Foundation
+import PangrupaCore
 import PangrupaDesign
 import PangrupaGeometry
 
@@ -17,7 +18,7 @@ public enum PangrupaProduct {
     /// Comment shown by desktop menus and package metadata.
     public static let summary = "Conversational parametric 3D modeling in your browser"
     /// Release version.
-    public static let version = "0.1.0"
+    public static let version = AppVersion.version
     /// Reverse-DNS identifier (macOS bundle id, Linux app id, Windows AppUserModelID).
     public static let bundleID = "com.nexifle.pangrupa"
     /// Executable name inside every bundle.
