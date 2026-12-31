@@ -1,0 +1,62 @@
+name: GitHub Release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Require the tag to match AppVersion
+        run: |
+          version=$(sed -nE 's/^ *public static let version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' Sources/PangrupaCore/AppVersion.swift)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected tag v$version from AppVersion.swift"
+            exit 1
+          fi
+
+  build:
+    needs: version
+    uses: ./.github/workflows/local.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: packages
+      - name: Publish only the three expected packages and their checksums
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          assets=(
+            "Pangrupa-$version-windows-x64-Setup.exe"
+            "Pangrupa-Local-$version-macos-arm64.zip"
+            "pangrupa_${version}_amd64.deb"
+          )
+          for file in "${assets[@]}"; do
+            test -f "$file" && test -s "$file" && test ! -L "$file" || exit 1
+          done
+          sha256sum "${assets[@]}" > SHA256SUMS
+          # Abort if the tag moved while the native runners were building.
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            --title "Pangrupa $version" \
+            --notes 'Windows Setup is unsigned. The macOS app is ad hoc signed, not notarized. Check SHA256SUMS before installing.' \
+            "${assets[@]}" SHA256SUMS

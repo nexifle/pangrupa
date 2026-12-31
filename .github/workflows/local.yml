@@ -1,6 +1,6 @@
-name: Web and Local release gates
+name: PR checks
 on:
-  workflow_dispatch:
+  workflow_call:
   pull_request:
 permissions:
   contents: read
@@ -84,7 +84,7 @@ jobs:
           '#include <cmath>' | & $clang '-v' '-std=c++17' '-x' 'c++' '-fsyntax-only' '-'
       - name: Install Linux build prerequisites
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y binutils libcurl4-openssl-dev desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y binutils libcurl4-openssl-dev desktop-file-utils dpkg-dev
       - name: Build and test the static Web release
         if: runner.os == 'Linux'
         run: |
@@ -95,9 +95,18 @@ jobs:
       - name: Build native Linux or macOS package
         if: runner.os != 'Windows'
         run: sh Packaging/build-local.sh release
-      - name: Build native Windows package
+      - name: Build the Windows installer and verification ZIP
         if: runner.os == 'Windows'
-        run: pwsh -File Packaging/windows/build-local.ps1 -Zip
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_6_1/innosetup-6.6.1.exe -OutFile $setup
+          # Microsoft winget-pkgs: JRSoftware.InnoSetup 6.6.1
+          if ((Get-FileHash $setup).Hash -ne 'D243CE440C02705530699554FB9612B9B2BD7A2A90629CDB7F41E66F5FAEB91F') {
+            throw 'Inno Setup checksum mismatch'
+          }
+          $p = Start-Process $setup -ArgumentList '/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw 'Cannot install Inno Setup' }
+          pwsh -File Packaging/windows/build-local.ps1 -Installer -Zip
       - name: Select and checksum the package before extraction
         id: archive
         shell: bash
@@ -113,6 +122,8 @@ jobs:
           const file = `Packaging/out/${name}`
           if (!lstatSync(file).isFile()) throw new Error(`Expected a regular file: ${file}`)
           const hash = createHash('sha256').update(readFileSync(file)).digest('hex')
+          const asset = { linux: `pangrupa_${version}_amd64.deb`, darwin: name, win32: `Pangrupa-${version}-windows-x64-Setup.exe` }[process.platform]
+          appendFileSync(process.env.GITHUB_OUTPUT, `asset=Packaging/out/${asset}\n`)
           writeFileSync('Packaging/out/SHA256SUMS', `${hash}  ${name}\n`, { flag: 'wx' })
           appendFileSync(process.env.GITHUB_OUTPUT, `file=${file}\nsha256=${hash}\n`)
           NODE
@@ -146,9 +157,12 @@ jobs:
           tar -xzf "${{ steps.archive.outputs.file }}" -C "$dir"
           XDG_DATA_HOME="$dir/share" "$dir/local/install-local.sh"
           desktop-file-validate "$dir/share/applications/com.nexifle.pangrupa.desktop"
-          node Packaging/check-models.mjs "$dir/local/bin/pangrupa"
-          echo "PANGRUPA_TEST_BINARY=$dir/local/bin/pangrupa" >> "$GITHUB_ENV"
-          node Packaging/check-local.mjs "$dir/local/bin/pangrupa" Web/dist/local
+          sh Packaging/linux/package-deb.sh "$dir/local"
+          dpkg-deb -x "${{ steps.archive.outputs.asset }}" "$dir/deb"
+          bin="$dir/deb/usr/bin/pangrupa"
+          node Packaging/check-models.mjs "$bin"
+          echo "PANGRUPA_TEST_BINARY=$bin" >> "$GITHUB_ENV"
+          node Packaging/check-local.mjs "$bin" Web/dist/local
       - name: Exercise the extracted app, CLI and browser
         if: runner.os == 'macOS'
         run: |
@@ -168,6 +182,17 @@ jobs:
           if ($link.TargetPath -ne (Resolve-Path "$dir/local/pangrupa.exe").Path) { throw 'Bad shortcut target' }
           if ($link.IconLocation -notlike '*Pangrupa.ico,*') { throw 'Bad shortcut icon' }
           node Packaging/check-local.mjs "$dir/local/pangrupa.exe" Web/dist/local
+      - name: Install Windows Setup and compare its payload with the tested ZIP
+        if: runner.os == 'Windows'
+        run: |
+          $p = Start-Process '${{ steps.archive.outputs.asset }}' -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw "Setup failed: $($p.ExitCode)" }
+          $app = Join-Path $env:LOCALAPPDATA 'Programs/Pangrupa'
+          Get-ChildItem "$env:RUNNER_TEMP/Local check/local/*" -Include '*.exe','*.dll' | Where-Object Name -ne 'pangrupa-cli.exe' | ForEach-Object {
+            if ((Get-FileHash $_.FullName).Hash -ne (Get-FileHash "$app/$($_.Name)").Hash) { throw "Bad payload: $_" }
+          }
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          & "$app/pangrupa.exe" serve --help
       - name: Web and packaged Local browser parity and interactions
         if: runner.os == 'Linux'
         run: |
@@ -194,14 +219,13 @@ jobs:
             throw new Error('Package or checksum changed during verification')
           }
           NODE
-      - name: Keep only the verified package and checksum for private verification
-        if: success() && github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+      - name: Stage the tested release asset
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         uses: actions/upload-artifact@v6
         with:
-          name: local-${{ matrix.os }}-${{ runner.arch }}-${{ github.run_attempt }}
-          path: |
-            ${{ steps.archive.outputs.file }}
-            Packaging/out/SHA256SUMS
+          name: release-${{ runner.os }}
+          overwrite: true
+          path: ${{ steps.archive.outputs.asset }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 3

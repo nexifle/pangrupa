@@ -1,7 +1,6 @@
 #Requires -Version 7.0
-# Only the installer includes the runtime.
+# -Installer stages the runtime before creating either output.
 param([switch]$Zip, [switch]$Installer)
-if ($Zip -and $Installer) { throw 'Choose either -Zip or -Installer.' }
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Build this package on Windows.' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -146,7 +145,8 @@ try {
         if ($info.ProductVersion -ne $version -or $info.FileVersion -ne $version) { throw 'Incorrect executable version' }
         if ($Installer) {
             & "$PSScriptRoot\package-installer.ps1" -App $app -Version $version -OutDir $out
-            return
+            # CI also exercises the portable shortcut against the same staged runtime.
+            if (-not $Zip) { return }
         }
         Copy-Item Packaging/windows/install-local.ps1 $app
         if ($Zip) {
