@@ -26,6 +26,15 @@ jobs:
       - name: Install pinned Web dependencies once
         working-directory: Web
         run: npm ci
+      # setup-swift v3 verifies Swiftly before Swiftly can import the toolchain keys.
+      - name: Import the Swiftly signing key on fresh runners
+        if: runner.os == 'Linux'
+        run: |
+          key=E813C892820A6FA13755B268F167DF1ACF9CE069
+          keys=$(mktemp -d "$RUNNER_TEMP/swift-keys.XXXXXX")
+          curl -fsSL --retry 3 https://www.swift.org/keys/all-keys.asc | gpg --homedir "$keys" --batch --import
+          gpg --homedir "$keys" --export "$key" | gpg --batch --import
+          gpg --list-keys "$key"
       # The WASI SDK must match the host patch version, not just Swift 6.4.x.
       - uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9  # v3
         if: runner.os == 'Linux'
