@@ -21,8 +21,9 @@ git push origin refs/tags/v0.1.0
 ```
 
 Only the publish job gets `contents: write`. It creates a new release with the
-Windows x64 Setup EXE, portable Apple Silicon app ZIP, Ubuntu 24.04 amd64 DEB
-and `SHA256SUMS`. No signing credentials are needed. Compare the downloaded
+Windows x64 Setup EXE, portable Apple Silicon app ZIP, Ubuntu 24.04 amd64 DEB,
+Linux x86_64 tar.gz and `SHA256SUMS`. No signing credentials are needed.
+Compare the downloaded
 file's hash with the release manifest (`sha256sum FILE`, `shasum -a 256 FILE`
 or `Get-FileHash FILE`). A checksum detects corruption, not publisher identity.
 SmartScreen and Gatekeeper may warn or block launch. Do not disable OS protections.

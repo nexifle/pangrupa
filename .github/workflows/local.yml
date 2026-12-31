@@ -4,6 +4,9 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: native-checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   package:
     strategy:
@@ -26,20 +29,18 @@ jobs:
       - name: Install pinned Web dependencies once
         working-directory: Web
         run: npm ci
-      # setup-swift v3 verifies Swiftly before Swiftly can import the toolchain keys.
-      - name: Import the Swiftly signing key on fresh runners
+      # Match the WASI SDK exactly. Digest verified against Swift 6.x release key
+      # 52BB7E3DE28A71BE22EC05FFEF80A866B47A981F before pinning.
+      - name: Install Swift 6.4.4 for Ubuntu 24.04
         if: runner.os == 'Linux'
+        working-directory: ${{ runner.temp }}
         run: |
-          key=E813C892820A6FA13755B268F167DF1ACF9CE069
-          keys=$(mktemp -d "$RUNNER_TEMP/swift-keys.XXXXXX")
-          curl -fsSL --retry 3 https://www.swift.org/keys/all-keys.asc | gpg --homedir "$keys" --batch --import
-          gpg --homedir "$keys" --export "$key" | gpg --batch --import
-          gpg --list-keys "$key"
-      # The WASI SDK must match the host patch version, not just Swift 6.4.x.
-      - uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9  # v3
-        if: runner.os == 'Linux'
-        with:
-          swift-version: '6.4.4'
+          curl -fsSL --retry 3 https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz -o swift.tar.gz
+          echo 'd43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6  swift.tar.gz' | sha256sum -c -
+          mkdir swift-toolchain
+          tar -xzf swift.tar.gz --strip-components=1 -C swift-toolchain
+          echo "$PWD/swift-toolchain/usr/bin" >> "$GITHUB_PATH"
+          rm swift.tar.gz
       # Hummingbird's Swift 6.4 path requires span APIs from the macOS 27 SDK.
       - name: Select Xcode 27.1 and its bundled Swift toolchain
         if: runner.os == 'macOS'
@@ -164,6 +165,7 @@ jobs:
           dir="$RUNNER_TEMP/Local check"
           mkdir -p "$dir"
           tar -xzf "${{ steps.archive.outputs.file }}" -C "$dir"
+          "$dir/local/bin/pangrupa" serve --help
           XDG_DATA_HOME="$dir/share" "$dir/local/install-local.sh"
           desktop-file-validate "$dir/share/applications/com.nexifle.pangrupa.desktop"
           sh Packaging/linux/package-deb.sh "$dir/local"
@@ -234,7 +236,9 @@ jobs:
         with:
           name: release-${{ runner.os }}
           overwrite: true
-          path: ${{ steps.archive.outputs.asset }}
+          path: |
+            ${{ steps.archive.outputs.asset }}
+            ${{ runner.os == 'Linux' && steps.archive.outputs.file || '' }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 3

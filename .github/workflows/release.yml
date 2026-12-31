@@ -38,7 +38,7 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: packages
-      - name: Publish only the three expected packages and their checksums
+      - name: Publish the four expected packages and their checksums
         working-directory: packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,6 +49,7 @@ jobs:
             "Pangrupa-$version-windows-x64-Setup.exe"
             "Pangrupa-Local-$version-macos-arm64.zip"
             "pangrupa_${version}_amd64.deb"
+            "Pangrupa-Local-$version-linux-x86_64.tar.gz"
           )
           for file in "${assets[@]}"; do
             test -f "$file" && test -s "$file" && test ! -L "$file" || exit 1
