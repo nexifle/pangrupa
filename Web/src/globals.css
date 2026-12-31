@@ -1034,6 +1034,25 @@
     --tint: var(--sidebar);
     --filter: none;
   }
+  .sheet.vault-sheet {
+    width: min(22.75rem, 100vw - 1.75rem);
+    border-radius: 1.25rem;
+    & footer button {
+      @apply min-h-8 text-xs font-medium text-muted-foreground;
+    }
+    & footer .confirm-trigger:enabled:hover {
+      @apply text-danger;
+    }
+    & > .tool {
+      position: absolute;
+      top: 0.75rem;
+      right: 0.75rem;
+      @media (max-height: 32rem) {
+        position: static;
+        margin: 0.25rem 0.5rem 0 0;
+      }
+    }
+  }
   .confirm-trigger:enabled:hover {
     text-decoration: underline;
     text-underline-offset: 3px;

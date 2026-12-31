@@ -9,6 +9,7 @@ import { ScrollArea } from './components/ui/scroll-area'
 import { GlassControl } from './GlassControl'
 import { panels } from './state'
 import { LicenseDialog } from './LicenseDialog'
+import { VaultLock } from './VaultLock'
 import { ModelPicker } from './ModelPicker'
 import { Thinking } from './Thinking'
 import { normalizeReasoning, reasoningError } from './runtime/reasoning'
@@ -21,6 +22,8 @@ import {
   Globe02Icon,
   Shield01Icon,
   SquareLock02Icon,
+  ViewIcon,
+  ViewOffIcon,
   Chat01Icon,
   EyeIcon,
   Delete02Icon,
@@ -89,9 +92,11 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
     setInstant(false)
     const clearSecrets = () => {
       // Base UI keeps the fading form mounted. Never retain a typed secret in it.
-      popup.current?.querySelectorAll<HTMLInputElement>('input[type=password]').forEach((field) => {
-        field.value = ''
-      })
+      popup.current
+        ?.querySelectorAll<HTMLInputElement>('input[type=password], input[data-secret]')
+        .forEach((field) => {
+          field.value = ''
+        })
     }
     window.addEventListener('pagehide', clearSecrets)
     const unsubscribe = runtime.credentials.vault?.onStorageChange(() => {
@@ -146,6 +151,7 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
       ? navigate({ to: '/projects/$projectId', params: { projectId }, replace: true })
       : navigate({ to: '/', replace: true }))
   }
+  const unlocking = !error && runtime.credentials.vault?.state() === 'locked'
   if (stopped)
     return (
       <Dialog.Root open>
@@ -180,28 +186,41 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
           inert={!open}
           data-instant={skipMotion}
           finalFocus={false}
-          className="sheet flex h-fit flex-col overflow-clip"
+          className={`sheet flex h-fit flex-col overflow-clip ${unlocking ? 'vault-sheet' : ''}`}
         >
-          <header className="flex shrink-0 items-center gap-3 border-b border-line px-5 py-4">
-            <Icon icon={Settings01Icon} size={19} />
-            <div className="grow">
-              <Dialog.Title className="text-heading font-bold">Settings</Dialog.Title>
-              <p className="text-xs text-muted-foreground">
-                Pangrupa v{import.meta.env.PANGRUPA_VERSION}
-              </p>
-            </div>
-            {native && data && (
-              <span className="hidden max-w-80 truncate text-muted-foreground sm:block">
-                {data.provider === 'acp'
-                  ? data.profiles?.find((p) => p.id === data.acpAgentID)?.name
-                  : `${providers[data.provider as Provider].name} · ${data.model}`}
-              </span>
-            )}
-            <LicenseDialog />
-            <button aria-label="Close settings" onClick={close} className="tool">
-              <Icon icon={MultiplicationSignIcon} size={16} />
-            </button>
-          </header>
+          {unlocking ? (
+            <>
+              <button
+                aria-label="Close settings"
+                onClick={close}
+                className="tool z-10 shrink-0 self-end text-muted-foreground"
+              >
+                <Icon icon={MultiplicationSignIcon} size={16} />
+              </button>
+              {!data && <Dialog.Title className="sr-only">Unlock settings</Dialog.Title>}
+            </>
+          ) : (
+            <header className="flex shrink-0 items-center gap-3 border-b border-line px-5 py-4">
+              <Icon icon={Settings01Icon} size={19} />
+              <div className="grow">
+                <Dialog.Title className="text-heading font-bold">Settings</Dialog.Title>
+                <p className="text-xs text-muted-foreground">
+                  Pangrupa v{import.meta.env.PANGRUPA_VERSION}
+                </p>
+              </div>
+              {native && data && (
+                <span className="hidden max-w-80 truncate text-muted-foreground sm:block">
+                  {data.provider === 'acp'
+                    ? data.profiles?.find((p) => p.id === data.acpAgentID)?.name
+                    : `${providers[data.provider as Provider].name} · ${data.model}`}
+                </span>
+              )}
+              <LicenseDialog />
+              <button aria-label="Close settings" onClick={close} className="tool">
+                <Icon icon={MultiplicationSignIcon} size={16} />
+              </button>
+            </header>
+          )}
           {error ? (
             <p className="m-5" role="alert">
               Unable to load provider settings.
@@ -225,11 +244,8 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
                 if (!loaded.signal.aborted) setVersion((n) => n + 1)
               }}
             />
-          ) : runtime.credentials.vault?.state() === 'locked' ? (
-            <div aria-busy="true" inert className="grid gap-4 p-5">
-              <div className="h-14" />
-              <div className="h-9" />
-            </div>
+          ) : unlocking ? (
+            <div aria-busy="true" inert className="h-98" />
           ) : (
             <div aria-busy="true" inert>
               <div className="h-dvh sm:h-auto sm:min-h-155" />
@@ -266,6 +282,7 @@ export function ProviderForm({
   const vault = runtime.credentials.vault
   const status = vault?.state()
   const locked = status === 'locked'
+  const [showPassword, setShowPassword] = useState(false)
   const [encrypt, setEncrypt] = useState(status === 'unlocked')
   // Only inactive tabs live here. Never put their keys in React state, form values or queries.
   const [drafts, setDrafts] = useState(() => savedDrafts(initial))
@@ -656,6 +673,7 @@ export function ProviderForm({
             const input = password.current!
             const unlocking = vault!.unlock(input.value, session)
             input.value = ''
+            setShowPassword(false)
             await unlocking
             refresh()
           })
@@ -664,44 +682,59 @@ export function ProviderForm({
         <ScrollArea
           className="flex min-h-0 flex-col"
           viewportClassName="min-h-0"
-          contentClassName="grid gap-4 p-5"
+          contentClassName="px-4 pt-6 pb-5 text-center min-[380px]:px-6"
           insetRail
           aria-label="Settings content"
           role="region"
         >
-          <label className="font-semibold">
-            <Icon icon={SquareLock02Icon} size={15} className="mr-2 inline" aria-hidden />
-            Encrypted settings password
+          <VaultLock />
+          <Dialog.Title className="mt-3 text-[22px] font-bold tracking-[-0.035em]">
+            Unlock settings
+          </Dialog.Title>
+          <p className="text-muted-foreground">For this tab only</p>
+          <div className="relative mt-5">
             <input
               ref={password}
-              type="password"
+              data-secret=""
+              aria-label="Encrypted settings password"
+              placeholder="Password"
+              type={showPassword ? 'text' : 'password'}
               autoComplete="off"
-              className="field mt-2"
+              spellCheck={false}
+              autoCapitalize="none"
+              className="field h-10 rounded-[10px] pr-10 text-sm"
               required
             />
-          </label>
-          <p className="-mt-2 text-ui text-muted-foreground">
-            Unlock for this tab only. Malicious scripts on this site could read your key while it’s
-            unlocked.
-          </p>
-          {notice}
+            <button
+              type="button"
+              className="tool absolute! top-1 right-1 text-muted-foreground"
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              onClick={() => setShowPassword(!showPassword)}
+            >
+              <Icon icon={showPassword ? ViewOffIcon : ViewIcon} size={18} />
+            </button>
+          </div>
+          <button disabled={busy} className="primary mt-2.5 h-10 w-full rounded-[10px]">
+            {busy ? 'Unlocking' : 'Unlock'}
+          </button>
+          {notice && <div className="mt-3">{notice}</div>}
+          <Dialog.Description className="mt-3.5 text-xs leading-relaxed text-balance text-muted-foreground">
+            Malicious scripts on this site could read your API key while settings are unlocked.
+          </Dialog.Description>
         </ScrollArea>
-        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-line px-4 py-3 sm:px-5">
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 border-t border-line px-4 py-2 min-[380px]:px-6">
+          <LicenseDialog />
           <ConfirmAction
             label="Delete saved settings"
             confirm="Delete"
             destructive
             disabled={busy}
             icon={Delete02Icon}
-            className="mr-auto"
             onConfirm={removeKeys}
           >
             This permanently deletes all encrypted provider settings and API keys from this browser.
             Your projects won’t change.
           </ConfirmAction>
-          <button disabled={busy} className="primary">
-            {busy ? 'Unlocking' : 'Unlock'}
-          </button>
         </footer>
       </form>
     )
