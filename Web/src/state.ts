@@ -10,15 +10,46 @@ export const listOptions = (runtime: Runtime) =>
   queryOptions({ queryKey: ['projects'], queryFn: () => runtime.projects.list() })
 export const readOptions = (runtime: Runtime, id: string) =>
   queryOptions({ queryKey: ['project', id], queryFn: () => runtime.projects.read(id) })
+export const themeKey = 'pangrupa.theme.v1'
+function readTheme(): boolean {
+  try {
+    const saved = globalThis.localStorage?.getItem(themeKey)
+    if (saved === 'dark') return true
+    if (saved === 'light') return false
+  } catch {
+    // Ignore storage errors (e.g. SecurityError when storage is blocked).
+  }
+  return Boolean(globalThis.matchMedia?.('(prefers-color-scheme:dark)').matches)
+}
+function writeTheme(dark: boolean) {
+  try {
+    globalThis.localStorage?.setItem(themeKey, dark ? 'dark' : 'light')
+  } catch {
+    // Ignore storage errors so theme toggling still updates in-memory state.
+  }
+}
 export const panels = createStore({
-  dark: matchMedia('(prefers-color-scheme:dark)').matches,
+  dark: readTheme(),
   parts: true,
   chat: true,
   pinned: true,
   temporary: false,
   selected: '',
 })
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event: StorageEvent) => {
+    try {
+      if (event.storageArea !== globalThis.localStorage) return
+    } catch {
+      return
+    }
+    if (event.key !== null && event.key !== themeKey) return
+    const dark = readTheme()
+    if (panels.state.dark !== dark) panels.setState((state) => ({ ...state, dark }))
+  })
+}
 export function panel(update: Partial<typeof panels.state>) {
+  if (update.dark !== undefined) writeTheme(update.dark)
   panels.setState((state) => ({ ...state, ...update }))
 }
 // Only unsaved edits live here; persisted records belong to the query cache.
