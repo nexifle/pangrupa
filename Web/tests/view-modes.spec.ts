@@ -14,6 +14,34 @@ ruler(from: [-10, 15, 10], to: [10, 15, 10], offset: 5)
 guideLine(from: [0, -20, 10], to: [0, 20, 10], label: "Center")
 dimensions()`
 
+test('View gallery fits narrow screens and keeps presets reachable', async ({ page }) => {
+  await build(page, script)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const menu = page.getByRole('dialog', { name: 'View settings' })
+  for (const width of [1440, 360, 320]) {
+    if (width === 360) await button('Toggle theme').click()
+    await page.setViewportSize({ width, height: width === 1440 ? 900 : 640 })
+    if (width === 360) await button('Close sidebar').click()
+    await button('View').click()
+    await expect(menu).toHaveCSS('transform', 'none')
+    await expect(menu.getByRole('group', { name: 'Face style' }).getByRole('button')).toHaveCount(4)
+    expect(
+      await menu.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          [...el.querySelectorAll('button')].every((b) => b.scrollWidth <= b.clientWidth),
+      ),
+    ).toBe(true)
+    if (process.env.PANGRUPA_VIEWPORT_EVIDENCE)
+      await menu.screenshot({
+        path: `${process.env.PANGRUPA_VIEWPORT_EVIDENCE}/gallery-${width}.png`,
+      })
+    await button('Right').click()
+    await expect(button('Right')).toHaveAttribute('aria-pressed', 'true')
+    await button('View').click()
+    await expect(menu).toHaveCount(0)
+  }
+})
 test('View switches face, edge and lens modes and preserves projected annotations', async ({
   page,
 }) => {
@@ -79,6 +107,8 @@ test('View switches face, edge and lens modes and preserves projected annotation
   ]) {
     await expect(button(name)).toHaveAttribute('aria-pressed', 'false')
     await change(name)
+    await expect(button(name)).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Escape')
     await expect(page.locator('.glass-popup')).toHaveCount(0)
     await expect(scene).toHaveAttribute('data-renderer', backend)
     const image = await scene.screenshot()
@@ -89,6 +119,12 @@ test('View switches face, edge and lens modes and preserves projected annotation
     await expect(button(name)).toHaveAttribute('aria-pressed', 'true')
   }
   await change('2-Point')
+  await expect(button('2-Point')).toHaveAttribute('aria-pressed', 'true')
+  await button('Back Edges').click()
+  await expect(button('Back Edges')).toHaveAttribute('aria-pressed', 'false')
+  await button('Back Edges').click()
+  await expect(button('Back Edges')).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Escape')
   await change('Guides')
   await change('Toggle theme')
   const box = (await canvas.boundingBox())!

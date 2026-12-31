@@ -9,6 +9,8 @@ import {
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
 import {
   FitToScreenIcon,
+  Layers01Icon,
+  Tick02Icon,
   UndoIcon,
   RedoIcon,
   MinusSignIcon,
@@ -32,6 +34,32 @@ import { Emblem } from '../Emblem'
 import { grid } from './grid'
 import './viewport.css'
 import { RendererIndicator } from './RendererIndicator'
+
+function FacePreview({ style }: { style: keyof typeof faces }) {
+  const [top, left, right] =
+    style === 'shaded'
+      ? ['#e2c5a2', '#be8e62', '#865d43']
+      : style === 'monochrome'
+        ? ['#e4e0e1', '#aea9a6', '#817b76']
+        : []
+  return (
+    <svg
+      width="36"
+      height="36"
+      viewBox="0 0 40 40"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinejoin="round"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path d="M20 2 36 11 20 20 4 11Z" fill={top} />
+      <path d="M4 11 20 20V38L4 29Z" fill={left} />
+      <path d="M36 11 20 20V38L36 29Z" fill={right} />
+      {style === 'wireframe' && <path d="M4 29 20 20 36 29M20 20V2" strokeDasharray="3 2" />}
+    </svg>
+  )
+}
 
 const projections = {
   perspective: 'Perspective',
@@ -205,6 +233,11 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
       zoomLabel.current.textContent = `${Math.round(after.zoom * 100)}%`
     scene.current?.move()
   }
+  function selectCamera(update: (camera: Camera) => Camera) {
+    setSpin(false)
+    setCamera(update)
+    snapshot(pose.current)
+  }
 
   const wheel = useEffectEvent((event: WheelEvent) => {
     event.preventDefault()
@@ -300,20 +333,17 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
   )
   const nav =
     'glass-button h-compact rounded-full px-2.5 aria-pressed:bg-selection aria-expanded:bg-selection'
-  const option = (name: string, active: boolean, select: () => void, columns: string) => (
-    <Popover.Close
-      key={name}
-      className={`${nav} ${columns} px-1! font-semibold aria-pressed:shadow-[var(--glass-inner)] forced-colors:aria-pressed:outline`}
-      aria-pressed={active}
-      onClick={select}
-    >
+  const option = (name: string, active: boolean, select: () => void, icon?: typeof ViewIcon) => (
+    <button type="button" key={name} aria-pressed={active} onClick={select}>
+      {icon && <Icon icon={icon} size={16} aria-hidden="true" />}
       {name}
-    </Popover.Close>
+      {icon && <span className="view-switch" aria-hidden="true" />}
+    </button>
   )
-  const section = (title: string, children: ReactNode) => (
+  const section = (title: string, children: ReactNode, layout = 'view-strip') => (
     <div role="group" aria-label={title}>
-      <h3 className="mb-1.5 text-xs font-bold uppercase">{title}</h3>
-      <div className="grid grid-cols-12 gap-1">{children}</div>
+      <h3 className="mx-0.5 mb-2 font-bold">{title}</h3>
+      <div className={layout}>{children}</div>
     </div>
   )
   return (
@@ -426,77 +456,78 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
           </Popover.Trigger>
           <Popover.Portal className={theme === 'dark' ? 'dark' : ''}>
             <Popover.Positioner sideOffset={8} className="glass-positioner z-40">
-              <Popover.Popup className="glass-menu glass-popup max-h-[var(--available-height)] w-80 max-w-[var(--available-width)] space-y-3 overflow-y-auto rounded-2xl p-3 text-ui text-popover-foreground">
+              <Popover.Popup
+                aria-label="View settings"
+                className="view-gallery glass-menu glass-popup max-h-[var(--available-height)] w-[354px] max-w-[var(--available-width)] space-y-3 overflow-y-auto rounded-[22px] p-[15px] text-ui text-popover-foreground"
+              >
                 {section(
                   'Face style',
-                  (Object.keys(faces) as (keyof typeof faces)[]).map((style) =>
-                    option(
-                      faces[style],
-                      view.faceStyle === style,
-                      () => dispatch({ faceStyle: style }),
-                      'col-span-6',
-                    ),
-                  ),
-                )}
-                {section(
-                  'Edge style',
-                  <>
-                    {option('X-Ray', view.xRay, () => dispatch('xRay'), 'col-span-6')}
-                    {option(
-                      'Back Edges',
-                      view.showBackEdges,
-                      () => dispatch('showBackEdges'),
-                      'col-span-6',
-                    )}
-                  </>,
-                )}
-                {section(
-                  'Inspect',
-                  <>
-                    {option(
-                      'Section',
-                      inspection === 'Section',
-                      () => changeInspection('Section'),
-                      multiple ? 'col-span-6' : 'col-span-12',
-                    )}
-                    {multiple &&
-                      option(
-                        'Explode',
-                        inspection === 'Explode',
-                        () => changeInspection('Explode'),
-                        'col-span-6',
+                  (Object.keys(faces) as (keyof typeof faces)[]).map((style) => (
+                    <button
+                      type="button"
+                      key={style}
+                      aria-pressed={view.faceStyle === style}
+                      onClick={() => dispatch({ faceStyle: style })}
+                    >
+                      <FacePreview style={style} />
+                      {faces[style]}
+                      {view.faceStyle === style && (
+                        <span className="absolute top-1 right-1 rounded-full bg-popover-foreground p-0.5 text-background">
+                          <Icon icon={Tick02Icon} size={10} aria-hidden="true" />
+                        </span>
                       )}
-                  </>,
+                    </button>
+                  )),
+                  'view-tiles grid grid-cols-4 gap-1',
                 )}
-                {section(
-                  'Dimensions',
-                  availableModes(selectedPartId).map((name) =>
+                <div
+                  className="view-toggles border-t border-border pt-2"
+                  role="group"
+                  aria-label="Edges and inspection"
+                >
+                  {option('X-Ray', view.xRay, () => dispatch('xRay'), ViewIcon)}
+                  {option(
+                    'Back Edges',
+                    view.showBackEdges,
+                    () => dispatch('showBackEdges'),
+                    Layers01Icon,
+                  )}
+                  {option(
+                    'Section',
+                    inspection === 'Section',
+                    () => changeInspection('Section'),
+                    FitToScreenIcon,
+                  )}
+                  {multiple &&
                     option(
-                      name,
-                      view.showGuides && guideMode === name,
-                      () => dispatch({ guideMode: name }),
-                      selectedPartId ? 'col-span-3' : 'col-span-4',
+                      'Explode',
+                      inspection === 'Explode',
+                      () => changeInspection('Explode'),
+                      Grid2x2Icon,
+                    )}
+                </div>
+                <div className="space-y-3 border-y border-border py-3">
+                  {section(
+                    'Dimensions',
+                    availableModes(selectedPartId).map((name) =>
+                      option(name, view.showGuides && guideMode === name, () =>
+                        dispatch({ guideMode: name }),
+                      ),
                     ),
-                  ),
-                )}
-                {section(
-                  'Camera',
-                  (Object.keys(projections) as (keyof typeof projections)[]).map((projection) =>
-                    option(
-                      projections[projection],
-                      camera.projection === projection,
-                      () => {
-                        setSpin(false)
-                        setCamera((c) => ({
+                  )}
+                  {section(
+                    'Projection',
+                    (Object.keys(projections) as (keyof typeof projections)[]).map((projection) =>
+                      option(projections[projection], camera.projection === projection, () => {
+                        selectCamera((c) => ({
                           ...c,
                           projection,
                           elevationDegrees: elevation(c.elevationDegrees, projection),
                         }))
-                      },
-                      'col-span-4',
+                      }),
                     ),
-                  ),
-                )}
+                  )}
+                </div>
                 {section(
                   'Standard views',
                   Object.entries(views).map(([name, [azimuthDegrees, elevationDegrees]], i) =>
@@ -506,8 +537,7 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
                         (camera.azimuthDegrees - azimuthDegrees) % 360 === 0 &&
                         camera.elevationDegrees === elevationDegrees,
                       () => {
-                        setSpin(false)
-                        setCamera((c) => ({
+                        selectCamera((c) => ({
                           ...home,
                           zoom: c.zoom,
                           projection: i === 0 ? c.projection : 'parallel',
@@ -515,9 +545,9 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
                           elevationDegrees,
                         }))
                       },
-                      i < 3 ? 'col-span-4' : 'col-span-3',
                     ),
                   ),
+                  'view-angles grid grid-cols-4 gap-1',
                 )}
               </Popover.Popup>
             </Popover.Positioner>

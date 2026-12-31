@@ -21,6 +21,10 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 async function choose(page: Page, name: string) {
   await button(page, 'View').click()
   await button(page, name).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'View settings' })).toHaveCount(0)
+  // Keep hover feedback on the underlying Section toolbar out of pixel comparisons.
+  await page.mouse.move(0, 0)
 }
 const canvas = (page: Page) => page.getByLabel('Model viewport', { exact: true })
 const pixels = (page: Page) =>
