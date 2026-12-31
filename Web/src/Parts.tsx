@@ -69,6 +69,7 @@ export function Rows<T>({
     <ScrollArea
       ref={list}
       className="min-h-0 flex-1"
+      viewportClassName="scroll-fade"
       role="region"
       aria-label="Parts list"
       onKeyDown={(event) => {

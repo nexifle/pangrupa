@@ -43,20 +43,22 @@ const action = `${row} enabled:hover:bg-selection first:rounded-t-xl last:rounde
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <Accordion.Item value={title}>
+    <Accordion.Item value={title} className="inspector-group">
       <Accordion.Header>
-        <Accordion.Trigger className="group flex min-h-8 w-full items-center justify-between rounded-lg px-2.5 font-semibold text-muted-foreground">
+        <Accordion.Trigger className="inspector-trigger group flex min-h-8 w-full items-center justify-between rounded-lg px-2.5 font-semibold text-muted-foreground">
           {title}
           <Icon
             icon={ArrowRight01Icon}
             size={14}
             strokeWidth={2}
-            className="shrink-0 group-aria-expanded:rotate-90"
+            className="inspector-chevron shrink-0 group-aria-expanded:rotate-90"
           />
         </Accordion.Trigger>
       </Accordion.Header>
-      <Accordion.Panel className="mb-2 divide-y divide-border rounded-xl bg-secondary">
-        {children}
+      <Accordion.Panel className="inspector-panel">
+        <div className="pt-1 pb-2">
+          <div className="divide-y divide-border rounded-xl bg-secondary">{children}</div>
+        </div>
       </Accordion.Panel>
     </Accordion.Item>
   )
@@ -272,6 +274,7 @@ export function Inspector({
       </header>
       <ScrollArea
         ref={scroll}
+        viewportClassName="scroll-fade"
         className="min-h-0 flex-1"
         role="region"
         aria-label="Inspector sections"

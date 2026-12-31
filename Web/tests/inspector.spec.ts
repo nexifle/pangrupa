@@ -6,6 +6,81 @@ import type { Model } from '../src/runtime'
 const script = 'let part = Box(40, 30, 20).translated(x: 3, y: 7, z: 10)'
 const formats = ['stl', '3mf', 'step', 'glb', 'pgs', 'pangrupa.json']
 
+test('Inspector edges track folding and keep the selected heading in place', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 })
+  await build(page, script)
+  const viewport = page.getByRole('region', { name: 'Inspector sections' })
+  const edges = () =>
+    viewport.evaluate((el) => {
+      const distance = (edge: string) =>
+        parseFloat(el.style.getPropertyValue(`--scroll-area-overflow-y-${edge}`))
+      return [distance('start'), distance('end')]
+    })
+  await expect(viewport).not.toHaveCSS('mask-image', 'none')
+  await expect.poll(async () => (await edges())[1]).toBeGreaterThan(24)
+  const initial = await edges()
+  expect(initial[0]).toBe(0)
+  await viewport.hover()
+  await page.mouse.wheel(0, 36)
+  await expect.poll(edges).toEqual([36, initial[1] - 36])
+  const heading = viewport.getByRole('button', { name: 'Export files', exact: true })
+  const y = () => heading.evaluate((el) => el.getBoundingClientRect().top)
+  const before = await y()
+  await heading.click()
+  await expect.poll(edges).toEqual([0, 0])
+  expect(await y()).toBeCloseTo(before + 36, 0)
+  await heading.click()
+  // Wait for the full scroll range before going to the bottom.
+  await expect.poll(edges).toEqual(initial)
+  await viewport.evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await expect.poll(async () => (await edges())[1]).toBe(0)
+  await page.emulateMedia({ forcedColors: 'active' })
+  await expect(viewport).toHaveCSS('mask-image', 'none')
+})
+
+test('Inspector folds reverse in place and keyboard activation skips motion', async ({ page }) => {
+  await build(page, script)
+  const groups = page.locator('.inspector-group')
+  await expect(groups).toHaveCount(6)
+  const first = groups.first()
+  const trigger = first.locator('.inspector-trigger')
+  const height = () => first.evaluate((el) => el.getBoundingClientRect().height)
+  const full = await height()
+  const box = (await trigger.boundingBox())!
+  await page.mouse.click(box.x + 20, box.y + 15)
+  await first.evaluate(async (el) => {
+    for (let i = 0; i < 8; i++) {
+      const animations = el.getAnimations({ subtree: true })
+      const fold = animations.find(
+        (a) => a instanceof CSSTransition && a.transitionProperty === 'height',
+      )
+      if (fold) {
+        for (const a of animations) a.pause()
+        fold.currentTime = 54
+        return
+      }
+      await new Promise(requestAnimationFrame)
+    }
+    throw new Error('No height transition')
+  })
+  expect(await height()).toBeLessThan(full)
+  expect(await height()).toBeGreaterThan(box.height)
+  await page.mouse.click(box.x + 20, box.y + 15)
+  await first.evaluate((el) => el.getAnimations({ subtree: true }).forEach((a) => a.play()))
+  await expect.poll(height).toBe(full)
+  await expect(first.locator('.inspector-chevron')).toHaveCSS('rotate', '90deg')
+  await trigger.press('Enter')
+  expect(await height()).toBe(box.height)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  for (const group of await groups.all()) {
+    const button = group.locator('.inspector-trigger')
+    const open = (await button.getAttribute('aria-expanded')) === 'true'
+    await button.click()
+    await expect(button).toHaveAttribute('aria-expanded', String(!open))
+    await expect(group.locator('.inspector-chevron')).toHaveCSS('transition-duration', '0s')
+  }
+})
+
 test('downloads the same build and project from the menu and inspector', async ({ page }, info) => {
   await page.getByLabel('Part name').fill('Offset')
   const response = page.waitForResponse('**/api/v1/build')

@@ -322,6 +322,56 @@
   }
 }
 @layer components {
+  /* Base UI measures the hidden distance at each edge, including during folds.
+     Mask only the viewport so the overlay rail and fixed controls stay crisp. */
+  @media (forced-colors: none) {
+    .scroll-fade:not(:focus-visible):not(:has(:focus-visible)) {
+      --fade-top: clamp(0px, var(--scroll-area-overflow-y-start, 0px), min(24px, 50%));
+      --fade-bottom: clamp(0px, var(--scroll-area-overflow-y-end, 0px), min(24px, 50%));
+      mask-image: linear-gradient(
+        to bottom,
+        transparent,
+        black var(--fade-top),
+        black calc(100% - var(--fade-bottom)),
+        transparent
+      );
+    }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .inspector-trigger {
+      transition: background-color var(--glass-exit) ease;
+      &:hover {
+        background-color: var(--glass-selection);
+      }
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-input='pointer'] .inspector-group {
+      --section-open: 220ms;
+      --section-close: 180ms;
+      & .inspector-chevron {
+        transition: rotate var(--section-close) var(--glass-ease);
+      }
+      & .inspector-trigger[aria-expanded='true'] .inspector-chevron {
+        transition-duration: var(--section-open);
+      }
+      & .inspector-panel {
+        height: var(--accordion-panel-height);
+        overflow: clip;
+        transition:
+          height var(--section-open) var(--glass-ease),
+          opacity 160ms var(--glass-ease);
+        &:is([data-starting-style], [data-ending-style]) {
+          height: 0;
+          opacity: 0;
+        }
+        &[data-ending-style] {
+          pointer-events: none;
+          transition-duration: var(--section-close), 125ms;
+        }
+      }
+    }
+  }
   /* Keep panel width stable. Only the paint fades; the rail remains draggable. */
   [data-slot='scrollbar'] {
     opacity: 0;

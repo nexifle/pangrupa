@@ -1026,7 +1026,7 @@ function Chat({
           role="log"
           aria-label="Messages"
           className="min-h-0 flex-1"
-          viewportClassName={`px-1 ${running ? 'pb-1' : 'pb-2'}`}
+          viewportClassName={`scroll-fade px-1 ${running ? 'pb-1' : 'pb-2'}`}
           contentClassName="flex min-h-full flex-col"
           ref={list}
           onScroll={(event) => {
@@ -1077,7 +1077,7 @@ function Chat({
           </div>
         </ScrollArea>
       ) : (
-        <ScrollArea className="min-h-0 flex-1" viewportClassName="px-1 pt-1">
+        <ScrollArea className="min-h-0 flex-1" viewportClassName="scroll-fade px-1 pt-1">
           {changed ? (
             <div className="space-y-2">
               <h3 className="text-muted-foreground">Modeling script</h3>

@@ -44,6 +44,8 @@ async function dragAndReverse(view: Locator, name: string) {
   try {
     await page.mouse.move(x, y + 80, { steps: 5 })
     await expect.poll(() => position(view)).toBeGreaterThan(100)
+    await expect(view).toHaveCSS('mask-image', /linear-gradient/)
+    await expect(track).toHaveCSS('mask-image', 'none')
     if (process.env.PANGRUPA_SHOTS)
       await page.screenshot({ path: join(process.env.PANGRUPA_SHOTS, `scroll-${name}.png`) })
     // Reverse during the same drag, outside the track, to check pointer capture.
