@@ -1,15 +1,15 @@
-export function Emblem({ size = 44 }: { size?: number }) {
-  const small = size <= 24
+export function Emblem({ compact = false }: { compact?: boolean }) {
+  const size = compact ? 34 : 44
   return (
     <svg
       width={size}
       height={size}
-      className="shrink-0 rounded-lg bg-accent"
+      className={`shrink-0 bg-accent ${compact ? 'rounded-[9px]' : 'rounded-lg'}`}
       viewBox="0 0 256 256"
       aria-hidden="true"
     >
       <g transform="translate(28.2 25.6) scale(0.78)">
-        {small ? (
+        {compact ? (
           <>
             <path
               fill="var(--accent-foreground)"

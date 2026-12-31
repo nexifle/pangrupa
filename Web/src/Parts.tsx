@@ -149,8 +149,8 @@ export function Parts({
       className={`flex flex-col px-3 ${chat ? 'h-navigator shrink-0 border-b border-border' : 'min-h-0 flex-1'}`}
     >
       <header className="flex h-header shrink-0 items-center gap-2">
-        <Emblem size={22} />
-        <h2 className="grow px-0.5 font-bold">Pangrupa</h2>
+        <Emblem compact />
+        <h2 className="grow px-0.5 text-brand font-bold tracking-[-0.035em]">Pangrupa</h2>
         <div className="capsule">
           <input
             type="file"
