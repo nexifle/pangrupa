@@ -259,7 +259,7 @@
   body {
     @apply bg-page text-ink text-sm leading-snug;
   }
-  /* Keep a 4px thumb inside a 14px native drag target. Let the
+  /* Keep a 6px thumb inside a 14px native drag target. Let the
      platform draw high-contrast scrollbars and handle all scrolling. */
   @media (forced-colors: none) and (prefers-contrast: no-preference) {
     @supports selector(::-webkit-scrollbar) {
@@ -278,8 +278,8 @@
       ::-webkit-scrollbar-thumb {
         min-width: 36px;
         min-height: 36px;
-        border: 5px solid transparent;
-        border-radius: 9px;
+        border: 4px solid transparent;
+        border-radius: 7px;
         background: var(--scroll-thumb) padding-box;
       }
       @media (hover: hover) and (pointer: fine) {
@@ -329,16 +329,23 @@
     }
   }
   [data-slot='scroll-thumb'] {
-    background: var(--scroll-thumb) padding-box;
-    border-inline: 4px solid transparent;
-    border-radius: 999px;
-    transition: background-color var(--glass-exit) var(--glass-ease);
+    /* Round the visible bar independently of the full-width drag target. */
+    display: grid;
+    &::before {
+      content: '';
+      pointer-events: none;
+      width: 6px;
+      justify-self: center;
+      border-radius: 999px;
+      background-color: var(--scroll-thumb);
+      transition: background-color var(--glass-exit) var(--glass-ease);
+    }
     @media (hover: hover) {
-      &:hover {
+      &:hover::before {
         background-color: var(--scroll-hover);
       }
     }
-    &:active {
+    &:active::before {
       background-color: var(--scroll-drag);
     }
   }
@@ -347,17 +354,14 @@
       opacity: 1;
     }
     [data-slot='scroll-thumb'] {
+      --scroll-thumb: var(--foreground);
+      --scroll-hover: var(--foreground);
+      --scroll-drag: var(--foreground);
       forced-color-adjust: none;
-      background-color: var(--foreground);
-      border-inline-width: 3px;
-      &:is(:hover, :active) {
-        background-color: var(--foreground);
-      }
       @media (forced-colors: active) {
-        background-color: CanvasText;
-        &:is(:hover, :active) {
-          background-color: Highlight;
-        }
+        --scroll-thumb: CanvasText;
+        --scroll-hover: Highlight;
+        --scroll-drag: Highlight;
       }
     }
   }
