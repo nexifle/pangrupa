@@ -172,7 +172,27 @@ for (const theme of ['light', 'dark']) {
           path: `${process.env.PANGRUPA_SHOTS}/confirm-quit-${theme}.png`,
           animations: 'disabled',
         })
-      await dialog.getByRole('button', { name: 'Quit', exact: true }).click()
+      const quit = dialog.getByRole('button', { name: 'Quit', exact: true })
+      const endpoint = '**/api/v1/quit'
+      await page.route(
+        endpoint,
+        (route) => route.fulfill({ status: 503, json: { message: 'Shutdown failed' } }),
+        { times: 1 },
+      )
+      await quit.click()
+      await expect(page.getByText('Shutdown failed')).toBeVisible()
+      await ask()
+
+      const pending = new Promise<import('@playwright/test').Route>((resolve) => {
+        void page.route(endpoint, resolve, { times: 1 })
+      })
+      await quit.click()
+      const route = await pending
+      await page.keyboard.press('Escape')
+      await expect(cancel).toBeDisabled()
+      await expect(page.locator('.settings-sheet')).toBeHidden()
+      await expect(dialog.getByRole('button', { name: 'Quitting…' })).toBeDisabled()
+      await route.continue()
       const shutdown = page.getByRole('dialog', { name: 'Pangrupa is shutting down' })
       await expect(shutdown).toBeVisible()
       if (theme === 'dark') await page.setViewportSize({ width: 320, height: 560 })

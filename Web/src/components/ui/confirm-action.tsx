@@ -32,6 +32,8 @@ export function ConfirmAction({
 }) {
   const dark = useSelector(panels, (state) => state.dark)
   const cancel = useRef<HTMLButtonElement>(null)
+  // Controlled callers decide when the action has finished and the dialog can close.
+  const ConfirmButton = open === undefined ? AlertDialog.Close : 'button'
   return (
     <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
       {open === undefined && (
@@ -66,16 +68,22 @@ export function ConfirmAction({
             {children}
           </AlertDialog.Description>
           <div className="mt-5 flex flex-wrap justify-end gap-2">
-            <AlertDialog.Close ref={cancel} type="button" className="action min-w-20">
+            <AlertDialog.Close
+              ref={cancel}
+              disabled={disabled}
+              type="button"
+              className="action min-w-20"
+            >
               Cancel
             </AlertDialog.Close>
-            <AlertDialog.Close
+            <ConfirmButton
+              disabled={disabled}
               type="button"
               className={`primary min-w-20 ${destructive ? 'bg-destructive text-destructive-foreground' : ''}`}
               onClick={onConfirm}
             >
               {confirm}
-            </AlertDialog.Close>
+            </ConfirmButton>
           </div>
         </AlertDialog.Popup>
       </AlertDialog.Portal>

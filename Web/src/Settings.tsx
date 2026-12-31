@@ -849,17 +849,20 @@ export function ProviderForm({
         {runtime.quit && (
           <ConfirmAction
             open={confirmQuit}
-            onOpenChange={setConfirmQuit}
+            onOpenChange={(next) => {
+              if (!busy) setConfirmQuit(next)
+            }}
+            disabled={busy}
             finalFocus={wide ? quitButton : options}
             label="Quit Pangrupa"
-            confirm="Quit"
+            confirm={busy ? 'Quitting…' : 'Quit'}
             icon={PowerIcon}
             destructive
             onConfirm={() => {
               void run(async () => {
                 await runtime.quit!()
                 onQuit?.()
-              })
+              }).finally(() => setConfirmQuit(false))
             }}
           >
             This stops the server for all tabs, cancels active jobs and discards unsaved settings.
