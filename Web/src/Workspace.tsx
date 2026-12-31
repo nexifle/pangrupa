@@ -965,19 +965,52 @@ function Chat({
   const last = messages.at(-1)
   const failed = job ? job.state === 'failed' : !!last?.error
   const hasHistory = Boolean(messages.length || references.length || job)
+  const followedTop = useRef<number | null>(null)
+  const codeFrame = useRef<number | null>(null)
+  function stopCodeScroll() {
+    if (codeFrame.current !== null) cancelAnimationFrame(codeFrame.current)
+    codeFrame.current = null
+  }
+  function alignCode(element: HTMLElement, block: HTMLElement, animate: boolean) {
+    const start = element.scrollTop
+    const offset = block.getBoundingClientRect().top - element.getBoundingClientRect().top
+    const target = Math.max(0, start + offset - 24)
+    const began = performance.now()
+    follow.current = false
+    function step(now: number) {
+      const t = animate ? Math.min(1, Math.max(0, now - began) / 280) : 1
+      // Ease both ends and track the growing scroll range while the panel unfolds.
+      const end = Math.min(target, element.scrollHeight - element.clientHeight)
+      element.scrollTop = start + (end - start) * t * t * (3 - 2 * t)
+      followedTop.current = element.scrollTop
+      if (t < 1) codeFrame.current = requestAnimationFrame(step)
+      else {
+        codeFrame.current = null
+        follow.current = element.scrollTop + element.clientHeight >= element.scrollHeight - 1
+      }
+    }
+    codeFrame.current = requestAnimationFrame(step)
+  }
+  function followLatest(element: HTMLElement) {
+    element.scrollTop = element.scrollHeight
+    followedTop.current = element.scrollTop
+  }
   useLayoutEffect(() => {
     const element = list.current
-    if (element && follow.current) element.scrollTop = element.scrollHeight
+    if (element && follow.current) followLatest(element)
   }, [messages, job, files, prompt, follow])
   useLayoutEffect(() => {
     const element = list.current
     if (!element) return
     const resize = new ResizeObserver(() => {
-      if (follow.current) element.scrollTop = element.scrollHeight
+      if (follow.current) followLatest(element)
     })
     resize.observe(element)
     if (element.firstElementChild) resize.observe(element.firstElementChild)
-    return () => resize.disconnect()
+    return () => {
+      stopCodeScroll()
+      resize.disconnect()
+    }
   }, [hasHistory, follow])
   return (
     <section
@@ -1029,8 +1062,27 @@ function Chat({
           viewportClassName={`scroll-fade px-1 ${running ? 'pb-1' : 'pb-2'}`}
           contentClassName="flex min-h-full flex-col"
           ref={list}
+          onClickCapture={(event) => {
+            const button = (event.target as Element).closest('.code-block button[aria-expanded]')
+            if (!button) return
+            stopCodeScroll()
+            const block = button.closest<HTMLElement>('.code-block')
+            if (!block || button.getAttribute('aria-expanded') !== 'false') return
+            alignCode(
+              event.currentTarget,
+              block,
+              event.detail > 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches,
+            )
+          }}
+          onWheelCapture={stopCodeScroll}
+          onPointerDownCapture={stopCodeScroll}
+          onKeyDownCapture={stopCodeScroll}
           onScroll={(event) => {
             const node = event.currentTarget
+            // A fold can grow again before the previous resize's scroll event arrives.
+            if (node.scrollTop === followedTop.current) return
+            stopCodeScroll()
+            followedTop.current = null
             follow.current = node.scrollTop + node.clientHeight >= node.scrollHeight - 24
           }}
         >

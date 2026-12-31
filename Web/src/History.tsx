@@ -22,7 +22,7 @@ export function CodeBlock({ code, language }: { code: string; language: string }
     <Collapsible.Root
       open={open}
       onOpenChange={setOpen}
-      className="rounded-lg border border-border bg-card"
+      className="code-block rounded-lg border border-border bg-card"
     >
       <div className="flex items-center gap-1 px-2 py-1">
         <strong className="truncate">{language || 'PGS'}</strong>
@@ -42,11 +42,14 @@ export function CodeBlock({ code, language }: { code: string; language: string }
           <Icon icon={Copy01Icon} size={14} />
           <span aria-live="polite">{feedback || 'Copy'}</span>
         </button>
-        <Collapsible.Trigger className="rounded-md px-1 py-1 text-xs hover:bg-selection">
-          {open ? 'Collapse' : 'Show'}
+        <Collapsible.Trigger className="grid rounded-md px-1 py-1 text-xs hover:bg-selection">
+          <span className="invisible col-start-1 row-start-1" aria-hidden="true">
+            Collapse
+          </span>
+          <span className="col-start-1 row-start-1">{open ? 'Collapse' : 'Show'}</span>
         </Collapsible.Trigger>
       </div>
-      <Collapsible.Panel>
+      <Collapsible.Panel className="code-panel rounded-b-lg">
         <pre
           tabIndex={0}
           className="max-h-56 overflow-auto rounded-b-lg bg-editor p-2 font-mono text-xs text-editor-foreground"

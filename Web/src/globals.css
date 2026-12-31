@@ -346,7 +346,7 @@
     }
   }
   @media (prefers-reduced-motion: no-preference) {
-    :root[data-input='pointer'] .inspector-group {
+    :root[data-input='pointer'] :is(.inspector-group, .code-block) {
       --section-open: 220ms;
       --section-close: 180ms;
       & .inspector-chevron {
@@ -355,8 +355,8 @@
       & .inspector-trigger[aria-expanded='true'] .inspector-chevron {
         transition-duration: var(--section-open);
       }
-      & .inspector-panel {
-        height: var(--accordion-panel-height);
+      & :is(.inspector-panel, .code-panel) {
+        height: var(--collapsible-panel-height, var(--accordion-panel-height));
         overflow: clip;
         transition:
           height var(--section-open) var(--glass-ease),

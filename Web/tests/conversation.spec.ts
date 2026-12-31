@@ -91,6 +91,61 @@ test('attachments and text survive session changes; rejects oversized files, dro
   await expect(message).toHaveValue(/One\nTwo/)
 })
 
+test('opening earlier code aligns its heading below the conversation fade', async ({ page }) => {
+  await importPart(page, 'Earlier', [
+    {
+      role: 'assistant',
+      text: 'Notes\n\n'.repeat(25) + '```pgs\n' + `${code}\n`.repeat(68) + '```',
+    },
+    { role: 'assistant', text: 'More notes\n\n'.repeat(25) },
+  ])
+  const log = page.getByRole('log')
+  const block = log.locator('.code-block')
+  await block.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const positions = await log.evaluateHandle((el) => {
+    const samples: number[] = []
+    el.addEventListener('scroll', () => samples.push(el.scrollTop))
+    return samples
+  })
+  await block.getByRole('button', { name: 'Show' }).click()
+  await expect(block.locator('.code-panel')).toHaveCSS('height', '224px')
+  const top = () =>
+    block.evaluate(
+      (el) =>
+        el.getBoundingClientRect().top - el.closest('[role=log]')!.getBoundingClientRect().top,
+    )
+  await expect.poll(top).toBeCloseTo(24, 0)
+  await block.getByRole('button', { name: 'Collapse' }).click()
+  expect(new Set(await positions.jsonValue()).size).toBeGreaterThan(2)
+  await expect(block.locator('pre')).toHaveCount(0)
+  expect(await top()).toBeCloseTo(24, 0)
+})
+test('code folds keep Copy in place and follow the bottom of chat', async ({ page }) => {
+  await importPart(page, 'Fold', [
+    {
+      role: 'assistant',
+      text: 'Notes\n\n'.repeat(30) + '```pgs\n' + `${code}\n`.repeat(82) + '```',
+    },
+  ])
+  const log = page.getByRole('log')
+  const copy = log.getByRole('button', { name: 'Copy', exact: true })
+  const x = () => copy.evaluate((el) => el.getBoundingClientRect().left)
+  const gap = () => log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
+  await expect.poll(gap).toBe(0)
+  const before = await x()
+  await log.getByRole('button', { name: 'Show' }).click()
+  const panel = log.locator('.code-panel')
+  await expect(panel).toHaveCSS('transition-property', 'height, opacity')
+  await expect(panel).toHaveCSS('height', '224px')
+  await expect.poll(gap).toBe(0)
+  expect(await x()).toBe(before)
+  await log.getByRole('button', { name: 'Collapse' }).click()
+  await expect(panel).toHaveCount(0)
+  await expect.poll(gap).toBe(0)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await log.getByRole('button', { name: 'Show' }).click()
+  await expect(panel).toHaveCSS('transition-duration', '0s')
+})
 test('portable history folds long code; failed copy and error details stay readable', async ({
   page,
 }) => {
@@ -231,7 +286,7 @@ test('denied read retains draft, retry resends attachment, stream respects scrol
   })
   await page.route('**/api/v1/jobs/*', (route) => route.fulfill({ json: job }))
   await page.route('**/api/v1/jobs/*/cancel', (route) => {
-    job = { ...job, state: 'cancelled', sequence: 3 }
+    job = { ...job, state: 'cancelled', sequence: 5 }
     return route.fulfill({ json: job })
   })
   await message.press('Enter')
@@ -244,9 +299,42 @@ test('denied read retains draft, retry resends attachment, stream respects scrol
   await log.evaluate((el) => {
     el.scrollTop = 0
   })
-  job = { ...job!, sequence: 2, reply: 'Another paragraph.\n\n'.repeat(20) }
+  const reply =
+    'Another paragraph.\n\n'.repeat(20) +
+    '```pgs\n' +
+    `${code}\n`.repeat(68) +
+    '```\n\n' +
+    'More notes.\n\n'.repeat(25)
+  job = { ...job!, sequence: 2, reply }
   await expect(log).toContainText('Another paragraph.')
   expect(await log.evaluate((el) => el.scrollTop)).toBe(0)
+  const block = log.locator('.code-block').last()
+  const center = () => block.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const show = block.getByRole('button', { name: 'Show' })
+  await center()
+  await show.click()
+  job = { ...job!, sequence: 3, reply: reply + 'Checking clearance.' }
+  await expect(log).toContainText('Checking clearance.')
+  const offset = () =>
+    block.evaluate(
+      (el) =>
+        el.getBoundingClientRect().top - el.closest('[role=log]')!.getBoundingClientRect().top,
+    )
+  await expect.poll(offset).toBeCloseTo(24, 0)
+  await block.getByRole('button', { name: 'Collapse' }).click()
+  await expect(block.locator('pre')).toHaveCount(0)
+  await center()
+  await show.click()
+  // Interrupt the automatic movement with a wheel gesture outside the nested code scroller.
+  const rect = (await log.boundingBox())!
+  await page.mouse.move(rect.x + 2, rect.y + 30)
+  await page.mouse.wheel(0, -100)
+  await expect.poll(offset).toBeGreaterThan(80)
+  await expect(block.locator('.code-panel')).toHaveCSS('height', '224px')
+  const reading = await offset()
+  job = { ...job!, sequence: 4, reply: reply + 'Checking clearance. Still working.' }
+  await expect(log).toContainText('Still working.')
+  expect(await offset()).toBe(reading)
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
   await expect(message).toHaveValue('Try again')
   await expect(page.getByRole('button', { name: 'Remove reference.png' })).toBeVisible()
