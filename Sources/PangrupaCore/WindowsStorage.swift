@@ -229,15 +229,28 @@ package enum WindowsStorage {
         let pinned = try directory(parent, create: true)
         defer { withExtendedLifetime(pinned) {} }
         let path = try components(url).joined(separator: "\\")
-        do { _ = try open(url, mode: DWORD(OPEN_EXISTING), write: false) }
-        catch CocoaError.fileReadNoSuchFile { /* First write. */ }
+        func validateDestination() throws {
+            do { _ = try open(url, mode: DWORD(OPEN_EXISTING), write: false) }
+            catch CocoaError.fileReadNoSuchFile { /* First write. */ }
+        }
+        try validateDestination()
         let temp = parent.appendingPathComponent(".\(UUID().uuidString).tmp")
         try createExclusive(temp, data: data)
         defer { try? FileManager.default.removeItem(at: temp) }
         try temp.path.withCString(encodedAs: UTF16.self) { source in
             try path.withCString(encodedAs: UTF16.self) { destination in
-                guard MoveFileExW(source, destination, DWORD(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) else {
-                    throw denied
+                // Windows can deny replacement while a reader holds the previous
+                // snapshot. Retry only the atomic rename, never unlink the target.
+                let flags = DWORD(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+                var delay: DWORD = 1
+                while !MoveFileExW(source, destination, flags) {
+                    let code = GetLastError()
+                    guard delay <= 64, code == ERROR_SHARING_VIOLATION || code == ERROR_ACCESS_DENIED else {
+                        throw denied
+                    }
+                    Sleep(delay)
+                    delay *= 2
+                    try validateDestination()
                 }
             }
         }
