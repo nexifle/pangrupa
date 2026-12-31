@@ -39,17 +39,12 @@ private final class FakeVisionMetadataTransport: VisionMetadataTransport, @unche
     }
 
     func fetch(_ request: VisionMetadataRequest) async throws -> HTTPResponse {
-        lock.lock()
-        recorded.append(request)
-        guard !queue.isEmpty else {
-            lock.unlock()
-            throw LLMError("fake metadata transport ran out of responses")
-        }
-        let next = queue.removeFirst()
-        lock.unlock()
-        switch next {
-        case .success(let response): return response
-        case .failure(let error): throw error
+        try lock.withLock {
+            recorded.append(request)
+            guard !queue.isEmpty else {
+                throw LLMError("fake metadata transport ran out of responses")
+            }
+            return try queue.removeFirst().get()
         }
     }
 
@@ -96,6 +91,7 @@ final class VisionCapabilityTests: XCTestCase {
             apiKey: apiKey, textModel: model, visionModel: model)
         settings.llm.provider = provider
         settings.llm.baseURL = baseURL
+        settings.llm.apiKey = apiKey
         settings.llm.separateVisionModel = false
         return settings
     }
@@ -117,7 +113,7 @@ final class VisionCapabilityTests: XCTestCase {
         llm: FakeLLMTransport = FakeLLMTransport([]),
         cache: VisionCapabilityCache = VisionCapabilityCache(),
         environment: [String: String] = [:],
-        now: @escaping @Sendable () -> Date = Date.init,
+        now: @escaping @Sendable () -> Date = { Date() },
         probeSeed: UInt64? = nil
     ) -> VisionCapabilityService {
         VisionCapabilityService(
@@ -350,7 +346,7 @@ final class VisionCapabilityTests: XCTestCase {
         // Invalid JSON body stays unknown.
         let badJSON = FakeVisionMetadataTransport(
             [.success(TestSupport.httpResponse(body: Data("not json".utf8)))])
-        var settings = httpSettings(model: "m")
+        let settings = httpSettings(model: "m")
         var service = makeService(settings: { settings }, metadata: badJSON)
         let bad = await service.checkMetadata()
         XCTAssertEqual(bad.capability, .unknown)
@@ -360,7 +356,6 @@ final class VisionCapabilityTests: XCTestCase {
             .failure(LLMError("offline")),
             .failure(LLMError("request timed out")),
         ])
-        settings = httpSettings(model: "m")
         service = makeService(settings: { settings }, metadata: failing)
         let offline = await service.checkMetadata()
         XCTAssertEqual(offline.capability, .unknown)
@@ -448,9 +443,13 @@ final class VisionCapabilityTests: XCTestCase {
         let text = String(decoding: data, as: UTF8.self)
         XCTAssertFalse(text.contains("sk-cache-secret"))
         XCTAssertTrue(text.contains("sha256:"))
+        #if os(Windows)
+        XCTAssertEqual(try WindowsStorage.read(cacheURL, limit: data.count), data)
+        #else
         let attributes = try FileManager.default.attributesOfItem(atPath: cacheURL.path)
         let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0
         XCTAssertEqual(permissions & 0o777, 0o600)
+        #endif
 
         // A fresh cache over the same file sees the fresh record.
         let reopened = VisionCapabilityCache(url: cacheURL, ttl: 60, now: { clock.now })

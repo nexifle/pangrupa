@@ -40,9 +40,7 @@ final class FakeACPServer: ACPPipe, @unchecked Sendable {
     // ACPPipe
 
     func writeLine(_ line: String) async throws {
-        lock.lock()
-        written.append(line)
-        lock.unlock()
+        lock.withLock { written.append(line) }
         guard let data = line.data(using: .utf8), let root = try? JSONValue.decode(from: data),
             let id = root["id"]?.intValue, let method = root["method"]?.stringValue
         else { return }
@@ -55,9 +53,7 @@ final class FakeACPServer: ACPPipe, @unchecked Sendable {
     }
 
     func close() async {
-        lock.lock()
-        closed = true
-        lock.unlock()
+        lock.withLock { closed = true }
         continuation.finish()
     }
 
@@ -105,9 +101,7 @@ final class FakeACPTransport: ACPTransport, @unchecked Sendable {
     init(server: FakeACPServer) { self.server = server }
 
     func spawn(_ launch: ACPLaunch) async throws -> ACPPipe {
-        lock.lock()
-        launches.append(launch)
-        lock.unlock()
+        lock.withLock { launches.append(launch) }
         return server
     }
 
@@ -125,6 +119,7 @@ struct ACPScript {
     var sessionID: String = "sess-1"
     var models: [String] = []
     var currentModel: String? = nil
+    var options: [JSONValue] = []
     var chunks: [String] = ["PONG"]
     var thoughts: [String] = []
     var stopReason: String = "end_turn"
@@ -142,7 +137,7 @@ struct ACPScript {
 
     func responder() -> @Sendable (Int, String, JSONValue) -> [String] {
         let script = self
-        return { id, method, _ in
+        return { id, method, params in
             switch method {
             case "initialize":
                 var result: [String: JSONValue] = [
@@ -165,6 +160,7 @@ struct ACPScript {
                 var result: [String: JSONValue] = [
                     "sessionId": .string(script.sessionID)
                 ]
+                result["configOptions"] = .array(script.options)
                 if !script.models.isEmpty {
                     result["models"] = [
                         "availableModels": .array(
@@ -194,6 +190,11 @@ struct ACPScript {
                         "jsonrpc": "2.0", "id": .number(Double(id)), "result": [:],
                     ]).jsonString()
                 ]
+            case "session/set_config_option":
+                let option: JSONValue = ["id": params["configId"] ?? .null, "currentValue": params["value"] ?? .null]
+                return [JSONValue.object([
+                    "jsonrpc": "2.0", "id": .number(Double(id)), "result": ["configOptions": .array([option])],
+                ]).jsonString()]
             case "session/prompt":
                 guard script.answersPrompt else { return [] }
                 var lines: [String] = []
@@ -305,20 +306,16 @@ final class ACPClientTests: XCTestCase {
         let client = makeClient(server)
         await client.start()
 
-        // The server answers `second` first, then `first`: both must still
-        // resolve to the right continuation.
-        let lock = NSLock()
-        var seen: [Int: (id: Int, method: String)] = [:]
-        server.responder = { id, method, _ in
-            lock.lock()
-            seen[id] = (id, method)
-            let pairs = seen.values.sorted { $0.method < $1.method }
-            lock.unlock()
-            guard pairs.count == 2 else { return [] }
-            return pairs.map { pair in
+        // Only the second write sends replies, even if both callbacks see
+        // both requests. Answer in reverse wire order to test ID correlation.
+        server.responder = { [weak server] id, _, _ in
+            guard let requests = server?.recordedObjects, requests.count == 2,
+                requests.last?["id"]?.intValue == id
+            else { return [] }
+            return requests.reversed().map { request in
                 JSONValue.object([
-                    "jsonrpc": "2.0", "id": .number(Double(pair.id)),
-                    "result": ["echo": .string(pair.method)],
+                    "jsonrpc": "2.0", "id": request["id"] ?? .null,
+                    "result": ["echo": request["method"] ?? .null],
                 ]).jsonString()
             }
         }
@@ -739,6 +736,7 @@ final class ACPProviderTests: XCTestCase {
         let quiet = FakeACPServer()
         quiet.responder = ACPScript(models: []).responder()
         var withModel = ACPAgent.seed
+        withModel.command = "generic-agent"
         withModel.model = "m2"
         let (quietProvider, _) = makeProvider(quiet)
         _ = await quietProvider.generate(
@@ -765,6 +763,7 @@ final class ACPProviderTests: XCTestCase {
             setModelError: (code: -32601, message: "Method not found: session/set_model")
         ).responder()
         var profile = ACPAgent.seed
+        profile.command = "generic-agent"
         profile.model = "m1"
         let (provider, _) = makeProvider(server)
         let result = await provider.generate(
@@ -792,6 +791,60 @@ final class ACPProviderTests: XCTestCase {
         XCTAssertFalse(server.methods.contains("session/prompt"))
     }
 
+    func testAgyUsesExactAdvertisedVariantAndRejectsUnsupportedSettingsBeforePrompt() async throws {
+        let id = "gemini-4-neon-high"
+        let option: JSONValue = ["id": "thought_level", "options": [["value": "high"], ["value": "low"]]]
+        var profile = ACPAgent.seed
+        profile.model = id
+        var settings = acpSettings(profile: profile)
+        settings.llm.thinking = "on"
+        settings.llm.effort = "high"
+        let server = FakeACPServer()
+        server.responder = ACPScript(models: [id], options: [option]).responder()
+        let (provider, _) = makeProvider(server)
+        _ = try await provider.generate(message: "hello", settings: settings).get()
+        XCTAssertEqual(server.request("session/set_model")?["params"]?["modelId"]?.stringValue, id)
+        XCTAssertFalse(server.methods.contains("session/set_config_option"))
+        for (thinking, effort, models) in [("off", "default", [id]), ("on", "low", [id]), ("on", "high", ["other"])] {
+            let unsupported = FakeACPServer()
+            unsupported.responder = ACPScript(models: models, options: [option]).responder()
+            settings.llm.thinking = thinking
+            settings.llm.effort = effort
+            let result = await makeProvider(unsupported).0.generate(message: "hello", settings: settings)
+            guard case .failure = result else { return XCTFail("Expected refusal") }
+            XCTAssertFalse(unsupported.methods.contains("session/prompt"))
+        }
+    }
+
+    func testAgyModelDoesNotFallBackWhenPickerUnavailable() async throws {
+        let server = FakeACPServer()
+        server.responder = ACPScript(setModelError: (-32601, "Method not found")).responder()
+        var profile = ACPAgent.seed
+        profile.model = "specific"
+        let result = await makeProvider(server).0.generate(message: "hello", settings: acpSettings(profile: profile))
+        guard case .failure(let error) = result else { return XCTFail("Expected refusal") }
+        XCTAssertTrue(error.message.contains("Update agy"))
+        XCTAssertTrue(server.methods.contains("session/set_model"))
+        XCTAssertFalse(server.methods.contains("session/prompt"))
+    }
+
+    func testGenericACPRequiresAnAdvertisedEffortOption() async throws {
+        var settings = acpSettings(profile: ACPAgent(id: "fixture", command: "generic"))
+        settings.llm.effort = "medium"
+        for value in ["medium", "low"] {
+            let server = FakeACPServer()
+            let option: JSONValue = ["id": "reasoning_effort", "options": [["value": .string(value)]]]
+            server.responder = ACPScript(options: [option]).responder()
+            let result = await makeProvider(server).0.generate(message: "hello", settings: settings)
+            if value == "medium" {
+                _ = try result.get()
+                XCTAssertEqual(server.request("session/set_config_option")?["params"]?["value"]?.stringValue, value)
+            } else {
+                guard case .failure = result else { return XCTFail("Unsupported effort was ignored") }
+                XCTAssertFalse(server.methods.contains("session/prompt"))
+            }
+        }
+    }
     func testPromptTimeoutBecomesTheSharedStallMessage() async throws {
         let server = FakeACPServer()
         server.responder = ACPScript(answersPrompt: false).responder()
@@ -922,14 +975,24 @@ final class ACPProviderTests: XCTestCase {
     }
 
     func testProcessTransportResolvesPathsAndBareNames() {
+        #if os(Windows)
+        let environment = ProcessACPTransport.allowedEnvironment(ProcessInfo.processInfo.environment)
+        #else
         let environment = ["PATH": "/usr/bin:/bin"]
+        #endif
         XCTAssertNil(ProcessACPTransport.resolve("", environment: environment))
         XCTAssertNil(
             ProcessACPTransport.resolve("definitely-not-a-program", environment: environment))
         // A real, always-present executable, by absolute path and by name.
+        #if os(Windows)
+        XCTAssertNotNil(ProcessACPTransport.resolve("cmd", environment: environment))
+        XCTAssertNil(ProcessACPTransport.resolve(".\\cmd.exe", environment: environment))
+        XCTAssertNil(ProcessACPTransport.resolve("cmd.exe:stream", environment: environment))
+        #else
         let sh = ProcessACPTransport.resolve("/bin/sh", environment: environment)
         XCTAssertEqual(sh?.path, "/bin/sh")
         XCTAssertNotNil(ProcessACPTransport.resolve("sh", environment: environment))
+        #endif
     }
 }
 
@@ -1068,8 +1131,6 @@ final class ACPSettingsTests: XCTestCase {
     }
 
     func testACPProfileRulesOnlyApplyWhileACPIsSelected() {
-        // The sheet hides the ACP rows for the HTTP providers, so a rule on them
-        // would disable Save with nothing on screen to read.
         var settings = AppSettings()
         settings.llm.provider = "openai"
         settings.llm.acpAgents = [ACPAgent(id: "a", command: "")]
@@ -1108,6 +1169,9 @@ final class ACPLiveTests: XCTestCase {
     /// the suite stays green on a machine without an ACP agent.
     func testLiveACPTurnWhenTheCommandIsInstalled() async throws {
         let environment = ProcessInfo.processInfo.environment
+        guard environment["PANGRUPA_RUN_LIVE_ACP"] == "1" else {
+            throw XCTSkip("Live accounts require separate explicit permission.")
+        }
         guard let executable = ProcessACPTransport.resolve(ACPAgent.seed.command, environment: environment)
         else {
             throw XCTSkip("no \(ACPAgent.seed.command) on PATH — live ACP test skipped")
@@ -1340,7 +1404,7 @@ final class ACPCapabilityTests: XCTestCase {
         let server = FakeACPServer()
         server.responder = ACPScript(promptImageCapability: true).responder()
         let collector = CapabilityCollector()
-        let provider = makeProvider(server, observer: collector.record)
+        let provider = makeProvider(server, observer: { collector.record($0) })
         let result = await provider.handshakeCapabilities(settings: acpSettings())
         guard case .success(let capabilities) = result else { return XCTFail("expected success") }
         XCTAssertEqual(capabilities.agentName, "Canned Agent")
@@ -1397,7 +1461,7 @@ final class ACPCapabilityTests: XCTestCase {
         let server = FakeACPServer()
         server.responder = ACPScript(promptImageCapability: true).responder()
         let collector = CapabilityCollector()
-        let provider = makeProvider(server, observer: collector.record)
+        let provider = makeProvider(server, observer: { collector.record($0) })
         _ = await provider.generate(
             message: "hi", history: [], images: [], current: nil, settings: acpSettings())
         XCTAssertEqual(collector.recorded.count, 1)

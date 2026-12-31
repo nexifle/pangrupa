@@ -15,7 +15,19 @@ import Foundation
     import Darwin
 #endif
 
-// MARK: - Small POSIX file helpers
+// MARK: - Durable file helpers
+
+#if os(Windows)
+enum AtomicFile {
+    static func ensureDirectory(_ url: URL) throws {
+        try WindowsStorage.directory(url, create: true)
+    }
+
+    static func write(_ data: Data, to url: URL, permissions: UInt16 = 0o600) throws {
+        try WindowsStorage.replace(url, data: data)
+    }
+}
+#else
 
 /// Low-level durable file helpers: atomic replace with explicit permissions.
 enum AtomicFile {
@@ -37,7 +49,7 @@ enum AtomicFile {
     static func write(_ data: Data, to url: URL, permissions: mode_t = 0o600) throws {
         try ensureDirectory(url.deletingLastPathComponent())
         let tmp = url.path + ".tmp-\(UInt32.random(in: 0..<UInt32.max))"
-        let fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, permissions)
+        let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, permissions)
         if fd < 0 {
             throw POSIXError(.init(rawValue: errno) ?? .EIO)
         }
@@ -80,6 +92,7 @@ enum AtomicFile {
 private func Glibc_write(_ fd: Int32, _ ptr: UnsafeRawPointer, _ count: Int) -> Int {
     return write(fd, ptr, count)
 }
+#endif
 
 // MARK: - Settings model
 
@@ -130,11 +143,19 @@ public struct ACPAgent: Codable, Equatable, Sendable {
         return id
     }
 
+    /// Discovery only supports a configured agy command, never its display name,
+    /// profile ID, wrappers, or a relative path inside an untrusted working directory.
+    public var isAgy: Bool {
+        #if os(Windows)
+        let name = command.lowercased().replacingOccurrences(of: "\\", with: "/")
+        return name == "agy" || name == "agy.exe" ||
+            (ProcessACPTransport.isDrivePath(name) && name.hasSuffix("/agy.exe"))
+        #else
+        command == "agy" || ((command.hasPrefix("/") || command.hasPrefix("~/")) && command.hasSuffix("/agy"))
+        #endif
+    }
+
     /// The profile a fresh install starts with.
-    ///
-    /// This is the one place an agent's name appears: the app never branches on
-    /// it. Editing or deleting this profile, or adding another one, is ordinary
-    /// settings data.
     public static let seed = ACPAgent(
         id: "antigravity", name: "Antigravity (agy)", command: "agy", args: "acp --stdio")
 }
@@ -144,12 +165,10 @@ public struct LLMSettings: Codable, Equatable, Sendable {
     /// `"openai"` (default, Chat Completions), `"openai-responses"` (the
     /// OpenAI Responses API), `"anthropic"` (the Messages API) or `"acp"` (any
     /// Agent Client Protocol server, run as a child process).
-    public var provider: String
+    public var provider: String { didSet { if provider != oldValue { apiKey = nil } } }
     /// Optional endpoint override; nil/empty uses the provider default.
-    public var baseURL: String?
-    /// API key. When nil or empty, the optional `PANGRUPA_API_KEY` environment
-    /// variable is used as a developer fallback. Unused by the `acp` provider,
-    /// which relies on the agent's own sign-in.
+    public var baseURL: String? { didSet { if baseURL != oldValue { apiKey = nil } } }
+    /// In-memory transport input only. Never decoded from or encoded into settings.
     public var apiKey: String?
     /// The primary model id, used for every turn unless a separate vision
     /// model is opted into below.
@@ -167,10 +186,15 @@ public struct LLMSettings: Codable, Equatable, Sendable {
     public var maxTokens: Int
     /// Maximum automatic repair rounds per turn (default 3).
     public var repairMaxRounds: Int
+    /// `default` leaves the provider's own reasoning behavior unchanged.
+    public var thinking: String
+    public var effort: String
     /// The ACP agent profiles the app can run (default: one seeded profile).
     public var acpAgents: [ACPAgent]
     /// The profile the `acp` provider uses.
     public var acpAgentId: String
+    /// One-turn explicit CLI choice. Not persisted in the settings document.
+    var requireACPModelSelection = false
 
     /// The selected ACP profile, when the id resolves.
     public var selectedACPAgent: ACPAgent? {
@@ -202,6 +226,8 @@ public struct LLMSettings: Codable, Equatable, Sendable {
         timeoutSeconds: Double = 600,
         maxTokens: Int = 32768,
         repairMaxRounds: Int = 3,
+        thinking: String = "default",
+        effort: String = "default",
         acpAgents: [ACPAgent] = [ACPAgent.seed],
         acpAgentId: String = ACPAgent.seed.id
     ) {
@@ -214,6 +240,8 @@ public struct LLMSettings: Codable, Equatable, Sendable {
         self.timeoutSeconds = timeoutSeconds
         self.maxTokens = maxTokens
         self.repairMaxRounds = repairMaxRounds
+        self.thinking = thinking
+        self.effort = effort
         self.acpAgents = acpAgents
         self.acpAgentId = acpAgentId
     }
@@ -221,13 +249,13 @@ public struct LLMSettings: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case provider
         case baseURL = "base_url"
-        case apiKey = "api_key"
         case textModel = "text_model"
         case visionModel = "vision_model"
         case separateVisionModel = "separate_vision_model"
         case timeoutSeconds = "timeout_seconds"
         case maxTokens = "max_tokens"
         case repairMaxRounds = "repair_max_rounds"
+        case thinking, effort
         case acpAgents = "acp_agents"
         case acpAgentId = "acp_agent_id"
     }
@@ -237,7 +265,6 @@ public struct LLMSettings: Codable, Equatable, Sendable {
         let defaults = LLMSettings()
         provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? defaults.provider
         baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL)
-        apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey)
         textModel = try c.decodeIfPresent(String.self, forKey: .textModel) ?? defaults.textModel
         let decodedVision = try c.decodeIfPresent(String.self, forKey: .visionModel)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -264,6 +291,8 @@ public struct LLMSettings: Codable, Equatable, Sendable {
         maxTokens = try c.decodeIfPresent(Int.self, forKey: .maxTokens) ?? defaults.maxTokens
         repairMaxRounds =
             try c.decodeIfPresent(Int.self, forKey: .repairMaxRounds) ?? defaults.repairMaxRounds
+        thinking = try c.decodeIfPresent(String.self, forKey: .thinking) ?? defaults.thinking
+        effort = try c.decodeIfPresent(String.self, forKey: .effort) ?? defaults.effort
         acpAgents = try c.decodeIfPresent([ACPAgent].self, forKey: .acpAgents) ?? defaults.acpAgents
         acpAgentId = try c.decodeIfPresent(String.self, forKey: .acpAgentId) ?? defaults.acpAgentId
     }
@@ -385,9 +414,10 @@ public enum SettingsValidation {
                     field: "llm.provider",
                     message: "provider must be openai, openai-responses, anthropic or acp"))
         }
-        // The ACP rules only apply while `acp` is selected: the settings sheet
-        // draws those rows only for that provider, and an error on a row the
-        // sheet does not draw would disable Save with nothing to read.
+        if let message = s.llm.reasoningValidationError {
+            errors.append(FieldError(field: "llm.thinking", message: message))
+        }
+        // Inactive ACP profiles must not prevent saving an HTTP provider.
         if s.llm.provider == acpProviderID {
             if s.llm.acpAgents.isEmpty {
                 errors.append(
@@ -556,57 +586,5 @@ public struct AppPaths: Equatable, Sendable {
     /// File holding the persistent owner id.
     public var ownerURL: URL {
         dataDir.appendingPathComponent("owner.txt")
-    }
-}
-
-// MARK: - Settings store
-
-/// Loads and saves `AppSettings` as JSON at the platform config path.
-public final class SettingsStore: @unchecked Sendable {
-    /// Location of the settings file.
-    public let url: URL
-    /// Environment snapshot used for the optional `PANGRUPA_API_KEY` fallback.
-    public let environment: [String: String]
-
-    public init(url: URL? = nil, environment: [String: String]? = nil) {
-        self.url = url ?? AppPaths().settingsURL
-        self.environment = environment ?? ProcessInfo.processInfo.environment
-    }
-
-    /// Read the settings file; a missing or unreadable file yields defaults.
-    public func load() -> AppSettings {
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
-            return AppSettings()
-        }
-        do {
-            return try PangrupaJSON.decoder.decode(AppSettings.self, from: data)
-        } catch {
-            return AppSettings()
-        }
-    }
-
-    /// Persist the settings atomically with 0600 permissions.
-    public func save(_ settings: AppSettings) throws {
-        let data = try PangrupaJSON.encoder.encode(settings)
-        let pretty = try? JSONSerialization.data(
-            withJSONObject: try JSONSerialization.jsonObject(with: data), options: [.prettyPrinted, .sortedKeys])
-        try AtomicFile.write(pretty ?? data, to: url, permissions: 0o600)
-    }
-
-    /// The API key to use: `settings.llm.apiKey` when non-empty, else the
-    /// optional `PANGRUPA_API_KEY` environment variable.
-    public func resolveAPIKey(_ settings: AppSettings? = nil) -> String? {
-        let current = settings ?? load()
-        if let key = current.llm.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !key.isEmpty
-        {
-            return key
-        }
-        if let env = environment["PANGRUPA_API_KEY"],
-            !env.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        {
-            return env.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return nil
     }
 }

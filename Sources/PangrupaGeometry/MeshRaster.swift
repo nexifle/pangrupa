@@ -88,7 +88,7 @@ public struct OrbitCamera: Equatable, Sendable {
     }
 }
 
-/// Shared camera basis and projection math for CPU raster, studio overlays, and OpenGL.
+/// Shared camera basis and projection math for CPU rasterization and overlays.
 public struct ProjectionCamera: Equatable, Sendable {
     public let eye: Vec3
     public let right: Vec3
@@ -216,8 +216,12 @@ public struct ProjectionCamera: Equatable, Sendable {
 public struct RenderStyle: Equatable, Sendable {
     /// Background colour, 0...1 per channel.
     public var background: Vec3
+    /// Composite onto transparent black, returning straight RGBA for PNG / Canvas.
+    public var transparentBackground = false
     /// Surface colour, 0...1 per channel.
     public var baseColor: Vec3
+    /// Optional camera-space diffuse key for a matte material (no specular highlight).
+    public var matteKey: Vec3? = nil
     /// Draw crease, boundary and silhouette edges.
     public var showEdges: Bool
     /// Edge colour, 0...1 per channel.
@@ -270,10 +274,197 @@ public struct RenderStyle: Equatable, Sendable {
 // MARK: - Rasteriser
 
 public enum MeshRaster {
+    /// Precomputed finite geometry and edge adjacency for repeated CPU viewport renders.
+    public struct PreparedMesh: Sendable {
+        public let triangles: [Tri]
+        public let rawNormals: [Vec3]
+        public let centroids: [Vec3]
+        public let bbox: BBox
+        public let permanentEdges: [(p0: Vec3, p1: Vec3)]
+        public let smoothEdges: [(p0: Vec3, p1: Vec3, first: Int, second: Int)]
+        public let allEdges: [(p0: Vec3, p1: Vec3)]
+
+        public init(
+            triangles: [Tri],
+            rawNormals: [Vec3],
+            centroids: [Vec3],
+            bbox: BBox,
+            permanentEdges: [(p0: Vec3, p1: Vec3)],
+            smoothEdges: [(p0: Vec3, p1: Vec3, first: Int, second: Int)],
+            allEdges: [(p0: Vec3, p1: Vec3)]
+        ) {
+            self.triangles = triangles
+            self.rawNormals = rawNormals
+            self.centroids = centroids
+            self.bbox = bbox
+            self.permanentEdges = permanentEdges
+            self.smoothEdges = smoothEdges
+            self.allEdges = allEdges
+        }
+    }
+
+    /// Precomputes finite triangles, normals, centroids, bounds, and edge adjacency once per mesh.
+    public static func prepare(_ mesh: Mesh) -> PreparedMesh {
+        let triangles = mesh.triangles.filter(isFiniteTriangle)
+        guard !triangles.isEmpty else {
+            return PreparedMesh(
+                triangles: [], rawNormals: [], centroids: [],
+                bbox: BBox(points: []), permanentEdges: [], smoothEdges: [], allEdges: [])
+        }
+        let count = triangles.count
+        var rawNormals = [Vec3](repeating: .zero, count: count)
+        var centroids = [Vec3](repeating: .zero, count: count)
+        var minV = triangles[0].a
+        var maxV = triangles[0].a
+
+        for i in 0..<count {
+            let t = triangles[i]
+            rawNormals[i] = t.unitNormal
+            centroids[i] = t.centroid
+            minV = minV.min(t.a).min(t.b).min(t.c)
+            maxV = maxV.max(t.a).max(t.b).max(t.c)
+        }
+        let bbox = BBox(min: minV, max: maxV)
+
+        struct EdgeInfo {
+            var count: Int = 0
+            var first: Int = -1
+            var second: Int = -1
+            var p0: Vec3 = .zero
+            var p1: Vec3 = .zero
+        }
+        var edges: [EdgeKey: EdgeInfo] = [:]
+        edges.reserveCapacity(count * 2)
+
+        for i in 0..<count {
+            if rawNormals[i].lengthSquared == 0 { continue }
+            let t = triangles[i]
+            let ka = PointKey(t.a), kb = PointKey(t.b), kc = PointKey(t.c)
+            @inline(__always) func record(_ k0: PointKey, _ k1: PointKey, _ p0: Vec3, _ p1: Vec3) {
+                if k0 == k1 { return }
+                let key = EdgeKey(k0, k1)
+                var info = edges[key] ?? EdgeInfo()
+                if info.count == 0 {
+                    info.first = i
+                    info.p0 = p0
+                    info.p1 = p1
+                } else if info.count == 1 {
+                    info.second = i
+                }
+                info.count += 1
+                edges[key] = info
+            }
+            record(ka, kb, t.a, t.b)
+            record(kb, kc, t.b, t.c)
+            record(kc, ka, t.c, t.a)
+        }
+
+        let cosCrease = cos(20.0 * Double.pi / 180)
+        var permanentEdges: [(p0: Vec3, p1: Vec3)] = []
+        var smoothEdges: [(p0: Vec3, p1: Vec3, first: Int, second: Int)] = []
+        permanentEdges.reserveCapacity(edges.count / 4)
+        for (_, info) in edges {
+            if info.count == 1 {
+                permanentEdges.append((info.p0, info.p1))
+            } else if info.count == 2 {
+                if rawNormals[info.first].dot(rawNormals[info.second]) < cosCrease {
+                    permanentEdges.append((info.p0, info.p1))
+                } else {
+                    smoothEdges.append((info.p0, info.p1, info.first, info.second))
+                }
+            }
+        }
+        @inline(__always) func edgeLess(_ a: (p0: Vec3, p1: Vec3), _ b: (p0: Vec3, p1: Vec3)) -> Bool {
+            if a.p0.x != b.p0.x { return a.p0.x < b.p0.x }
+            if a.p0.y != b.p0.y { return a.p0.y < b.p0.y }
+            if a.p0.z != b.p0.z { return a.p0.z < b.p0.z }
+            if a.p1.x != b.p1.x { return a.p1.x < b.p1.x }
+            if a.p1.y != b.p1.y { return a.p1.y < b.p1.y }
+            return a.p1.z < b.p1.z
+        }
+        permanentEdges.sort(by: edgeLess)
+        smoothEdges.sort { edgeLess(($0.p0, $0.p1), ($1.p0, $1.p1)) }
+        let allEdges: [(p0: Vec3, p1: Vec3)] = (permanentEdges.isEmpty && smoothEdges.isEmpty)
+            ? allUniqueEdges(triangles: triangles)
+            : []
+        return PreparedMesh(
+            triangles: triangles,
+            rawNormals: rawNormals,
+            centroids: centroids,
+            bbox: bbox,
+            permanentEdges: permanentEdges,
+            smoothEdges: smoothEdges,
+            allEdges: allEdges
+        )
+    }
+
     // MARK: Perspective viewport render
 
     public static func render(
+        prepared: PreparedMesh,
+        camera: OrbitCamera,
+        width: Int,
+        height: Int,
+        style: RenderStyle
+    ) -> RGBAImage {
+        renderInternal(
+            triangles: prepared.triangles,
+            rawNormals: prepared.rawNormals,
+            centroids: prepared.centroids,
+            bbox: prepared.bbox,
+            prepared: prepared,
+            camera: camera,
+            width: width,
+            height: height,
+            style: style
+        )
+    }
+
+    public static func render(
         mesh: Mesh,
+        camera: OrbitCamera,
+        width: Int,
+        height: Int,
+        style: RenderStyle
+    ) -> RGBAImage {
+        // Non-finite vertices would poison the depth buffer: drop such triangles.
+        let triangles = mesh.triangles.filter(isFiniteTriangle)
+        guard !triangles.isEmpty else {
+            return renderInternal(
+                triangles: [], rawNormals: [], centroids: [], bbox: BBox(points: []),
+                prepared: nil, camera: camera, width: width, height: height, style: style)
+        }
+        let count = triangles.count
+        var rawNormals = [Vec3](repeating: .zero, count: count)
+        var centroids = [Vec3](repeating: .zero, count: count)
+        var minV = triangles[0].a
+        var maxV = triangles[0].a
+        for i in 0..<count {
+            let t = triangles[i]
+            rawNormals[i] = t.unitNormal
+            centroids[i] = t.centroid
+            minV = minV.min(t.a).min(t.b).min(t.c)
+            maxV = maxV.max(t.a).max(t.b).max(t.c)
+        }
+        return renderInternal(
+            triangles: triangles,
+            rawNormals: rawNormals,
+            centroids: centroids,
+            bbox: BBox(min: minV, max: maxV),
+            prepared: nil,
+            camera: camera,
+            width: width,
+            height: height,
+            style: style
+        )
+    }
+
+    private static func renderInternal(
+        triangles: [Tri],
+        rawNormals: [Vec3],
+        centroids: [Vec3],
+        bbox: BBox,
+        prepared: PreparedMesh?,
         camera: OrbitCamera,
         width: Int,
         height: Int,
@@ -289,31 +480,17 @@ public enum MeshRaster {
 
         // Working buffers (RGBA bytes + depth).
         var pixels = [UInt8](repeating: 0, count: rw * rh * 4)
-        for i in 0..<(rw * rh) {
+        for i in 0..<(style.transparentBackground ? 0 : rw * rh) {
             pixels[i * 4] = bg.0
             pixels[i * 4 + 1] = bg.1
             pixels[i * 4 + 2] = bg.2
             pixels[i * 4 + 3] = 255
         }
 
-        // Non-finite vertices would poison the depth buffer: drop such triangles.
-        let triangles = mesh.triangles.filter(isFiniteTriangle)
         if triangles.isEmpty {
             return downsample(pixels: pixels, width: rw, height: rh, factor: ss, outWidth: w, outHeight: h)
         }
         // --- camera ---------------------------------------------------------
-        var bbox = BBox(points: [])
-        var seed = true
-        for t in triangles {
-            for v in [t.a, t.b, t.c] {
-                if seed {
-                    bbox = BBox(min: v, max: v)
-                    seed = false
-                } else {
-                    bbox = BBox(min: bbox.min.min(v), max: bbox.max.max(v))
-                }
-            }
-        }
         let cam = ProjectionCamera(camera: camera, box: bbox, width: rw, height: rh)
         let eye = cam.eye
         let forward = cam.forward
@@ -333,6 +510,7 @@ public enum MeshRaster {
         let fillLight = ((-forward) * 0.25 - right * 0.85 - up * 0.20).normalized
         let viewDir = (-forward).normalized
         let ambient = 0.26
+        let matteLight = style.matteKey.map { (right * $0.x + up * $0.y + viewDir * $0.z).normalized }
         let base = style.baseColor
         let hiddenLineByte = byteColor(style.hiddenLineColor)
 
@@ -343,12 +521,11 @@ public enum MeshRaster {
         var shades = [(UInt8, UInt8, UInt8)](repeating: (0, 0, 0), count: count)
 
         for i in 0..<count {
-            let t = triangles[i]
-            let rawNormal = t.unitNormal
+            let rawNormal = rawNormals[i]
             if rawNormal.lengthSquared == 0 { continue }
             let isBackFace = isOrtho
                 ? (rawNormal.dot(forward) > 0)
-                : (rawNormal.dot(t.centroid - eye) > 0)
+                : (rawNormal.dot(centroids[i] - eye) > 0)
             let n = isBackFace ? -rawNormal : rawNormal
             visible[i] = !isBackFace
             normals[i] = n
@@ -359,11 +536,16 @@ public enum MeshRaster {
             case .hiddenLine:
                 shades[i] = hiddenLineByte
             case .shaded:
-                let key = max(0, n.dot(keyLight))
-                let fill = max(0, n.dot(fillLight))
-                let half = (keyLight + viewDir).normalized
-                let spec = pow(max(0, n.dot(half)), 28) * 0.16
-                let lum = ambient + 0.70 * key + 0.28 * fill + spec
+                let lum: Double
+                if let matteLight {
+                    lum = 0.66 + 0.34 * max(0, n.dot(matteLight))
+                } else {
+                    let key = max(0, n.dot(keyLight))
+                    let fill = max(0, n.dot(fillLight))
+                    let half = (keyLight + viewDir).normalized
+                    let spec = pow(max(0, n.dot(half)), 28) * 0.16
+                    lum = ambient + 0.70 * key + 0.28 * fill + spec
+                }
                 shades[i] = (
                     clampByte(base.x * lum),
                     clampByte(base.y * lum),
@@ -392,10 +574,47 @@ public enum MeshRaster {
 
         var edgeList: [(p0: Vec3, p1: Vec3)] = []
         if drawsFrontEdges || drawsBackEdges {
-            edgeList = creaseEdges(
-                triangles: triangles, normals: normals, visible: visible, cameraPosition: eye)
-            if edgeList.isEmpty && !triangles.isEmpty {
-                edgeList = allUniqueEdges(triangles: triangles)
+            if let prepared {
+                let perm = prepared.permanentEdges
+                let smooth = prepared.smoothEdges
+                edgeList.reserveCapacity(perm.count + smooth.count / 4)
+                var pi = 0
+                var si = 0
+                @inline(__always) func before(_ a: (p0: Vec3, p1: Vec3), _ b: (p0: Vec3, p1: Vec3)) -> Bool {
+                    if a.p0.x != b.p0.x { return a.p0.x < b.p0.x }
+                    if a.p0.y != b.p0.y { return a.p0.y < b.p0.y }
+                    if a.p0.z != b.p0.z { return a.p0.z < b.p0.z }
+                    if a.p1.x != b.p1.x { return a.p1.x < b.p1.x }
+                    if a.p1.y != b.p1.y { return a.p1.y < b.p1.y }
+                    return a.p1.z < b.p1.z
+                }
+                while si < smooth.count {
+                    let e = smooth[si]
+                    if visible[e.first] == visible[e.second] {
+                        si += 1
+                        continue
+                    }
+                    let se = (p0: e.p0, p1: e.p1)
+                    while pi < perm.count && before(perm[pi], se) {
+                        edgeList.append(perm[pi])
+                        pi += 1
+                    }
+                    edgeList.append(se)
+                    si += 1
+                }
+                while pi < perm.count {
+                    edgeList.append(perm[pi])
+                    pi += 1
+                }
+                if edgeList.isEmpty && !triangles.isEmpty {
+                    edgeList = prepared.allEdges.isEmpty ? allUniqueEdges(triangles: triangles) : prepared.allEdges
+                }
+            } else {
+                edgeList = creaseEdges(
+                    triangles: triangles, normals: normals, visible: visible, cameraPosition: eye)
+                if edgeList.isEmpty && !triangles.isEmpty {
+                    edgeList = allUniqueEdges(triangles: triangles)
+                }
             }
         }
 
@@ -500,7 +719,19 @@ public enum MeshRaster {
             }
         }
 
-        return downsample(pixels: pixels, width: rw, height: rh, factor: ss, outWidth: w, outHeight: h)
+        var image = downsample(pixels: pixels, width: rw, height: rh, factor: ss, outWidth: w, outHeight: h)
+        if style.transparentBackground {
+            // Accumulate coverage premultiplied, including antialiased edges and
+            // overlapping translucent faces. PNG expects unassociated colour.
+            for i in stride(from: 0, to: image.pixels.count, by: 4) {
+                let alpha = Int(image.pixels[i + 3])
+                if alpha == 0 || alpha == 255 { continue }
+                for c in i..<(i + 3) {
+                    image.pixels[c] = UInt8(clamping: (Int(image.pixels[c]) * 255 + alpha / 2) / alpha)
+                }
+            }
+        }
+        return image
     }
 
     // MARK: Orthographic views (§2 of the analysis spec)
@@ -763,60 +994,160 @@ public enum MeshRaster {
         let r = color.0
         let g = color.1
         let bl = color.2
-        let epsilon = -1e-9
+        let epsilon: Float = -1e-6
+        let fD90 = Float(d90)
+        let fD10 = Float(d10)
 
-        var py = y0
-        while py <= y1 {
-            var b0 = baseB0 + d91 * Double(py - y0)
-            var b1 = baseB1 + d11 * Double(py - y0)
-            var idx = py * rw + x0
-            var px = x0
-            while px <= x1 {
-                let b2 = 1.0 - b0 - b1
-                if b0 >= epsilon && b1 >= epsilon && b2 >= epsilon {
-                    switch mode {
-                    case .translucent(let alpha):
-                        let invA = 1.0 - alpha
-                        let p = idx * 4
-                        pix[p] = UInt8((Double(pix[p]) * invA + Double(r) * alpha).rounded())
-                        pix[p + 1] = UInt8((Double(pix[p + 1]) * invA + Double(g) * alpha).rounded())
-                        pix[p + 2] = UInt8((Double(pix[p + 2]) * invA + Double(bl) * alpha).rounded())
-                        pix[p + 3] = 255
-                    case .depthOnly:
-                        let z: Float?
-                        if isOrtho {
-                            z = Float(b0 * a.z + b1 * b.z + b2 * c.z)
-                        } else {
-                            let invZ = b0 * invZ0 + b1 * invZ1 + b2 * invZ2
-                            z = invZ > 0 ? Float(1.0 / invZ) : nil
+        switch mode {
+        case .opaque:
+            if isOrtho {
+                let dzDx = Float(d90 * (a.z - c.z) + d10 * (b.z - c.z))
+                let dzDy = d91 * (a.z - c.z) + d11 * (b.z - c.z)
+                let baseZ = baseB0 * a.z + baseB1 * b.z + (1.0 - baseB0 - baseB1) * c.z
+                var py = y0
+                while py <= y1 {
+                    let dyRow = Double(py - y0)
+                    var b0 = Float(baseB0 + d91 * dyRow)
+                    var b1 = Float(baseB1 + d11 * dyRow)
+                    var z = Float(baseZ + dzDy * dyRow)
+                    var idx = py * rw + x0
+                    var px = x0
+                    while px <= x1 {
+                        let b2 = 1.0 - b0 - b1
+                        if b0 >= epsilon && b1 >= epsilon && b2 >= epsilon {
+                            if z < dep[idx] {
+                                dep[idx] = z
+                                let p = idx * 4
+                                pix[p] = r
+                                pix[p + 1] = g
+                                pix[p + 2] = bl
+                                pix[p + 3] = 255
+                            }
                         }
-                        if let z, z < dep[idx] {
-                            dep[idx] = z
-                        }
-                    case .opaque:
-                        let z: Float?
-                        if isOrtho {
-                            z = Float(b0 * a.z + b1 * b.z + b2 * c.z)
-                        } else {
-                            let invZ = b0 * invZ0 + b1 * invZ1 + b2 * invZ2
-                            z = invZ > 0 ? Float(1.0 / invZ) : nil
-                        }
-                        if let z, z < dep[idx] {
-                            dep[idx] = z
-                            let p = idx * 4
-                            pix[p] = r
-                            pix[p + 1] = g
-                            pix[p + 2] = bl
-                            pix[p + 3] = 255
-                        }
+                        b0 += fD90
+                        b1 += fD10
+                        z += dzDx
+                        idx += 1
+                        px += 1
                     }
+                    py += 1
                 }
-                b0 += d90
-                b1 += d10
-                idx += 1
-                px += 1
+            } else {
+                let dInvZDx = Float(d90 * (invZ0 - invZ2) + d10 * (invZ1 - invZ2))
+                let dInvZDy = d91 * (invZ0 - invZ2) + d11 * (invZ1 - invZ2)
+                let baseInvZ = baseB0 * invZ0 + baseB1 * invZ1 + (1.0 - baseB0 - baseB1) * invZ2
+                var py = y0
+                while py <= y1 {
+                    let dyRow = Double(py - y0)
+                    var b0 = Float(baseB0 + d91 * dyRow)
+                    var b1 = Float(baseB1 + d11 * dyRow)
+                    var invZ = Float(baseInvZ + dInvZDy * dyRow)
+                    var idx = py * rw + x0
+                    var px = x0
+                    while px <= x1 {
+                        let b2 = 1.0 - b0 - b1
+                        if b0 >= epsilon && b1 >= epsilon && b2 >= epsilon && invZ > 0 {
+                            let z = 1.0 / invZ
+                            if z < dep[idx] {
+                                dep[idx] = z
+                                let p = idx * 4
+                                pix[p] = r
+                                pix[p + 1] = g
+                                pix[p + 2] = bl
+                                pix[p + 3] = 255
+                            }
+                        }
+                        b0 += fD90
+                        b1 += fD10
+                        invZ += dInvZDx
+                        idx += 1
+                        px += 1
+                    }
+                    py += 1
+                }
             }
-            py += 1
+        case .depthOnly:
+            if isOrtho {
+                let dzDx = Float(d90 * (a.z - c.z) + d10 * (b.z - c.z))
+                let dzDy = d91 * (a.z - c.z) + d11 * (b.z - c.z)
+                let baseZ = baseB0 * a.z + baseB1 * b.z + (1.0 - baseB0 - baseB1) * c.z
+                var py = y0
+                while py <= y1 {
+                    let dyRow = Double(py - y0)
+                    var b0 = Float(baseB0 + d91 * dyRow)
+                    var b1 = Float(baseB1 + d11 * dyRow)
+                    var z = Float(baseZ + dzDy * dyRow)
+                    var idx = py * rw + x0
+                    var px = x0
+                    while px <= x1 {
+                        let b2 = 1.0 - b0 - b1
+                        if b0 >= epsilon && b1 >= epsilon && b2 >= epsilon && z < dep[idx] {
+                            dep[idx] = z
+                        }
+                        b0 += fD90
+                        b1 += fD10
+                        z += dzDx
+                        idx += 1
+                        px += 1
+                    }
+                    py += 1
+                }
+            } else {
+                let dInvZDx = Float(d90 * (invZ0 - invZ2) + d10 * (invZ1 - invZ2))
+                let dInvZDy = d91 * (invZ0 - invZ2) + d11 * (invZ1 - invZ2)
+                let baseInvZ = baseB0 * invZ0 + baseB1 * invZ1 + (1.0 - baseB0 - baseB1) * invZ2
+                var py = y0
+                while py <= y1 {
+                    let dyRow = Double(py - y0)
+                    var b0 = Float(baseB0 + d91 * dyRow)
+                    var b1 = Float(baseB1 + d11 * dyRow)
+                    var invZ = Float(baseInvZ + dInvZDy * dyRow)
+                    var idx = py * rw + x0
+                    var px = x0
+                    while px <= x1 {
+                        let b2 = 1.0 - b0 - b1
+                        if b0 >= epsilon && b1 >= epsilon && b2 >= epsilon && invZ > 0 {
+                            let z = 1.0 / invZ
+                            if z < dep[idx] { dep[idx] = z }
+                        }
+                        b0 += fD90
+                        b1 += fD10
+                        invZ += dInvZDx
+                        idx += 1
+                        px += 1
+                    }
+                    py += 1
+                }
+            }
+        case .translucent(let alpha):
+            let invA = 1.0 - alpha
+            let srcR = Double(r) * alpha
+            let srcG = Double(g) * alpha
+            let srcB = Double(bl) * alpha
+            let srcA = 255.0 * alpha
+            var py = y0
+            while py <= y1 {
+                let dyRow = Double(py - y0)
+                var b0 = Float(baseB0 + d91 * dyRow)
+                var b1 = Float(baseB1 + d11 * dyRow)
+                var idx = py * rw + x0
+                var px = x0
+                while px <= x1 {
+                    let b2 = 1.0 - b0 - b1
+                    if b0 >= epsilon && b1 >= epsilon && b2 >= epsilon {
+                        let p = idx * 4
+                        pix[p] = UInt8((Double(pix[p]) * invA + srcR).rounded())
+                        pix[p + 1] = UInt8((Double(pix[p + 1]) * invA + srcG).rounded())
+                        pix[p + 2] = UInt8((Double(pix[p + 2]) * invA + srcB).rounded())
+                        pix[p + 3] = UInt8((Double(pix[p + 3]) * invA + srcA).rounded())
+                    }
+                    b0 += fD90
+                    b1 += fD10
+                    idx += 1
+                    px += 1
+                }
+                py += 1
+            }
         }
     }
 
@@ -887,6 +1218,7 @@ public enum MeshRaster {
                 pix[p] = mix(pix[p], color.0)
                 pix[p + 1] = mix(pix[p + 1], color.1)
                 pix[p + 2] = mix(pix[p + 2], color.2)
+                pix[p + 3] = mix(pix[p + 3], 255)
             }
         }
     }

@@ -1,0 +1,53 @@
+{
+  "brand": "Pangrupa",
+  "tagline": "Conversational parametric 3D modeling in your browser",
+  "brief": "Pangrupa ('Sang Pembentuk Rupa') mengubah percakapan menjadi model 3D parametrik lokal (.pgs → kernel CSG Manifold v3.5.5 → STL, 3MF, STEP, GLB). Identitasnya tenang, hangat, arsitektural, dan presisi — kontras dengan alat CAD lama yang kaku dan aplikasi AI neon.",
+  "adjectives": [
+    "calm",
+    "tactile",
+    "architectural",
+    "precise",
+    "local-first"
+  ],
+  "criteria": "Terbaca jelas sebagai 'P' sekaligus objek 3D bervolume dari 16 px hingga layar lebar; bekerja kuat dalam satu warna, versi reversed, dan palet hangat 60:30:10 (Sand, Espresso, Clay, Linen).",
+  "industry": "software",
+  "nav": [
+    "Features",
+    "Script",
+    "Docs",
+    "Download"
+  ],
+  "brand_color": "#493628",
+  "tile_color": "#493628",
+  "greyscale": false,
+  "final": true,
+  "designer": "Pangrupa Brand Kit",
+  "round": 3,
+  "concepts": [
+    {
+      "name": "P Monumental",
+      "symbol": "masters/pangrupa-symbol-color.svg",
+      "lockup": "masters/pangrupa-horizontal-color.svg",
+      "stacked": "masters/pangrupa-stacked-color.svg",
+      "avatar": "masters/pangrupa-symbol-color.svg",
+      "symbol_on_tile": "masters/pangrupa-symbol-on-dark.svg",
+      "stacked_on_tile": "masters/pangrupa-stacked-on-dark.svg",
+      "symbol_on_dark": "masters/pangrupa-symbol-on-dark.svg",
+      "lockup_on_dark": "masters/pangrupa-horizontal-on-dark.svg",
+      "stacked_on_dark": "masters/pangrupa-stacked-on-dark.svg",
+      "idea": "Huruf P yang diekstrusi secara isometrik dari sudut pandang monumental (worm's-eye) — menyatukan inisial Pangrupa, operasi extrude() pada .pgs, dan volume 3D lokal.",
+      "rationale": [
+        "Sudut eksak 30°/90°/150° dengan celah ruang negatif seragam — skor audit SVG 100/100 pada seluruh simbol",
+        "Hanya warna palet resmi Pangrupa: Espresso #493628, Clay #AB886D, Sand #E4E0E1, dan Linen #D6C0B3",
+        "Dilengkapi versi reversed yang ditipiskan secara optis (anti-iradiasi) dan small-size cut 3 bidang khusus 16–24 px",
+        "Wordmark 'Pangrupa' di-outline murni dari Inter SemiBold (SIL OFL 1.1) dengan koreksi kerning optis"
+      ]
+    }
+  ],
+  "recommendation": "Gunakan P Monumental sebagai identitas resmi Pangrupa Web dan Pangrupa Local, termasuk pada CLI, README, dan paket instalasi.",
+  "next_steps": [
+    "Lakukan pengecekan merek dagang & reverse image search sebelum rilis publik",
+    "Lakukan proofing cetak bila logo akan dipakai pada stiker, kemasan, atau merchandise",
+    "Integrasikan master SVG & ikon baru ke Sources/PangrupaDesign/Emblem.swift dan Web/src/Emblem.tsx"
+  ]
+}

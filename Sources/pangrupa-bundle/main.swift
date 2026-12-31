@@ -5,7 +5,7 @@
 //   desktop  a freedesktop `.desktop` entry that launches the app
 //   plist    the macOS `Info.plist` of `Pangrupa.app`
 //
-// The drawing lives in `PangrupaDesign.Emblem` (the same emblem the app shows),
+// The drawing lives in `PangrupaDesign.Emblem`,
 // the encoder in `PangrupaGeometry.PNG`: no external tool takes part.
 
 import Foundation

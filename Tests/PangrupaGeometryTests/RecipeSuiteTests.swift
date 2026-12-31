@@ -87,6 +87,32 @@ final class RecipeSuiteTests: XCTestCase {
         return rounded == 0 ? 0 : rounded
     }
 
+    func testTheGuideSampleBuildsAClosedAdapterWithGuides() throws {
+        let adapter = try XCTUnwrap(Self.recipes.first { $0.name == "lens-adapter" })
+        let result = try ScriptEngine.run(adapter.source, timeoutSeconds: Self.budgetSeconds)
+        let mesh = result.mesh
+        XCTAssertEqual(mesh.bbox.size.x, 67.5, accuracy: 0.05)
+        XCTAssertEqual(mesh.bbox.size.y, 67.5, accuracy: 0.05)
+        XCTAssertEqual(mesh.bbox.size.z, 29.8, accuracy: 0.05)
+        XCTAssertTrue(mesh.isWatertight)
+        XCTAssertEqual(mesh.componentCount, 1, "the lens adapter should be one solid")
+        // Two custom rulers plus three overall dimensions — display-only.
+        XCTAssertEqual(result.guides.count, 5)
+    }
+
+    func testTallNightstandAndNameTagDimensions() throws {
+        let nightstand = try XCTUnwrap(Self.recipes.first { $0.name == "scandi-nightstand" })
+        let taller = nightstand.source.replacingOccurrences(of: "let height = 550", with: "let height = 620")
+        let tag = try XCTUnwrap(Self.recipes.first { $0.name == "name-tag" })
+        for (source, expected, tolerance) in [(taller, Vec3(350, 300, 620), 0.5), (tag.source, Vec3(70, 40, 5), 0.05)] {
+            let mesh = try ScriptEngine.run(source, timeoutSeconds: Self.budgetSeconds).mesh
+            XCTAssertEqual(mesh.bbox.size.x, expected.x, accuracy: tolerance)
+            XCTAssertEqual(mesh.bbox.size.y, expected.y, accuracy: tolerance)
+            XCTAssertEqual(mesh.bbox.size.z, expected.z, accuracy: tolerance)
+            XCTAssertGreaterThan(mesh.volume, 0)
+        }
+    }
+
     // MARK: - Suite shape
 
     func testRecipeSuiteIsBroadAndWellFormed() {

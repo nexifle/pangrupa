@@ -151,7 +151,7 @@ final class GuideExportTests: XCTestCase {
         let model = try XCTUnwrap(replayed.latestModel(sessionID: session.id))
         XCTAssertEqual(model.guides, guides)
         XCTAssertEqual(model.mesh.bboxMM, [20, 40, 80])
-        XCTAssertEqual(try ScriptCadEngine.meshFigures(for: try run(solid).mesh), model.mesh)
+        XCTAssertEqual(ScriptCadEngine.meshFigures(for: try run(solid).mesh), model.mesh)
     }
 
     func testGuideFreeModelRecordOmitsTheKey() throws {

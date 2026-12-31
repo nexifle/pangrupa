@@ -1,13 +1,14 @@
 .build/
 .swiftpm/
 Package.resolved
+!/Package.resolved
 *.xcodeproj
 .DS_Store
 /dist/
 /build/
 /Packaging/out/
 
-# What `pangrupa-cli run` / `render` write into the current directory.
+# What `pangrupa run` / `render` write into the current directory.
 /model.stl
 /model.step
 /model.glb

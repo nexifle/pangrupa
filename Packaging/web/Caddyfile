@@ -1,0 +1,17 @@
+# Point PANGRUPA_HOST at a dedicated DNS name. Deploy only dist/web.
+{$PANGRUPA_HOST} {
+	root * {$PANGRUPA_ROOT:/srv/pangrupa/web}
+	encode gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+	}
+	@wasm path /assets/*.wasm
+	header @wasm Content-Type application/wasm
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	@entry path / /index.html /sw.js
+	header @entry Cache-Control "no-cache"
+	file_server
+}

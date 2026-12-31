@@ -141,6 +141,7 @@ public final class References: @unchecked Sendable {
     /// Extract http(s) URLs from `message`: trailing punctuation stripped,
     /// deduplicated in order, capped at `max`.
     public static func extractURLs(from message: String, max: Int = 2) -> [String] {
+        guard max > 0 else { return [] }
         guard let re = try? NSRegularExpression(pattern: urlPattern, options: [.caseInsensitive])
         else { return [] }
         let ns = message as NSString

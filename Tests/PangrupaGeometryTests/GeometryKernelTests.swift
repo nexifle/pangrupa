@@ -607,6 +607,32 @@ final class GeometryKernelTests: XCTestCase {
         XCTAssertTrue(bolt.isWatertight)
     }
 
+    func testThreadRootSharesShankFacetsAcrossTurns() throws {
+        // The solids share a boundary, not an overlap. Check the actual kernel
+        // output so a fallback or a smaller root cannot mask an open seam.
+        for (segments, pitch, length) in [(12, 2.0, 10.0), (48, 2.0, 10.0), (32, 1.5, 5.25), (64, 0.1, 0.7)] {
+            let shank = Primitives.cylinder(radius: 4, height: length, segments: segments).baseAtZ(0)
+            let ridge = SketchOps.thread(majorRadius: 5, minorRadius: 4, pitch: pitch, length: length, segments: segments)
+            let bolt = try XCTUnwrap(CSG.manifoldBoolean(.union, shank, ridge))
+            XCTAssertTrue(bolt.isWatertight, "\(segments) segments, pitch \(pitch)")
+            XCTAssertEqual(bolt.componentCount, 1)
+            XCTAssertEqual(bolt.signedVolume, shank.volume + ridge.volume, accuracy: 1e-8)
+            XCTAssertEqual(bolt.bbox.min.z, -pitch / 4, accuracy: 1e-12)
+            XCTAssertEqual(bolt.bbox.max.z, length + pitch / 4, accuracy: 1e-12)
+        }
+    }
+
+    func testThreadEndsBetweenAngularSamples() throws {
+        let length = 2.37, pitch = 2.0
+        let ridge = SketchOps.thread(majorRadius: 5, minorRadius: 4, pitch: pitch, length: length, segments: 24)
+        XCTAssertTrue(ridge.isWatertight)
+        let end = try XCTUnwrap(ridge.triangles.flatMap { [$0.a, $0.b, $0.c] }.max { $0.z < $1.z })
+        let angle = 2 * Double.pi * length / pitch
+        XCTAssertEqual(end.x, 4 * cos(angle), accuracy: 1e-12)
+        XCTAssertEqual(end.y, 4 * sin(angle), accuracy: 1e-12)
+        XCTAssertEqual(end.z, length + pitch / 4, accuracy: 1e-12)
+    }
+
     // MARK: - STL
 
     func testSTLBinaryRoundTrip() throws {
@@ -891,7 +917,8 @@ final class GeometryKernelTests: XCTestCase {
         XCTAssertTrue(text.contains("CLOSED_SHELL('',("))
         XCTAssertTrue(text.contains("SI_UNIT(.MILLI.,.METRE.)"))
         XCTAssertTrue(text.contains("FACE_OUTER_BOUND('',#"))
-        XCTAssertTrue(text.contains("POLY_LOOP('',(#"))
+        XCTAssertTrue(text.contains("=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));"))
+        XCTAssertTrue(text.contains("=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());"))
         XCTAssertTrue(text.contains("FACE('',(#"))
         XCTAssertTrue(text.contains("AXIS2_PLACEMENT_3D('',#"))
         XCTAssertTrue(text.contains("SHAPE_REPRESENTATION('bracket',(#"))
@@ -905,7 +932,12 @@ final class GeometryKernelTests: XCTestCase {
         // per triangle, plus the placement origin.
         let triangleCount = mesh.triangles.count
         XCTAssertEqual(text.components(separatedBy: "CARTESIAN_POINT").count - 1, triangleCount * 3 + 1)
-        XCTAssertEqual(text.components(separatedBy: "POLY_LOOP").count - 1, triangleCount)
+        let loops = text.split(separator: "\n").filter { $0.contains("=POLY_LOOP(") }
+        XCTAssertEqual(loops.count, triangleCount)
+        for (index, loop) in loops.enumerated() {
+            let point = 100 + 6 * index
+            XCTAssertEqual(String(loop), "#\(point + 3)=POLY_LOOP('',(#\(point),#\(point + 1),#\(point + 2)));")
+        }
         XCTAssertEqual(text.components(separatedBy: "FACE_OUTER_BOUND").count - 1, triangleCount)
         XCTAssertEqual(text.components(separatedBy: "=FACE('',(").count - 1, triangleCount)
         XCTAssertEqual(text.components(separatedBy: ",.T.);").count - 1, triangleCount)

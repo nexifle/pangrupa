@@ -1,0 +1,7 @@
+dist
+public
+playwright-report
+test-results
+coverage
+src/routeTree.gen.ts
+src/wasm/generated

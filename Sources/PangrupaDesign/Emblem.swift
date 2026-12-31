@@ -1,10 +1,7 @@
 // Pangrupa — the brand emblem, drawn in Swift.
 //
-// One source for the app icon, the empty-state mark and the top-bar tile: a
-// rounded tile carrying an isometric solid — the same idea as the product (a
-// described part becomes a solid). No asset file, no foreign glyph, no color
-// outside `Palette`/`ThemeColors`. Rendered 4× supersampled and box-filtered so
-// it stays crisp from a 28 pt tile to a 1024 px icon.
+// The system tray and package icons use the same isometric letterform as
+// `brand/kit/masters/`, with a simplified cut at small sizes.
 
 import Foundation
 import PangrupaGeometry
@@ -16,25 +13,106 @@ public enum Emblem {
     /// transparent (`alpha == 0`). `pixels` is the output edge length; the
     /// emblem is drawn 4× supersampled and box-filtered down to it.
     ///
-    /// The colors are fixed to the brand palette so an app icon looks the same
-    /// everywhere: tile `Palette.espresso`, top face `Palette.clay`, left face
-    /// `Palette.linen`, right face `Palette.linen` at 58% over the tile.
+    /// The colors are fixed to the brand palette so system tray and app icons
+    /// look the same everywhere: tile `Palette.espresso`, front `P` face
+    /// `Palette.sand`, left extrusion wall `Palette.linen`, base planes
+    /// `Palette.clay`.
     public static func image(pixels: Int) -> RGBAImage {
-        render(pixels: pixels, tile: Palette.espresso, top: Palette.clay, left: Palette.linen, right: Palette.linen.opacity(0.58))
-    }
-
-    /// The same emblem in the colors of a theme, for the in-app mark: tile
-    /// `accentFill`, top face `borderStrong`, left face `onAccent`, right face
-    /// `onAccent` at 58%.
-    public static func image(pixels: Int, colors: ThemeColors) -> RGBAImage {
         render(
             pixels: pixels,
-            tile: colors.accentFill,
-            top: colors.borderStrong,
-            left: colors.onAccent,
-            right: colors.onAccent.opacity(0.58)
+            tile: Palette.espresso,
+            front: Palette.sand,
+            left: Palette.linen,
+            base: Palette.clay
         )
     }
+
+    /// A bare, transparent-background monochrome glyph for OS system trays and
+    /// menu bars, using the simplified 3-face small-size cut scaled up slightly
+    /// so it matches native tray icon weight.
+    ///
+    /// - Parameters:
+    ///   - pixels: Output edge length in pixels.
+    ///   - lightGlyph: `true` for dark panels (`#F0F0F0`), `false` for light
+    ///     panels and macOS template images (`#1E1E1E`).
+    public static func trayImage(pixels: Int, lightGlyph: Bool) -> RGBAImage {
+        let out = max(8, pixels)
+        let factor = max(1, min(supersample, maxWorkingEdge / out))
+        let inner = out * factor
+        var canvas = EmblemCanvas(width: inner, height: inner)
+        let s = Double(inner)
+        let glyphColor = lightGlyph
+            ? RGBA(r: 240.0 / 255.0, g: 240.0 / 255.0, b: 240.0 / 255.0, a: 1.0)
+            : RGBA(r: 30.0 / 255.0, g: 30.0 / 255.0, b: 30.0 / 255.0, a: 1.0)
+
+        func map(_ points: [(Double, Double)]) -> [(Double, Double)] {
+            points.map { (x, y) in
+                let px = (0.50 + (x - 128.0) / 256.0 * trayScale) * s
+                let py = (opticalCenterY + (y - 128.0) / 256.0 * trayScale) * s
+                return (px, py)
+            }
+        }
+
+        canvas.fillPolygons([map(trayOuter), map(trayHole)], color: glyphColor)
+        canvas.fillPolygon(map(trayLeftWall), color: glyphColor)
+        canvas.fillPolygon(map(trayStemBase), color: glyphColor)
+
+        return canvas.downsample(factor: factor, output: out)
+    }
+
+    /// Freedesktop `-symbolic.svg` representation of the bare tray glyph.
+    /// Neutral `#bebebe` fill lets GNOME Shell / StatusNotifier hosts recolor
+    /// the icon dynamically to match the actual panel foreground color.
+    public static func traySymbolicSVG() -> String {
+        let symbolicScale = 1.14
+        func mapPoint(_ x: Double, _ y: Double) -> (Double, Double) {
+            (
+                128.0 + (x - 128.0) * symbolicScale,
+                128.0 + (y - 126.5) * symbolicScale
+            )
+        }
+        func fmt(_ v: Double) -> String {
+            String(format: "%.2f", v)
+        }
+        func subpath(_ points: [(Double, Double)]) -> String {
+            let mapped = points.map { mapPoint($0.0, $0.1) }
+            guard let first = mapped.first else { return "" }
+            var parts = ["M\(fmt(first.0)) \(fmt(first.1))"]
+            for p in mapped.dropFirst() {
+                parts.append("L\(fmt(p.0)) \(fmt(p.1))")
+            }
+            parts.append("Z")
+            return parts.joined(separator: " ")
+        }
+        let pPath = "\(subpath(trayOuter)) \(subpath(trayHole))"
+        let leftPath = subpath(trayLeftWall)
+        let basePath = subpath(trayStemBase)
+        return """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="16" height="16">
+              <path fill-rule="evenodd" fill="#bebebe" d="\(pPath)"/>
+              <path fill="#bebebe" d="\(leftPath)"/>
+              <path fill="#bebebe" d="\(basePath)"/>
+            </svg>
+
+            """
+    }
+
+    /// Tray glyph scale relative to the 256×256 coordinate box.
+    private static let trayScale = 0.88
+    // Simplified 3-face small-size cut (`pangrupa-symbol-small*.svg`).
+    private static let trayOuter: [(Double, Double)] = [
+        (96.4, 184.7), (130.8, 204.6), (130.8, 126.5),
+        (202.8, 168.1), (202.8, 84.9), (96.4, 23.5),
+    ]
+    private static let trayHole: [(Double, Double)] = [
+        (129.1, 103.1), (172.3, 128.1), (172.3, 91.0), (129.1, 66.0),
+    ]
+    private static let trayLeftWall: [(Double, Double)] = [
+        (81.4, 176.1), (53.2, 192.4), (53.2, 48.4), (81.4, 32.1),
+    ]
+    private static let trayStemBase: [(Double, Double)] = [
+        (81.4, 193.4), (115.8, 213.2), (87.5, 229.5), (53.2, 209.7),
+    ]
 
     /// The corner radius of the tile as a fraction of the emblem's edge.
     public static let cornerFraction = 0.26
@@ -44,7 +122,20 @@ public enum Emblem {
     /// icon supersamples twice instead of four times.
     public static let maxWorkingEdge = 2048
 
-    private static func render(pixels: Int, tile: RGBA, top: RGBA, left: RGBA, right: RGBA) -> RGBAImage {
+    /// Maximum pixel edge length that uses the simplified 3-face small-size cut.
+    private static let smallCutMaxPixels = 36
+    /// Symbol scale inside the rounded tile.
+    private static let glyphScale = 0.78
+    /// Slight upward optical shift so the mark sits visually centered.
+    private static let opticalCenterY = 0.49
+
+    private static func render(
+        pixels: Int,
+        tile: RGBA,
+        front: RGBA,
+        left: RGBA,
+        base: RGBA
+    ) -> RGBAImage {
         let out = max(8, pixels)
         let factor = max(1, min(supersample, maxWorkingEdge / out))
         let inner = out * factor
@@ -54,18 +145,57 @@ public enum Emblem {
         // Tile with a generous, squircle-like corner.
         canvas.fillRoundedRect(x0: 0, y0: 0, x1: s, y1: s, radius: s * cornerFraction, color: tile)
 
-        // The solid: three rhombi meeting at the centre.
-        let t = (0.50 * s, 0.17 * s)
-        let r = (0.80 * s, 0.335 * s)
-        let c = (0.50 * s, 0.50 * s)
-        let l = (0.20 * s, 0.335 * s)
-        let b = (0.50 * s, 0.83 * s)
-        let bl = (0.20 * s, 0.665 * s)
-        let br = (0.80 * s, 0.665 * s)
+        func map(_ points: [(Double, Double)]) -> [(Double, Double)] {
+            points.map { (x, y) in
+                let px = (0.50 + (x - 128.0) / 256.0 * glyphScale) * s
+                let py = (opticalCenterY + (y - 128.0) / 256.0 * glyphScale) * s
+                return (px, py)
+            }
+        }
 
-        canvas.fillPolygon([t, r, c, l], color: top)
-        canvas.fillPolygon([l, c, b, bl], color: left)
-        canvas.fillPolygon([c, r, br, b], color: right)
+        if out <= smallCutMaxPixels {
+            // Simplified 3-face small-size cut (`pangrupa-symbol-small-on-dark.svg`).
+            let pOuter: [(Double, Double)] = [
+                (96.4, 184.7), (130.8, 204.6), (130.8, 126.5),
+                (202.8, 168.1), (202.8, 84.9), (96.4, 23.5),
+            ]
+            let pHole: [(Double, Double)] = [
+                (129.1, 103.1), (172.3, 128.1), (172.3, 91.0), (129.1, 66.0),
+            ]
+            let leftWall: [(Double, Double)] = [
+                (81.4, 176.1), (53.2, 192.4), (53.2, 48.4), (81.4, 32.1),
+            ]
+            let stemBase: [(Double, Double)] = [
+                (81.4, 193.4), (115.8, 213.2), (87.5, 229.5), (53.2, 209.7),
+            ]
+
+            canvas.fillPolygons([map(pOuter), map(pHole)], color: front)
+            canvas.fillPolygon(map(leftWall), color: left)
+            canvas.fillPolygon(map(stemBase), color: base)
+        } else {
+            // Full 4-face master (`pangrupa-symbol-on-dark.svg`).
+            let pOuter: [(Double, Double)] = [
+                (96.9, 183.8), (130.7, 203.4), (130.7, 126.5),
+                (201.7, 167.4), (201.7, 85.5), (96.9, 25.1),
+            ]
+            let pHole: [(Double, Double)] = [
+                (130.7, 101.3), (168.9, 123.3), (168.9, 93.1), (130.7, 71.1),
+            ]
+            let leftWall: [(Double, Double)] = [
+                (84.9, 176.9), (54.3, 194.5), (54.3, 49.6), (84.9, 32.0),
+            ]
+            let stemBase: [(Double, Double)] = [
+                (84.9, 190.8), (118.7, 210.3), (88.2, 227.9), (54.3, 208.4),
+            ]
+            let bowlBase: [(Double, Double)] = [
+                (142.7, 147.3), (189.7, 174.4), (159.1, 192.0), (142.7, 182.6),
+            ]
+
+            canvas.fillPolygons([map(pOuter), map(pHole)], color: front)
+            canvas.fillPolygon(map(leftWall), color: left)
+            canvas.fillPolygon(map(stemBase), color: base)
+            canvas.fillPolygon(map(bowlBase), color: base)
+        }
 
         return canvas.downsample(factor: factor, output: out)
     }
@@ -73,8 +203,9 @@ public enum Emblem {
 
 // MARK: - A tiny straight-alpha pixel canvas
 
-/// Enough rasterisation for an emblem: a rounded rectangle and convex polygons,
-/// blended straight-alpha, box-filtered on the way out.
+/// Enough rasterisation for an emblem: a rounded rectangle and even-odd
+/// polygons (including compound shapes with holes), blended straight-alpha,
+/// box-filtered on the way out.
 struct EmblemCanvas {
     let width: Int
     let height: Int
@@ -130,11 +261,19 @@ struct EmblemCanvas {
         }
     }
 
-    /// Even-odd polygon fill with 2x2 sub-sampling for a clean edge.
+    /// Even-odd polygon fill with 2×2 sub-sampling for a clean edge.
     mutating func fillPolygon(_ points: [(Double, Double)], color: RGBA) {
-        guard points.count > 2 else { return }
-        let xs = points.map { $0.0 }
-        let ys = points.map { $0.1 }
+        fillPolygons([points], color: color)
+    }
+
+    /// Multi-ring even-odd polygon fill (matching SVG `fill-rule="evenodd"`)
+    /// with 2×2 sub-sampling so compound shapes with holes render cleanly.
+    mutating func fillPolygons(_ rings: [[(Double, Double)]], color: RGBA) {
+        let validRings = rings.filter { $0.count > 2 }
+        guard !validRings.isEmpty else { return }
+        let allPoints = validRings.joined()
+        let xs = allPoints.map { $0.0 }
+        let ys = allPoints.map { $0.1 }
         let minX = max(0, Int((xs.min() ?? 0).rounded(.down)))
         let maxX = min(width - 1, Int((xs.max() ?? 0).rounded(.up)))
         let minY = max(0, Int((ys.min() ?? 0).rounded(.down)))
@@ -143,15 +282,17 @@ struct EmblemCanvas {
 
         func contains(_ px: Double, _ py: Double) -> Bool {
             var inside = false
-            var j = points.count - 1
-            for i in 0..<points.count {
-                let (xi, yi) = points[i]
-                let (xj, yj) = points[j]
-                if (yi > py) != (yj > py) {
-                    let x = xi + (py - yi) / (yj - yi) * (xj - xi)
-                    if px < x { inside.toggle() }
+            for points in validRings {
+                var j = points.count - 1
+                for i in 0..<points.count {
+                    let (xi, yi) = points[i]
+                    let (xj, yj) = points[j]
+                    if (yi > py) != (yj > py) {
+                        let x = xi + (py - yi) / (yj - yi) * (xj - xi)
+                        if px < x { inside.toggle() }
+                    }
+                    j = i
                 }
-                j = i
             }
             return inside
         }

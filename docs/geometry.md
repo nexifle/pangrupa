@@ -202,10 +202,24 @@ glTF 2.0 binary: `glTF`, u32(2), u32 total length; JSON chunk padded with
 **spaces to a 32-byte multiple**; BIN chunk zero-padded to 4. One mesh, one
 primitive, two accessors — indices (5125 SCALAR, min `[0]`, max `[3n−1]`,
 bufferView 0 at offset 0, 12n bytes) and POSITION (5126 VEC3 with min/max,
-bufferView 1 at offset 12n, 36n bytes); buffer byte length 48n. No node
-transform: the frame stays Z-up millimetres (the viewer/BFF converts if needed).
-JSON key order is fixed, so the same mesh gives byte-identical output.
+bufferView 1 at offset 12n, 36n bytes); buffer byte length 48n. By default
+there is no node transform: the frame stays Z-up millimetres for the CLI.
+Web and Local browser downloads opt into `applyGLTFWorldTransform: true`,
+adding a single glTF node matrix mapping `(x, y, z)` to `(x, z, −y) / 1000`
+in metres, Y-up. This preserves winding and leaves accessor bounds and raw
+positions in model space. JSON key order is fixed, so the same mesh and option
+give byte-identical output.
 
+### Local STEP downloads (`FacetedSTEP.data(_:byteLimit:)`)
+
+Local writes AP214 `FACETED_BREP_SHAPE_REPRESENTATION` in mm, Z-up. Neighboring
+loops share `CARTESIAN_POINT` identities on the kernel's 1 nm welding grid.
+Each `FACE_SURFACE` references a plane and each connected shell becomes a solid.
+The writer preserves `Double` coordinates and rejects open, non-manifold,
+inconsistently oriented or inward-facing shells (including enclosed voids)
+instead of treating them as filled solids. It does not test self-intersections.
+The legacy writer below keeps its original byte format for existing callers;
+its plain `FACE` records can import as empty geometry in CAD readers.
 ### STEP (`STEPExport.data(_:name: = "model")`)
 
 ISO-10303-21 AP214, `FACETED_BREP`:

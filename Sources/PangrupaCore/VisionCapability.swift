@@ -157,7 +157,7 @@ public struct VisionCapabilityIdentity: Hashable, Codable, Sendable {
     /// replaced; trailing slashes are trimmed. Non-URL strings (ACP command
     /// lines) are whitespace-collapsed.
     static func normalizedEndpoint(_ raw: String) -> String {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return "" }
         let lower = s.lowercased()
         if lower.hasPrefix("http://") || lower.hasPrefix("https://"),
@@ -212,7 +212,8 @@ public struct VisionCapabilityIdentity: Hashable, Codable, Sendable {
         {
             return key
         }
-        if let env = environment["PANGRUPA_API_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if (environment["PANGRUPA_BOUND_DESTINATION"] ?? settings.llm.destination) == settings.llm.destination,
+            let env = environment["PANGRUPA_API_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines),
             !env.isEmpty
         {
             return env
@@ -286,7 +287,7 @@ public final class VisionCapabilityCache: @unchecked Sendable {
 
     public init(
         url: URL? = nil, ttl: TimeInterval = VisionCapabilityCache.defaultTTL,
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.url = url
         self.ttl = ttl
@@ -355,7 +356,11 @@ public final class VisionCapabilityCache: @unchecked Sendable {
     private func loadLocked() {
         guard !loaded else { return }
         loaded = true
+        #if os(Windows)
+        guard let url, let data = try? WindowsStorage.read(url, limit: 8 << 20), !data.isEmpty else { return }
+        #else
         guard let url, let data = try? Data(contentsOf: url), !data.isEmpty else { return }
+        #endif
         guard let decoded = try? PangrupaJSON.decoder.decode([VisionCapabilityRecord].self, from: data)
         else { return }
         let stamp = now()
@@ -425,19 +430,7 @@ public struct URLSessionVisionMetadataTransport: VisionMetadataTransport {
         for (key, value) in request.headers {
             req.setValue(value, forHTTPHeaderField: key)
         }
-        // One process-wide session (see SharedHTTPSession): a per-request
-        // session released after a failed request aborts on Linux.
-        let (data, response) = try await SharedHTTPSession.instance.data(for: req)
-        guard let http = response as? HTTPURLResponse else {
-            throw LLMError("unexpected HTTP response")
-        }
-        var headers: [String: String] = [:]
-        for (key, value) in http.allHeaderFields {
-            if let k = key as? String, let v = value as? String {
-                headers[k.lowercased()] = v
-            }
-        }
-        return HTTPResponse(status: http.statusCode, headers: headers, body: data)
+        return try await ProviderHTTP.fetch(req)
     }
 }
 
@@ -660,7 +653,7 @@ public final class VisionCapabilityService: @unchecked Sendable {
         metadataTransport: VisionMetadataTransport = URLSessionVisionMetadataTransport(),
         cache: VisionCapabilityCache = VisionCapabilityCache(),
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        now: @escaping @Sendable () -> Date = Date.init,
+        now: @escaping @Sendable () -> Date = { Date() },
         acpTransport: ACPTransport = ProcessACPTransport(),
         acpScratchRoot: URL? = nil,
         probeSeed: UInt64? = nil
@@ -669,7 +662,9 @@ public final class VisionCapabilityService: @unchecked Sendable {
         self.transport = transport
         self.metadataTransport = metadataTransport
         self.cache = cache
-        self.environment = environment
+        var bound = environment
+        bound["PANGRUPA_BOUND_DESTINATION"] = environment["PANGRUPA_BOUND_DESTINATION"] ?? settings().llm.destination
+        self.environment = bound
         self.now = now
         self.acpTransport = acpTransport
         self.acpScratchRoot =
@@ -693,7 +688,7 @@ public final class VisionCapabilityService: @unchecked Sendable {
             settings: { workspace.settings }, transport: transport,
             metadataTransport: metadataTransport,
             cache: VisionCapabilityCache(url: cacheURL),
-            environment: workspace.settingsStore.environment,
+            environment: workspace.settingsStore.boundEnvironment,
             acpTransport: acpTransport,
             acpScratchRoot: workspace.paths.dataDir.appendingPathComponent(
                 "acp", isDirectory: true))
@@ -1004,7 +999,7 @@ public final class VisionCapabilityService: @unchecked Sendable {
         settings: @escaping @Sendable () -> AppSettings,
         cache: VisionCapabilityCache,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = { Date() }
     ) -> @Sendable (ACPAgentCapabilities) -> Void {
         return { capabilities in
             let identity = VisionCapabilityIdentity.current(
@@ -1028,7 +1023,7 @@ public final class VisionCapabilityService: @unchecked Sendable {
     public static func recordACPCapability(
         imageSupported: Bool?, settings: AppSettings, cache: VisionCapabilityCache,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = { Date() }
     ) -> VisionCapabilityRecord {
         let identity = VisionCapabilityIdentity.current(settings, environment: environment)
         return recordACPCapability(
@@ -1079,7 +1074,7 @@ public final class VisionCapabilityService: @unchecked Sendable {
                 VisionCapabilityIdentity.configuredBase(settings.llm.baseURL)
                 ?? "https://api.anthropic.com"
             return VisionMetadataRequest(
-                url: base + "/v1/models/" + encoded,
+                url: base + (base.hasSuffix("/v1") ? "/models/" : "/v1/models/") + encoded,
                 headers: ["x-api-key": apiKey, "anthropic-version": "2023-06-01"],
                 timeoutSeconds: timeoutSeconds)
         }
@@ -1119,7 +1114,7 @@ public final class VisionCapabilityService: @unchecked Sendable {
     /// without image or denies image support. Everything else — an unrelated
     /// model object, an empty object, a list without modality fields — is
     /// `.unknown`. The model's name is never inspected.
-    static func parseModelDetails(_ root: JSONValue) -> VisionCapability {
+    public static func parseModelDetails(_ root: JSONValue) -> VisionCapability {
         var sawExplicit = false
         var supportsImage = false
         func merge(_ signals: (saw: Bool, supports: Bool)) {

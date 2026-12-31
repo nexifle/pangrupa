@@ -36,7 +36,7 @@ final class SettingsTests: XCTestCase {
 
     func testStoreRoundTripAndPermissions() throws {
         let url = dir.appendingPathComponent("config/settings.json")
-        let store = SettingsStore(url: url, environment: [:])
+        let store = SettingsStore(url: url, environment: [:], credentials: TestCredentials())
         XCTAssertEqual(store.load(), AppSettings(), "missing file yields defaults")
 
         var settings = AppSettings()
@@ -55,12 +55,18 @@ final class SettingsTests: XCTestCase {
         try store.save(settings)
 
         XCTAssertEqual(store.load(), settings)
+        #if os(Windows)
+        XCTAssertNotNil(try WindowsStorage.read(url, limit: 2 << 20))
+        #else
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
         let permissions = (attrs[.posixPermissions] as? NSNumber)?.intValue
         XCTAssertEqual(permissions, 0o600, "settings file must be 0600")
+        #endif
 
         // The JSON uses snake_case keys.
         let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertFalse(text.contains("sk-secret"))
+        XCTAssertFalse(text.contains("api_key"))
         let json = try JSONValue.decode(from: Data(text.utf8))
         XCTAssertEqual(json["max_stl_mb"]?.doubleValue, 5)
         XCTAssertEqual(json["turn_budget_seconds"]?.doubleValue, 300)
@@ -362,6 +368,8 @@ final class SettingsTests: XCTestCase {
         var updated = box.value
         updated.llm.textModel = "model-b"
         updated.llm.baseURL = "https://second.example.test/v1"
+        XCTAssertNil(updated.llm.apiKey)
+        updated.llm.apiKey = "second-key"
         box.value = updated
 
         let second = await client.generate(message: "two", history: [], images: [], current: nil, vision: false)

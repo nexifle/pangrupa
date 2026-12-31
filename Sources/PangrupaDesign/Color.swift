@@ -1,15 +1,5 @@
 // Pangrupa — design tokens: color primitives and the brand palette.
 //
-// Every color in the app derives from the four brand colors in `Palette`
-// (60:30:10 of sand, linen, clay, espresso). Alpha blending and sRGB mixing of
-// them is allowed; nothing else is. Three exceptions exist and are documented
-// at their definition: the semantic status hues (danger / success / warning, in
-// `Theme.swift`), the two hue-less carriers (`Palette.white` / `Palette.black`)
-// which only ever appear as alpha terms for bevels, highlights and shadows —
-// never as a surface or as a hue — and `Palette.charcoal`, the dark theme's
-// calm neutral field (the one dark surface that is not a brand colour, because
-// the 60 % role in a dark theme must be a muted neutral, not espresso).
-
 import Foundation
 
 /// A color in sRGB with straight (non-premultiplied) alpha. Components are
@@ -140,18 +130,7 @@ public struct RGBTriple: Equatable, Sendable {
     public var rgba: RGBA { RGBA(r: r, g: g, b: b) }
 }
 
-/// The brand palette. Four colors carry the whole interface, sized 60:30:10 —
-/// read the way the worked examples apply it: a big quiet field, the **deep ink
-/// carried as real mass**, and a small loud accent (no pale mid-tone slab).
-///
-/// - `sand`    60% — the field: chat column, viewport, inspector body, top bar.
-/// - `espresso` 30% — the **ink as mass**: the nav rail, the ink code card, the
-///             user bubble, every primary CTA, all text and icons (in the dark
-///             theme the same 30% is carried by sand/linen mass instead).
-/// - `clay`    the 10% accent — loud but small: active tool tile, badges, the
-///             selection wash, indicators, focus ring on sand.
-/// - `linen`   the quiet tint, **at most 5%** — a chip, a hover, a secondary
-///             button; never a panel, a header band or the rail.
+/// Shared brand colors. Web surface and interaction tokens live in globals.css.
 public enum Palette {
     /// `#E4E0E1` — 60% field: the dominant surface.
     public static let sand = RGBA(hex: 0xE4E0E1)
@@ -169,14 +148,6 @@ public enum Palette {
     /// surface, an edge or a shadow (and the dark scrim). Never a fill.
     public static let black = RGBA(hex: 0x000000)
 
-    /// `#1F1D1C` — the dark theme's 60 % field: a calm, muted near-black with
-    /// only a trace of the brand's warmth (espresso desaturated toward its own
-    /// luma and darkened). It exists because the dark field may not be
-    /// `espresso`: a brown field is a brown majority, and the user's rule wants
-    /// a *muted dark neutral* for the 60 % role. Espresso stays available as an
-    /// ink/label colour and a deep edge tint — never as a large fill.
-    public static let charcoal = RGBA(hex: 0x1F1D1C)
-
     /// The RGB triples of the four brand colors, for renderers that want
     /// separate channels.
     public static let sandRGB = RGBTriple(sand)
@@ -184,12 +155,8 @@ public enum Palette {
     public static let clayRGB = RGBTriple(clay)
     public static let espressoRGB = RGBTriple(espresso)
 
-    /// Share of the interface the field carries: `sand` in the light theme,
-    /// `charcoal` in the dark one.
+    /// Brand proportions: dominant field, ink and accent.
     public static let dominantShare = 0.60
-    /// Share of the interface the ink mass carries: the espresso rail, the ink
-    /// code card, the CTAs, the user bubble and all type (sand/linen mass in
-    /// the dark theme).
     public static let inkMassShare = 0.30
     /// Share of the interface the accent carries: `clay`, loud and small.
     public static let accentShare = 0.10

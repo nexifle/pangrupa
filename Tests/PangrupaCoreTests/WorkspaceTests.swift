@@ -7,6 +7,7 @@ import XCTest
 
 final class WorkspaceTests: XCTestCase {
     private var root: URL!
+    private let credentials = TestCredentials()
 
     override func setUpWithError() throws {
         root = TestSupport.tempDir("workspace")
@@ -17,7 +18,8 @@ final class WorkspaceTests: XCTestCase {
     }
 
     private func makeWorkspace(transport: LLMTransport) -> Workspace {
-        Workspace(paths: TestSupport.paths(in: root), transport: transport)
+        let paths = TestSupport.paths(in: root)
+        return Workspace(paths: paths, settingsStore: SettingsStore(url: paths.settingsURL, environment: [:], credentials: credentials), transport: transport)
     }
 
     // MARK: Owner and sessions
@@ -74,14 +76,13 @@ final class WorkspaceTests: XCTestCase {
         }
 
         let changed = expectation(description: "settings changed")
-        var notified: AppSettings?
         workspace.onSettingsChanged { value in
-            notified = value
+            XCTAssertEqual(value.llm.textModel, "claude-text")
             changed.fulfill()
         }
         workspace.settings = workspace.settings
         wait(for: [changed], timeout: 2)
-        XCTAssertEqual(notified?.llm.textModel, "claude-text")
+        workspace.onSettingsChanged(nil)
 
         // A new workspace reads the persisted values back.
         let reopened = makeWorkspace(transport: transport)
@@ -139,14 +140,10 @@ final class WorkspaceTests: XCTestCase {
         workspace.updateSettings { $0.llm.apiKey = "sk-test" }
         let session = workspace.newSession()
 
-        var events: [TurnEvent] = []
         let recorder = EventRecorder()
         let result = await workspace.send(
             sessionID: session.id, message: "make a 10 x 20 x 30 box",
-            onEvent: { event in
-                recorder.append(event)
-                events.append(event)
-            })
+            onEvent: { recorder.append($0) })
 
         XCTAssertTrue(result.ok, result.error ?? "")
         XCTAssertEqual(recorder.names.last, "turn_done")
@@ -218,6 +215,13 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(workspace.retryMessage(sessionID: session.id), "what is a fillet?")
         let messages = workspace.messages(sessionID: session.id)
         XCTAssertEqual(messages[1].meta["code_missing"]?.boolValue, true)
+
+        // Retry after a relaunch must not pick up a different part's prompt.
+        let other = workspace.newSession()
+        let reopened = makeWorkspace(transport: FakeLLMTransport(replies: []))
+        XCTAssertEqual(reopened.retryMessage(sessionID: session.id), "what is a fillet?")
+        XCTAssertNil(reopened.retryMessage(sessionID: other.id))
+        XCTAssertTrue(reopened.messages(sessionID: other.id).isEmpty)
     }
 
     func testCancelTurnIsSafeWhenIdle() {

@@ -10,8 +10,31 @@ final class MeshRasterTests: XCTestCase {
         return (b(style.background.x), b(style.background.y), b(style.background.z))
     }
 
+    private func countPixels(in image: RGBAImage, matching matches: (UInt8, UInt8, UInt8) -> Bool) -> Int {
+        var count = 0
+        for offset in stride(from: 0, to: image.pixels.count, by: 4) {
+            let red = image.pixels[offset]
+            let green = image.pixels[offset + 1]
+            let blue = image.pixels[offset + 2]
+            if matches(red, green, blue) { count += 1 }
+        }
+        return count
+    }
     // MARK: Viewport render
 
+    func testTransparentRasterKeepsStraightColourAndCoverage() {
+        let mesh = GeoImagingFixtures.centredCube(size: 20)
+        for ss in [1, 2] {
+            var style = RenderStyle(showEdges: false, supersample: ss, faceStyle: .hiddenLine, xRay: true)
+            style.transparentBackground = true
+            let image = MeshRaster.render(mesh: mesh, camera: OrbitCamera(), width: 160, height: 120, style: style)
+            XCTAssertEqual(image.pixel(x: 0, y: 0)?.a, 0)
+            let centre = image.pixel(x: 80, y: 60)!
+            XCTAssertGreaterThan(centre.r, 240, "PNG colour must not be premultiplied by X-Ray opacity")
+            XCTAssertGreaterThan(centre.a, 0)
+            XCTAssertLessThan(centre.a, 255)
+        }
+    }
     func testBackgroundPixelAndCentreCoverage() {
         let mesh = GeoImagingFixtures.centredCube(size: 20)
         let camera = OrbitCamera()
@@ -292,9 +315,10 @@ final class MeshRasterTests: XCTestCase {
         XCTAssertEqual(centre.g, bgBytes.1)
         XCTAssertEqual(centre.b, bgBytes.2)
 
-        let nonBG = (0..<(120 * 120)).filter { i in
-            image.pixels[i * 4] != bgBytes.0 || image.pixels[i * 4 + 1] != bgBytes.1 || image.pixels[i * 4 + 2] != bgBytes.2
-        }.count
+        func differsFromBackground(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> Bool {
+            red != bgBytes.0 || green != bgBytes.1 || blue != bgBytes.2
+        }
+        let nonBG = countPixels(in: image, matching: differsFromBackground)
         XCTAssertGreaterThan(nonBG, 50, "wireframe must draw cube edges even when showEdges is false")
 
         let sphere = GeoImagingFixtures.sphere(radius: 10, rings: 12, segments: 16)
@@ -304,9 +328,7 @@ final class MeshRasterTests: XCTestCase {
             width: 120,
             height: 120,
             style: style)
-        let sphereNonBG = (0..<(120 * 120)).filter { i in
-            sphereWire.pixels[i * 4] != bgBytes.0 || sphereWire.pixels[i * 4 + 1] != bgBytes.1 || sphereWire.pixels[i * 4 + 2] != bgBytes.2
-        }.count
+        let sphereNonBG = countPixels(in: sphereWire, matching: differsFromBackground)
         XCTAssertGreaterThan(sphereNonBG, 50, "wireframe must fall back to unique edges for smooth meshes")
     }
 
@@ -337,9 +359,9 @@ final class MeshRasterTests: XCTestCase {
         XCTAssertEqual(centre.g, expected.1)
         XCTAssertEqual(centre.b, expected.2)
 
-        let darkEdgePixels = (0..<(120 * 120)).filter { i in
-            Int(image.pixels[i * 4]) < 40 && Int(image.pixels[i * 4 + 1]) < 40 && Int(image.pixels[i * 4 + 2]) < 40
-        }.count
+        let darkEdgePixels = countPixels(in: image) { red, green, blue in
+            red < 40 && green < 40 && blue < 40
+        }
         XCTAssertGreaterThan(darkEdgePixels, 50, "hidden line must draw edges even when showEdges is false")
     }
 
@@ -523,6 +545,38 @@ final class MeshRasterTests: XCTestCase {
                 style: RenderStyle(supersample: 1))
             XCTAssertEqual(img.pixels.count, 64 * 64 * 4, "\(view)")
             XCTAssertNotNil(img.pixel(x: 32, y: 32), "\(view)")
+        }
+    }
+
+    func testPreparedMeshMatchesDirectRenderAcrossModes() {
+        let meshes = [
+            ("cube", GeoImagingFixtures.centredCube(size: 20)),
+            ("sphere", GeoImagingFixtures.sphere(radius: 10, rings: 12, segments: 16)),
+        ]
+        let cameras = [
+            OrbitCamera(azimuthDegrees: -58, elevationDegrees: 20, projection: .parallel),
+            OrbitCamera(azimuthDegrees: 35, elevationDegrees: 25, projection: .perspective),
+            OrbitCamera(azimuthDegrees: 35, elevationDegrees: 20, projection: .twoPointPerspective),
+        ]
+        let styles: [(String, RenderStyle)] = [
+            ("shaded", RenderStyle(showEdges: true, supersample: 1, faceStyle: .shaded)),
+            ("wireframe", RenderStyle(showEdges: false, supersample: 1, faceStyle: .wireframe)),
+            ("hiddenLine", RenderStyle(showEdges: false, supersample: 1, faceStyle: .hiddenLine)),
+            ("monochrome", RenderStyle(showEdges: true, supersample: 1, faceStyle: .monochrome)),
+            ("xRay", RenderStyle(showEdges: true, supersample: 1, faceStyle: .shaded, xRay: true)),
+            ("backEdges", RenderStyle(showEdges: true, supersample: 1, faceStyle: .shaded, showBackEdges: true)),
+        ]
+        for (meshName, mesh) in meshes {
+            let prepared = MeshRaster.prepare(mesh)
+            for (ci, cam) in cameras.enumerated() {
+                for (styleName, style) in styles {
+                    var s = style
+                    s.transparentBackground = true
+                    let expected = MeshRaster.render(mesh: mesh, camera: cam, width: 96, height: 72, style: s)
+                    let actual = MeshRaster.render(prepared: prepared, camera: cam, width: 96, height: 72, style: s)
+                    XCTAssertEqual(actual.pixels, expected.pixels, "\(meshName) cam=\(ci) style=\(styleName)")
+                }
+            }
         }
     }
 }

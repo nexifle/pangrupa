@@ -67,6 +67,49 @@ struct JournalLine: Codable {
     }
 }
 
+/// Hold the directory, not the journal inode: compaction replaces that inode.
+/// Multiple readers/reopens within one application share the process lease.
+private final class JournalLease: @unchecked Sendable {
+    private final class WeakLease { weak var value: JournalLease? }
+    private static let lock = NSLock()
+    private static var entries: [String: WeakLease] = [:]
+    #if os(Windows)
+    private let descriptor: WindowsStorage.Handle
+    #else
+    private let descriptor: Int32
+    #endif
+
+    static func acquire(_ directory: URL) throws -> JournalLease {
+        let key = directory.standardizedFileURL.resolvingSymlinksInPath().path
+        lock.lock()
+        defer { lock.unlock() }
+        if let current = entries[key]?.value { return current }
+        let lease = try JournalLease(directory)
+        entries = entries.filter { $0.value.value != nil }
+        let entry = WeakLease()
+        entry.value = lease
+        entries[key] = entry
+        return lease
+    }
+
+    private init(_ directory: URL) throws {
+        #if os(Windows)
+        descriptor = try WindowsStorage.lock(directory.appendingPathComponent(".server.lock"))
+        #else
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            close(fd)
+            throw CocoaError(.fileLocking)
+        }
+        descriptor = fd
+        #endif
+    }
+
+    #if !os(Windows)
+    deinit { close(descriptor) }
+    #endif
+}
 /// The durable session/message/model store.
 ///
 /// All methods are synchronous and safe to call from any thread (an internal
@@ -80,6 +123,7 @@ public final class JournalStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private let useJournal: Bool
+    private var lease: JournalLease?
     private let compactionBytes: Int
     private let compactionLines: Int
 
@@ -89,7 +133,9 @@ public final class JournalStore: @unchecked Sendable {
     private var models: [String: BuiltModel] = [:]
     private var modelIDsBySession: [String: [String]] = [:]
     private var lineCount = 0
+    #if !os(Windows)
     private var fd: Int32 = -1
+    #endif
 
     // MARK: Init
 
@@ -114,17 +160,46 @@ public final class JournalStore: @unchecked Sendable {
         self.compactionLines = max(1, compactionLines)
         if journal {
             try AtomicFile.ensureDirectory(dataDir)
-            replay()
+            lease = try JournalLease.acquire(dataDir)
+            try replay()
             openHandle()
         }
     }
 
+    private var snapshotScripts: [String: String] = [:]
+    /// Index a Local project snapshot in memory. No journal or filesystem lease:
+    /// the caller owns the document transaction and persists its result.
+    public convenience init(projects: [(PartSession, [ChatMessage], BuiltModel?)], scripts: [String: String] = [:]) throws {
+        try self.init(dataDir: URL(fileURLWithPath: "/"), journal: false)
+        snapshotScripts = scripts
+        for (session, rows, model) in projects {
+            sessions[session.id] = session
+            messages[session.id] = rows
+            nextSeq[session.id] = rows.count + 1
+            if let model { insertModel(model) }
+        }
+    }
+
+    /// Replay an approved copy without ever opening, repairing or appending to its source.
+    public convenience init(snapshot: Data) throws {
+        try self.init(dataDir: URL(fileURLWithPath: "/"), journal: false)
+        for raw in snapshot.split(separator: 0x0A) {
+            let line = try PangrupaJSON.decoder.decode(JournalLine.self, from: Data(raw))
+            guard line.v == 1, [line.message, line.user, line.assistant].compactMap({ $0 }).allSatisfy({
+                $0.seq >= 0 && $0.seq < Int.max - 2
+            }) else { throw CocoaError(.fileReadCorruptFile) }
+            apply(line)
+        }
+    }
+
+    #if !os(Windows)
     deinit {
         if fd >= 0 {
             _ = close(fd)
             fd = -1
         }
     }
+    #endif
 
     // MARK: Sessions
 
@@ -297,6 +372,11 @@ public final class JournalStore: @unchecked Sendable {
             out.append(
                 HistoryEntry(role: m.role.rawValue, content: content))
         }
+        // A web draft may differ from the latest response or have no messages.
+        // Treat it as model context, not user input for reference URL extraction.
+        if let script = snapshotScripts[sessionID], !script.isEmpty {
+            out.append(.assistant("Current project script:\n```pgs\n" + script + "\n```"))
+        }
         return out
     }
 
@@ -315,9 +395,13 @@ public final class JournalStore: @unchecked Sendable {
 
     // MARK: Replay
 
-    private func replay() {
+    private func replay() throws {
+        #if os(Windows)
+        guard var data = try WindowsStorage.read(journalURL, limit: 1 << 30) else { return }
+        #else
         guard FileManager.default.fileExists(atPath: journalURL.path) else { return }
         guard var data = try? Data(contentsOf: journalURL) else { return }
+        #endif
         if data.isEmpty { return }
 
         // Torn trailing line: the file does not end in a newline — cut it away
@@ -328,7 +412,7 @@ public final class JournalStore: @unchecked Sendable {
             } else {
                 data = Data()
             }
-            truncateFile(to: UInt64(data.count))
+            try truncateFile(to: UInt64(data.count))
         }
 
         var count = 0
@@ -342,12 +426,16 @@ public final class JournalStore: @unchecked Sendable {
         lineCount = count
     }
 
-    private func truncateFile(to size: UInt64) {
+    private func truncateFile(to size: UInt64) throws {
+        #if os(Windows)
+        try WindowsStorage.truncate(journalURL, size: Int(size))
+        #else
         let fd = open(journalURL.path, O_WRONLY)
         guard fd >= 0 else { return }
         _ = ftruncate(fd, off_t(size))
         _ = fsync(fd)
         _ = close(fd)
+        #endif
     }
 
     /// Apply one journal record to the in-memory index.
@@ -428,12 +516,14 @@ public final class JournalStore: @unchecked Sendable {
     // MARK: Journal file handling
 
     private func openHandle() {
+        #if !os(Windows)
         if fd >= 0 { return }
-        let handle = open(journalURL.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        let handle = open(journalURL.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0o600)
         if handle >= 0 {
             fd = handle
             _ = chmod(journalURL.path, 0o600)
         }
+        #endif
     }
 
     /// Append one record: write `line + "\n"` and fsync. Caller holds the lock.
@@ -442,15 +532,20 @@ public final class JournalStore: @unchecked Sendable {
         guard let encoded = try? PangrupaJSON.encoder.encode(line) else { return }
         var bytes = encoded
         bytes.append(0x0A)
+        #if os(Windows)
+        do { try WindowsStorage.append(bytes, to: journalURL) } catch { return }
+        #else
         if fd < 0 { openHandle() }
         guard fd >= 0 else { return }
         writeAll(bytes)
+        #endif
         lineCount += 1
         if shouldCompact() {
             compact()
         }
     }
 
+    #if !os(Windows)
     private func writeAll(_ data: Data) {
         data.withUnsafeBytes { (buf: UnsafeRawBufferPointer) in
             guard let base = buf.bindMemory(to: UInt8.self).baseAddress else { return }
@@ -463,6 +558,7 @@ public final class JournalStore: @unchecked Sendable {
         }
         _ = fsync(fd)
     }
+    #endif
 
     private func shouldCompact() -> Bool {
         if lineCount > compactionLines { return true }
@@ -504,10 +600,12 @@ public final class JournalStore: @unchecked Sendable {
             blob.append(encoded)
             blob.append(0x0A)
         }
+        #if !os(Windows)
         if fd >= 0 {
             _ = close(fd)
             fd = -1
         }
+        #endif
         do {
             try AtomicFile.write(blob, to: journalURL, permissions: 0o600)
             lineCount = lines.count

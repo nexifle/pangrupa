@@ -1,11 +1,10 @@
 # PangrupaCore — the conversational 3D modeling engine
 
-`Sources/PangrupaCore` is the whole engine behind Pangrupa's chat: it turns one
-user message into a checked Pangrupa Modeling Script, runs it on the in-process
-geometry kernel, exports the artefacts, persists the turn and streams events to
-the UI. It is pure Swift + Foundation (`FoundationNetworking` on Linux), with no
-subprocesses, no network except the configured LLM endpoint and reference URLs,
-and no state outside the data directory.
+`Sources/PangrupaCore` provides native chat, model generation, export, and journal
+primitives. The diagram below describes its journal-backed turn runner, not the
+wire protocol. Local runs CAD in a worker process and can launch ACP agents.
+See the [Local API](api-local.md) and [Web storage](web-offline.md) for the
+current workspace and persistence contracts.
 
     user message + photos + STL
               │
@@ -44,9 +43,13 @@ and no state outside the data directory.
 | `Events.swift` | `TurnEvent`, `TurnResult`, `TurnMeta`, `TurnArtifacts`, `ModelReadyInfo`. |
 | `Engine.swift` | `CadEngine` protocol, `ScriptCadEngine`, `EngineRun` (`modelDir` names the per-run folder, also on failure), `ModelArtifacts`, `EngineStage`. |
 | `TurnPipeline.swift` | `TurnRunner` — the turn state machine described above. |
-| `Workspace.swift` | Façade the UI and CLI build against. |
+| `Workspace.swift` | Façade for journal-backed native sessions. |
 
-## Storage layout
+## Journal storage layout
+
+Local and its CLI now share `~/.pangrupa-local/v1` by default. To import older
+sessions, stop writers and run `pangrupa serve --import DIRECTORY` on a copy of
+the journal directory below. Each import creates new projects.
 
     <configDir>/settings.json            settings (0600, written atomically)
     <dataDir>/owner.txt                  this installation's owner id (32 hex)
@@ -95,7 +98,7 @@ redacted from every error string that leaves the engine.
 | `llm.repair_max_rounds` | `3` | automatic fix rounds per turn |
 | `llm.acp_agents` | one seeded profile | The ACP agent profiles: `[{id, name, command, args, model}]` (see the ACP provider section) |
 | `llm.acp_agent_id` | the seeded profile's id | Which profile `acp` runs; must name a profile in `llm.acp_agents` |
-| `use_gpu` | `true` | prefer OpenGL for the Linux 3D viewport; `false` forces CPU rendering |
+| `use_gpu` | `true` | Auto tries WebGPU and WebGL2 before CPU fallback; `false` selects CPU rendering |
 | `turn_budget_seconds` | `900` | no repair round or no-op re-ask starts past it |
 | `exec_timeout_seconds` | `60` | script wall clock |
 | `max_stl_mb` | `20` | uploaded STL size limit |
@@ -185,9 +188,15 @@ is history, (3) this turn's `CodeGen.buildUserContent` parts — the message, pe
 image its label then `{"type":"image","data":"<base64>","mimeType":"…"}` (the
 `data:` URL prefix is stripped), and the current-model line.
 
-**Reply.** `agent_message_chunk` text is accumulated into the reply and
-`agent_thought_chunk` text into `reasoning`; `usage_update` and the prompt
-result's `usage` give the token counts. `stopReason` maps to the finish-reason
+**Reply.** Only `agent_message_chunk` text goes into the answer. With a live
+summary observer (Local chat), client-facing `agent_thought_chunk` text and the
+first `in_progress` entry in each `plan` update appear in `thinkingSummary` until
+the answer starts. This preview is not saved in the reply or conversation history.
+Without an observer the ACP client returns thought text in `reasoning` as before.
+OpenAI Responses previews use only `response.reasoning_summary_text.delta`.
+
+`usage_update` and the prompt result's `usage` give the token counts.
+`stopReason` maps to the finish-reason
 vocabulary: `end_turn` → `stop`, `max_tokens` → `length` (so the truncation
 repair fires), `refusal`, `cancelled` and `max_turn_requests` pass through
 unchanged, empty → `nil`. An empty reply is `model returned empty content …`, a
@@ -240,10 +249,11 @@ the prompt gets `llm.timeout_seconds`); a broken pipe → `the ACP server closed
 the connection` with the last stderr line in parentheses. Every string is
 redacted through `CodeGen.redactDataURLs`.
 
-**Adding another ACP agent.** Settings → Provider → `ACP` → *Add agent*, then
-fill in the command (`my-agent`) and its arguments (`--stdio`), and optionally a
-model id. Nothing else changes: the CLI selects a saved profile with
-`pangrupa-cli settings set acpAgent <id>` (`acp_agent_id`), `settings show` lists
+**Selecting an ACP agent.** In Local, select **ACP → Agent profile** in Settings.
+The browser can select a configured profile, not supply an executable or its
+arguments. Edit `llm.acp_agents` in the Local `settings.json` only for trusted
+agents. The CLI selects a saved profile with
+`pangrupa settings set acpAgent <id>` (`acp_agent_id`), `settings show` lists
 the profiles read-only, and `doctor` prints the selected profile.
 
 **The only external dependency is the user's own agent binary**, invoked as a
@@ -339,7 +349,7 @@ settings:references:)`, `ScriptCadEngine(modelsDir:timeoutSeconds:dialect:)`,
 mid-edit blocks it. To run just this suite while that happens:
     ./.build/debug/PangrupaCoreTests-test-runner [PangrupaCoreTests.SuiteName]
 
-Everything is offline: a fake `LLMTransport` replays canned provider bodies, a
+By default the tests are offline: a fake `LLMTransport` replays canned provider bodies, a
 stub `ReferenceFetcher` serves HTML/handcrafted PDF bytes, an in-memory
 `ACPPipe` plays the ACP server, and the STL tests build a 12-triangle cube
 through `Primitives.box` + `STLExport`. Suites cover journal
@@ -352,9 +362,8 @@ object, a timeout, the permission refusal, shutdown) and the ACP provider
 second-profile proof, model-selection skipping, settings round-trip and
 validation), the full turn pipeline (success, static repair, runtime repair,
 truncation, exhausted rounds, no-op recheck, code-missing, busy guard,
-persistence, event order) and the workspace façade. One live ACP test spawns the
-seeded profile's command and skips itself (`XCTSkip`) when it is not installed;
-nothing else in the suite spawns a process.
+persistence, event order) and the workspace façade. The live ACP test requires
+explicit permission and an installed agent. Otherwise it skips itself (`XCTSkip`).
 
 - **PDF datasheets are text-only.** Pages are not rasterised in-process; a
   fetched PDF yields at most 4000 characters of extracted text (simple
