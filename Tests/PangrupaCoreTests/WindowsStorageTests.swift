@@ -27,12 +27,13 @@ final class WindowsStorageTests: XCTestCase {
 
     func testPrivateDACLAndStableExclusiveLease() throws {
         try WindowsStorage.withSecurity { security in
-            XCTAssertFalse(security.pointee.bInheritHandle)
-            var present = false, inherited = false
+            XCTAssertFalse(security.pointee.bInheritHandle.boolValue)
+            var present: WindowsBool = false
+            var defaulted: WindowsBool = false
             var acl: PACL?
-            XCTAssertTrue(GetSecurityDescriptorDacl(security.pointee.lpSecurityDescriptor, &present, &acl, &inherited))
-            XCTAssertTrue(present)
-            XCTAssertFalse(inherited)
+            XCTAssertTrue(GetSecurityDescriptorDacl(security.pointee.lpSecurityDescriptor, &present, &acl, &defaulted))
+            XCTAssertTrue(present.boolValue)
+            XCTAssertFalse(defaulted.boolValue)
             XCTAssertEqual(try XCTUnwrap(acl).pointee.AceCount, 1)
         }
         let root = try temporaryDirectory()
