@@ -114,8 +114,14 @@ jobs:
           if ((Get-FileHash $setup).Hash -ne 'D243CE440C02705530699554FB9612B9B2BD7A2A90629CDB7F41E66F5FAEB91F') {
             throw 'Inno Setup checksum mismatch'
           }
-          $p = Start-Process $setup -ArgumentList '/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          $inno = Join-Path $env:RUNNER_TEMP 'inno-6.6.1'
+          $p = Start-Process $setup -ArgumentList "/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$inno`"" -Wait -PassThru
           if ($p.ExitCode) { throw 'Cannot install Inno Setup' }
+          # Chocolatey's ISCC shim does not have the compiler license beside it.
+          $env:Path = "$inno;$env:Path"
+          if ((Get-Command ISCC.exe).Source -ne "$inno\ISCC.exe" -or !(Test-Path "$inno\license.txt")) {
+            throw 'Expected the pinned Inno Setup compiler and its license'
+          }
           pwsh -File Packaging/windows/build-local.ps1 -Installer -Zip
       - name: Select and checksum the package before extraction
         id: archive
