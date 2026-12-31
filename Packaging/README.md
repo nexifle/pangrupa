@@ -7,6 +7,37 @@ Keep the previous package, its checksum and a separate snapshot of compatible
 project data. Extract each build into an empty directory. Quit the previous
 server before switching packages. Do not restore plaintext credentials.
 
+## GitHub Releases
+
+[PR checks](../.github/workflows/local.yml) run on pull requests without publishing.
+[GitHub Release](../.github/workflows/release.yml) runs the same checks when a
+`vMAJOR.MINOR.PATCH` tag is pushed. Both include packaged browser smoke tests
+and WASM parity. For the full browser suite, build Web and Local first, then run
+`npm --prefix Web run e2e -- --grep-invert '(phase6-visual|gallery)\.spec\.ts'`
+and `sh Packaging/visual-check.sh all` manually with Playwright Chromium installed.
+
+Restrict creation, updates and deletion of
+`v*` tags to trusted maintainers with a GitHub ruleset. Tag only a reviewed commit
+whose `Sources/PangrupaCore/AppVersion.swift` matches the version. For example:
+
+```sh
+git tag v0.1.0
+git push origin refs/tags/v0.1.0
+```
+
+Only the publish job gets `contents: write`. It creates a new release with the
+Windows x64 Setup EXE, portable Apple Silicon app ZIP, Ubuntu 24.04 amd64 DEB,
+Linux x86_64 tar.gz and `SHA256SUMS`. No signing credentials are needed.
+Compare the downloaded
+file's hash with the release manifest (`sha256sum FILE`, `shasum -a 256 FILE`
+or `Get-FileHash FILE`). A checksum detects corruption, not publisher identity.
+SmartScreen and Gatekeeper may warn or block launch. Do not disable OS protections.
+
+Install the DEB with `sudo apt install ./pangrupa_0.1.0_amd64.deb` (adjust the
+version). To build it locally, extract the release tarball, then run
+`sh Packaging/linux/package-deb.sh /path/to/extracted/local` with `dpkg-dev`,
+`binutils` and `desktop-file-utils` installed. Library requirements depend on
+the distribution used for the build.
 ## Build from the repository root
 
 Use Swift 6.4.4, a C++17 compiler, Node 24 and npm. Keep `Package.resolved`
@@ -81,7 +112,7 @@ signed or notarized.
 Run `pwsh -File Packaging/windows/build-local.ps1 -Installer` with the official
 Swift 6.4.4 x64 distribution and Inno Setup 6.5+ (standard location or `ISCC.exe`
 on PATH). This creates `Packaging/out/Pangrupa-<version>-windows-x64-Setup.exe`.
-It is unsigned. Sign the final installer before public distribution.
+It is unsigned. The GitHub release notes disclose this limitation.
 
 Setup offers English and Indonesian. It installs for the current user in
 `%LOCALAPPDATA%\Programs\Pangrupa` with app-local runtime DLLs, a Start menu
@@ -107,13 +138,13 @@ For a downloaded archive, extract on local NTFS. Use `local/pangrupa.exe` direct
 `./local/install-local.ps1` to create the CLI hard link and Start menu shortcut.
 Back up any existing `Pangrupa.lnk` before installing. You may specify a private
 shortcut folder with `-Programs`. A compatible Swift runtime must be on PATH;
-the archive does not include runtime DLLs. Both Windows and macOS packages
-require native verification before distribution.
+`-Zip` alone does not include runtime DLLs. CI uses `-Installer -Zip` to verify
+the same runtime payload in both packages and publishes only the installer.
 
 ## CLI compatibility
 
 `pangrupa-cli` beside `pangrupa` is a symlink on Linux and macOS, or a hard
-link after Windows setup. It is not a separate product. With no arguments it
+link after running the Windows ZIP shortcut script. It is not a separate product. With no arguments it
 prints CLI usage and exits 2. Existing scripts can replace `pangrupa-cli` with
 `pangrupa` without changing subcommands. The CLI and browser share a workspace;
 see [local API](../docs/api-local.md) for storage and workspace selection.

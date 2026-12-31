@@ -162,12 +162,16 @@ extension ServerTests {
         let name = UUID().uuidString.lowercased() + ".json"
         try writer.write(0, to: name)
         let replacements = Task.detached {
-            for index in 1...100 { try writer.write(index, to: name) }
+            for index in 1...100 {
+                do { try writer.write(index, to: name) }
+                catch { return XCTFail("Atomic replacement \(index) failed: \(error)") }
+            }
         }
-        for _ in 0..<1000 {
-            let value = try XCTUnwrap(reader.read(name, as: Int.self))
+        for index in 0..<1000 {
+            let value = try XCTUnwrap(reader.read(name, as: Int.self), "Snapshot read \(index) failed")
             XCTAssertTrue((0...100).contains(value))
         }
-        try await replacements.value
+        await replacements.value
+        XCTAssertEqual(try reader.read(name, as: Int.self), 100)
     }
 }

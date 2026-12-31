@@ -60,7 +60,7 @@ private final class SilentListener {
         self.fd = raw
         self.port = UInt16(bigEndian: actual.sin_port)
         #else
-        throw POSIXError(.ENOTSUP)
+        throw XCTSkip("The silent TCP listener requires Glibc")
         #endif
     }
 

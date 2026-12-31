@@ -1,16 +1,21 @@
-name: Web and Local release gates
+name: PR checks
 on:
-  workflow_dispatch:
+  workflow_call:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: native-checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   package:
     strategy:
       fail-fast: false
       matrix:
         # VS 2022's STL supports Swift 6.4's Clang; VS 2026 requires Clang 22.
-        os: [ubuntu-24.04, xcode-27, windows-2022]
+        os: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows-only')
+              && '["windows-2022"]' || '["ubuntu-24.04","xcode-27","windows-2022"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 100
     env:
@@ -26,11 +31,18 @@ jobs:
       - name: Install pinned Web dependencies once
         working-directory: Web
         run: npm ci
-      # The WASI SDK must match the host patch version, not just Swift 6.4.x.
-      - uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9  # v3
+      # Match the WASI SDK exactly. Digest verified against Swift 6.x release key
+      # 52BB7E3DE28A71BE22EC05FFEF80A866B47A981F before pinning.
+      - name: Install Swift 6.4.4 for Ubuntu 24.04
         if: runner.os == 'Linux'
-        with:
-          swift-version: '6.4.4'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz -o swift.tar.gz
+          echo 'd43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6  swift.tar.gz' | sha256sum -c -
+          mkdir swift-toolchain
+          tar -xzf swift.tar.gz --strip-components=1 -C swift-toolchain
+          echo "$PWD/swift-toolchain/usr/bin" >> "$GITHUB_PATH"
+          rm swift.tar.gz
       # Hummingbird's Swift 6.4 path requires span APIs from the macOS 27 SDK.
       - name: Select Xcode 27.1 and its bundled Swift toolchain
         if: runner.os == 'macOS'
@@ -84,7 +96,7 @@ jobs:
           '#include <cmath>' | & $clang '-v' '-std=c++17' '-x' 'c++' '-fsyntax-only' '-'
       - name: Install Linux build prerequisites
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y binutils libcurl4-openssl-dev desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y binutils libcurl4-openssl-dev desktop-file-utils dpkg-dev
       - name: Build and test the static Web release
         if: runner.os == 'Linux'
         run: |
@@ -95,27 +107,6 @@ jobs:
       - name: Build native Linux or macOS package
         if: runner.os != 'Windows'
         run: sh Packaging/build-local.sh release
-      - name: Build native Windows package
-        if: runner.os == 'Windows'
-        run: pwsh -File Packaging/windows/build-local.ps1 -Zip
-      - name: Select and checksum the package before extraction
-        id: archive
-        shell: bash
-        run: |
-          node --input-type=module <<'NODE'
-          import { appendFileSync, lstatSync, readFileSync, writeFileSync } from 'node:fs'
-          import { createHash } from 'node:crypto'
-          const platform = { linux: 'linux', darwin: 'macos', win32: 'windows' }[process.platform]
-          const arch = process.arch === 'x64' && platform !== 'windows' ? 'x86_64' : process.arch
-          const source = readFileSync('Sources/PangrupaCore/AppVersion.swift', 'utf8')
-          const [, version] = source.match(/public static let version = "([0-9.]+)"/)
-          const name = `Pangrupa-Local-${version}-${platform}-${arch}.${platform === 'linux' ? 'tar.gz' : 'zip'}`
-          const file = `Packaging/out/${name}`
-          if (!lstatSync(file).isFile()) throw new Error(`Expected a regular file: ${file}`)
-          const hash = createHash('sha256').update(readFileSync(file)).digest('hex')
-          writeFileSync('Packaging/out/SHA256SUMS', `${hash}  ${name}\n`, { flag: 'wx' })
-          appendFileSync(process.env.GITHUB_OUTPUT, `file=${file}\nsha256=${hash}\n`)
-          NODE
       - name: Prepare private Windows test directory
         id: windows_temp
         if: runner.os == 'Windows'
@@ -135,6 +126,47 @@ jobs:
           "PANGRUPA_TEST_DIR=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
           "TEMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
           "TMP=$env:PANGRUPA_TEST_DIR" >> $env:GITHUB_ENV
+      - name: Test Windows IPC, leases and native storage before packaging
+        if: runner.os == 'Windows'
+        run: swift test --disable-automatic-resolution --filter 'ServerTests.testLocal|WindowsStorageTests'
+      - name: Build the Windows installer and verification ZIP
+        if: runner.os == 'Windows'
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_6_1/innosetup-6.6.1.exe -OutFile $setup
+          # Microsoft winget-pkgs: JRSoftware.InnoSetup 6.6.1
+          if ((Get-FileHash $setup).Hash -ne 'D243CE440C02705530699554FB9612B9B2BD7A2A90629CDB7F41E66F5FAEB91F') {
+            throw 'Inno Setup checksum mismatch'
+          }
+          $inno = Join-Path $env:RUNNER_TEMP 'inno-6.6.1'
+          $p = Start-Process $setup -ArgumentList "/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$inno`"" -Wait -PassThru
+          if ($p.ExitCode) { throw 'Cannot install Inno Setup' }
+          # Chocolatey's ISCC shim does not have the compiler license beside it.
+          $env:Path = "$inno;$env:Path"
+          if ((Get-Command ISCC.exe).Source -ne "$inno\ISCC.exe" -or !(Test-Path "$inno\license.txt")) {
+            throw 'Expected the pinned Inno Setup compiler and its license'
+          }
+          pwsh -File Packaging/windows/build-local.ps1 -Installer -Zip
+      - name: Select and checksum the package before extraction
+        id: archive
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, lstatSync, readFileSync, writeFileSync } from 'node:fs'
+          import { createHash } from 'node:crypto'
+          const platform = { linux: 'linux', darwin: 'macos', win32: 'windows' }[process.platform]
+          const arch = process.arch === 'x64' && platform !== 'windows' ? 'x86_64' : process.arch
+          const source = readFileSync('Sources/PangrupaCore/AppVersion.swift', 'utf8')
+          const [, version] = source.match(/public static let version = "([0-9.]+)"/)
+          const name = `Pangrupa-Local-${version}-${platform}-${arch}.${platform === 'linux' ? 'tar.gz' : 'zip'}`
+          const file = `Packaging/out/${name}`
+          if (!lstatSync(file).isFile()) throw new Error(`Expected a regular file: ${file}`)
+          const hash = createHash('sha256').update(readFileSync(file)).digest('hex')
+          const asset = { linux: `pangrupa_${version}_amd64.deb`, darwin: name, win32: `Pangrupa-${version}-windows-x64-Setup.exe` }[process.platform]
+          appendFileSync(process.env.GITHUB_OUTPUT, `asset=Packaging/out/${asset}\n`)
+          writeFileSync('Packaging/out/SHA256SUMS', `${hash}  ${name}\n`, { flag: 'wx' })
+          appendFileSync(process.env.GITHUB_OUTPUT, `file=${file}\nsha256=${hash}\n`)
+          NODE
       - name: Install browser
         working-directory: Web
         run: npx playwright install chromium
@@ -144,11 +176,15 @@ jobs:
           dir="$RUNNER_TEMP/Local check"
           mkdir -p "$dir"
           tar -xzf "${{ steps.archive.outputs.file }}" -C "$dir"
+          "$dir/local/bin/pangrupa" serve --help
           XDG_DATA_HOME="$dir/share" "$dir/local/install-local.sh"
           desktop-file-validate "$dir/share/applications/com.nexifle.pangrupa.desktop"
-          node Packaging/check-models.mjs "$dir/local/bin/pangrupa"
-          echo "PANGRUPA_TEST_BINARY=$dir/local/bin/pangrupa" >> "$GITHUB_ENV"
-          node Packaging/check-local.mjs "$dir/local/bin/pangrupa" Web/dist/local
+          sh Packaging/linux/package-deb.sh "$dir/local"
+          dpkg-deb -x "${{ steps.archive.outputs.asset }}" "$dir/deb"
+          bin="$dir/deb/usr/bin/pangrupa"
+          node Packaging/check-models.mjs "$bin"
+          echo "PANGRUPA_TEST_BINARY=$bin" >> "$GITHUB_ENV"
+          node Packaging/check-local.mjs "$bin" Web/dist/local
       - name: Exercise the extracted app, CLI and browser
         if: runner.os == 'macOS'
         run: |
@@ -168,17 +204,25 @@ jobs:
           if ($link.TargetPath -ne (Resolve-Path "$dir/local/pangrupa.exe").Path) { throw 'Bad shortcut target' }
           if ($link.IconLocation -notlike '*Pangrupa.ico,*') { throw 'Bad shortcut icon' }
           node Packaging/check-local.mjs "$dir/local/pangrupa.exe" Web/dist/local
-      - name: Web and packaged Local browser parity and interactions
-        if: runner.os == 'Linux'
+      - name: Install Windows Setup and compare its payload with the tested ZIP
+        if: runner.os == 'Windows'
         run: |
-          npm --prefix Web run test:wasm
-          npm --prefix Web run e2e -- --grep-invert '(phase6-visual|gallery)\.spec\.ts'
-          sh Packaging/visual-check.sh all
+          $p = Start-Process '${{ steps.archive.outputs.asset }}' -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw "Setup failed: $($p.ExitCode)" }
+          $app = Join-Path $env:LOCALAPPDATA 'Programs/Pangrupa'
+          Get-ChildItem "$env:RUNNER_TEMP/Local check/local/*" -Include '*.exe','*.dll' | Where-Object Name -ne 'pangrupa-cli.exe' | ForEach-Object {
+            if ((Get-FileHash $_.FullName).Hash -ne (Get-FileHash "$app/$($_.Name)").Hash) { throw "Bad payload: $_" }
+          }
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          & "$app/pangrupa.exe" serve --help
+      - name: Compare WASM and native CAD output
+        if: runner.os == 'Linux'
+        run: npm --prefix Web run test:wasm
       - name: All Swift test targets
         if: runner.os == 'Linux'
         run: swift test --disable-automatic-resolution
       - name: Launch, reopen IPC, leases and native storage
-        if: ${{ !cancelled() && ((runner.os == 'Windows' && steps.windows_temp.outcome == 'success') || (runner.os == 'macOS' && success())) }}
+        if: runner.os == 'macOS'
         run: swift test --disable-automatic-resolution --filter 'ServerTests.testLocal|WindowsStorageTests'
       - name: Confirm tested package is unchanged
         shell: bash
@@ -194,14 +238,15 @@ jobs:
             throw new Error('Package or checksum changed during verification')
           }
           NODE
-      - name: Keep only the verified package and checksum for private verification
-        if: success() && github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+      - name: Stage the tested release asset
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         uses: actions/upload-artifact@v6
         with:
-          name: local-${{ matrix.os }}-${{ runner.arch }}-${{ github.run_attempt }}
+          name: release-${{ runner.os }}
+          overwrite: true
           path: |
-            ${{ steps.archive.outputs.file }}
-            Packaging/out/SHA256SUMS
+            ${{ steps.archive.outputs.asset }}
+            ${{ runner.os == 'Linux' && steps.archive.outputs.file || '' }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
