@@ -32,7 +32,9 @@ for (const [label, test, native] of [
       if (shots) await page.screenshot({ path: `${shots}/${label}-settings-${theme}.png` })
       if (theme === 'light') await sheet.getByRole('button', { name: 'Cancel' }).click()
     }
+    await page.getByRole('tab', { name: 'Processing', exact: true }).click()
     await sheet.getByLabel('Max tokens').fill('65537')
+    await page.getByRole('tab', { name: 'Appearance', exact: true }).click()
     await save.click()
     await expect(sheet.getByLabel('Max tokens')).toBeFocused()
     for (const [i, name] of fields.entries()) await sheet.getByLabel(name).fill(saved[i])
@@ -51,6 +53,7 @@ for (const [label, test, native] of [
     await expect(sheet).toHaveCount(0)
     if (native) await page.reload()
     await open.click()
+    await page.getByRole('tab', { name: 'Processing', exact: true }).click()
     for (const [i, name] of fields.entries())
       await expect(sheet.getByLabel(name)).toHaveValue(saved[i])
     if (native) await expect(renderer).toHaveText('CPU · MeshRaster')
@@ -75,6 +78,7 @@ for (const [label, test, native] of [
     if (native) await expect(renderer).toHaveText('Auto · prefer GPU')
     await page.keyboard.press('Escape')
     await open.click()
+    await page.getByRole('tab', { name: 'Processing', exact: true }).click()
     await expect(sheet.getByLabel('Max tokens')).toHaveValue('4096')
     await applyReset()
     await save.click()
@@ -140,33 +144,65 @@ for (const [label, test, native] of [
   })
 }
 
-local(
-  'Quit requires confirmation and stops the server without closing the tab',
-  async ({ page }) => {
-    await page.locator('#settings-trigger').click()
-    const button = page.getByRole('button', { name: 'Quit', exact: true })
-    page.once('dialog', (dialog) => dialog.dismiss())
-    await button.click()
-    await expect(button).toBeVisible()
-    page.once('dialog', (dialog) => dialog.accept())
-    await button.click()
-    await expect(page.getByText('Pangrupa is shutting down')).toBeVisible()
-    await expect
-      .poll(async () =>
-        page.request.get(new URL(page.url()).origin, { timeout: 500 }).then(
-          () => true,
-          () => false,
-        ),
+for (const theme of ['light', 'dark']) {
+  local(
+    `Quit requires confirmation and stops the server without closing the tab (${theme})`,
+    async ({ page }) => {
+      if (theme === 'dark') await page.getByRole('button', { name: 'Toggle theme' }).click()
+      await page.locator('#settings-trigger').click()
+      if (theme === 'dark') await page.setViewportSize({ width: 360, height: 640 })
+      const menu = page.getByRole('button', { name: 'More options', exact: true })
+      const button = page.getByRole('button', { name: 'Quit Pangrupa', exact: true })
+      const dialog = page.getByRole('alertdialog', { name: 'Quit Pangrupa?' })
+      const cancel = dialog.getByRole('button', { name: 'Cancel' })
+      async function ask() {
+        if (theme === 'dark') await menu.click()
+        await button.click()
+        await expect(cancel).toBeFocused()
+      }
+      await ask()
+      await expect(dialog).toHaveAccessibleDescription(/all tabs.*active jobs.*unsaved settings/)
+      if (theme === 'dark') await page.keyboard.press('Escape')
+      else await cancel.click()
+      await expect(dialog).toHaveCount(0)
+      await expect(theme === 'dark' ? menu : button).toBeFocused()
+      await ask()
+      if (process.env.PANGRUPA_SHOTS)
+        await dialog.screenshot({
+          path: `${process.env.PANGRUPA_SHOTS}/confirm-quit-${theme}.png`,
+          animations: 'disabled',
+        })
+      await dialog.getByRole('button', { name: 'Quit', exact: true }).click()
+      const shutdown = page.getByRole('dialog', { name: 'Pangrupa is shutting down' })
+      await expect(shutdown).toBeVisible()
+      if (theme === 'dark') await page.setViewportSize({ width: 320, height: 560 })
+      await expect(shutdown).toBeInViewport({ ratio: 1 })
+      await expect(shutdown).toHaveAccessibleDescription(
+        'You can close this tab. Launch Pangrupa again to start a new session.',
       )
-      .toBe(false)
-  },
-)
+      if (process.env.PANGRUPA_SHOTS)
+        await shutdown.screenshot({
+          path: `${process.env.PANGRUPA_SHOTS}/shutdown-${theme}.png`,
+          animations: 'disabled',
+        })
+      await expect
+        .poll(async () =>
+          page.request.get(new URL(page.url()).origin, { timeout: 500 }).then(
+            () => true,
+            () => false,
+          ),
+        )
+        .toBe(false)
+    },
+  )
+}
 
 local('a second Settings tab cannot overwrite a newer revision', async ({ page, context }) => {
   const other = await context.newPage()
   await other.goto(page.url())
   for (const tab of [page, other]) {
     await tab.locator('#settings-trigger').click()
+    await tab.getByRole('tab', { name: 'Processing' }).click()
     await expect(tab.getByLabel('Max tokens')).toHaveValue('32768')
   }
   await page.getByLabel('Max tokens').fill('4096')
@@ -202,6 +238,7 @@ local('saved token limit reaches the next Local turn with reduced motion', async
       .getByLabel('Endpoint URL')
       .fill(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`)
     await sheet.getByLabel('API key').fill('new-turn-key')
+    await page.getByRole('tab', { name: 'Processing', exact: true }).click()
     await sheet.getByLabel('Max tokens').fill('4096')
     await sheet.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(sheet).toHaveCount(0)

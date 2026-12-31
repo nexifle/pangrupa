@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { defaults } from './runtime'
 import { webRuntime } from './runtime/web'
 
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }))
+})
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
 it('keeps separate key drafts and submits all providers with one Save', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const { ProviderForm } = await import('./Settings')
   const runtime = webRuntime()
   const save = vi.spyOn(runtime.settings, 'saveAll').mockResolvedValue(undefined)
@@ -39,7 +41,6 @@ it('keeps separate key drafts and submits all providers with one Save', async ()
 })
 
 it('drops both replacement and saved keys after an inactive provider changes endpoint', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const { ProviderForm } = await import('./Settings')
   const runtime = webRuntime()
   const save = vi.spyOn(runtime.settings, 'saveAll').mockResolvedValue(undefined)
@@ -65,7 +66,6 @@ it('drops both replacement and saved keys after an inactive provider changes end
   })
 })
 it('does not submit stale saved thinking overrides hidden for a non-reasoning model', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const { ProviderForm } = await import('./Settings')
   const runtime = webRuntime()
   const save = vi.spyOn(runtime.settings, 'saveAll').mockResolvedValue(undefined)
@@ -84,7 +84,6 @@ it('does not submit stale saved thinking overrides hidden for a non-reasoning mo
   )
 })
 it('routes completed saves separately from immediate Cancel actions', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const { ProviderForm } = await import('./Settings')
   const runtime = webRuntime()
   const pending = Promise.withResolvers<void>()
@@ -110,7 +109,6 @@ it('routes completed saves separately from immediate Cancel actions', async () =
 })
 
 it('clears a replacement before a slow Local save, even if secure storage fails', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const { ProviderForm } = await import('./Settings')
   const pending = Promise.withResolvers<void>()
   const save = vi.fn(() => pending.promise)
@@ -141,7 +139,6 @@ it('clears a replacement before a slow Local save, even if secure storage fails'
 })
 
 it('sends a new Local destination only on explicit actions and keeps the key from fetch to save', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const { ProviderForm } = await import('./Settings')
   const runtime = webRuntime()
   runtime.settings.migrate = vi.fn()

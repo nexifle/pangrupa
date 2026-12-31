@@ -13,21 +13,32 @@ import {
 import { ScrollArea } from './components/ui/scroll-area'
 import { panels } from './state'
 
-export function LicenseDialog() {
+export function LicenseDialog({
+  open,
+  onOpenChange,
+  finalFocus,
+}: {
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  finalFocus?: React.RefObject<HTMLButtonElement | null>
+}) {
   const dark = useSelector(panels, (s) => s.dark)
   const search = useRef<HTMLInputElement>(null)
   return (
-    <Dialog.Root>
-      <Dialog.Trigger className="license-trigger text-action inline-flex h-8 shrink-0 items-center gap-1.5 font-semibold underline-offset-3 hover:underline">
-        <Icon icon={LicenseIcon} size={16} aria-hidden />
-        Licenses
-      </Dialog.Trigger>
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      {open === undefined && (
+        <Dialog.Trigger className="license-trigger text-action inline-flex h-8 shrink-0 items-center gap-1.5 font-semibold underline-offset-3 hover:underline">
+          <Icon icon={LicenseIcon} size={16} aria-hidden />
+          Licenses
+        </Dialog.Trigger>
+      )}
       <Dialog.Portal className={dark ? 'dark' : ''}>
         <Dialog.Backdrop
           forceRender
           className="sheet-backdrop fixed inset-0 z-60 backdrop-blur-xs"
         />
         <Dialog.Popup
+          finalFocus={finalFocus}
           initialFocus={search}
           className="sheet z-70 flex h-sheet flex-col overflow-hidden"
         >
@@ -69,6 +80,9 @@ function subscribe(listener: () => void) {
   split.addEventListener('change', listener)
   return () => split.removeEventListener('change', listener)
 }
+export function useWideSettings() {
+  return useSyncExternalStore(subscribe, () => split.matches)
+}
 function LicenseBrowser({ search }: { search: React.RefObject<HTMLInputElement | null> }) {
   const { data, isError, refetch } = useQuery({
     queryKey: ['licenses'],
@@ -81,7 +95,7 @@ function LicenseBrowser({ search }: { search: React.RefObject<HTMLInputElement |
   const list = useRef<HTMLDivElement>(null)
   const reader = useRef<HTMLDivElement>(null)
   const origin = useRef<HTMLElement | null>(null)
-  const wide = useSyncExternalStore(subscribe, () => split.matches)
+  const wide = useWideSettings()
   const [reading, setReading] = useState(false)
   const detail = !wide && reading
   useLayoutEffect(() => {

@@ -10,8 +10,10 @@ for (const [label, test] of [
     const sheet = page.getByRole('dialog', { name: 'Settings' })
     const view = sheet.getByRole('region', { name: 'Settings content' })
     const top = () => view.evaluate((el) => el.scrollTop)
-    const trigger = sheet.getByRole('button', { name: 'Licenses' })
-    const thumb = sheet.locator('[data-slot=scroll-thumb]')
+    const content = sheet
+      .locator('[data-slot=scroll-area]')
+      .filter({ has: page.getByRole('region', { name: 'Settings content' }) })
+    const thumb = content.locator('[data-slot=scroll-thumb]')
     for (const theme of ['light', 'dark']) {
       await page.setViewportSize({ width: 1280, height: 900 })
       if (theme === 'dark') await page.getByRole('button', { name: 'Toggle theme' }).click()
@@ -24,10 +26,14 @@ for (const [label, test] of [
       await expect(backdrop).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       for (const [width, height] of [
         [980, 540],
-        [459, 953],
+        [459, 560],
         [365, 682],
       ]) {
         await page.setViewportSize({ width, height })
+        const trigger = sheet.getByRole('button', {
+          name: width < 640 ? 'More options' : 'Licenses',
+        })
+        await expect(sheet.locator('#storage-hint')).toBeInViewport({ ratio: 1 })
         await view.hover()
         const header = (await sheet.locator('header').boundingBox())!
         const footer = (await sheet.locator('footer').boundingBox())!
@@ -36,7 +42,7 @@ for (const [label, test] of [
         await expect(sheet.getByRole('button', { name: 'Save', exact: true })).toBeInViewport({
           ratio: 1,
         })
-        const rail = (await sheet.locator('[data-slot=scrollbar]').boundingBox())!
+        const rail = (await content.locator('[data-slot=scrollbar]').boundingBox())!
         expect(rail.y).toBeGreaterThanOrEqual(header.y + header.height - 1)
         expect(rail.y + rail.height).toBeLessThanOrEqual(footer.y + 1)
         await page.mouse.wheel(0, 100)
@@ -52,12 +58,14 @@ for (const [label, test] of [
         await page.mouse.move(x, y + 15, { steps: 3 })
         await page.mouse.up()
         const scrolled = await top()
+        await expect(sheet.locator('#storage-hint')).toBeInViewport({ ratio: 1 })
         if (process.env.PANGRUPA_SHOTS)
           await page.screenshot({
             path: `${process.env.PANGRUPA_SHOTS}/${label}-scroll-${theme}-${width}.png`,
             animations: 'disabled',
           })
         await trigger.click()
+        if (width < 640) await page.getByRole('button', { name: 'Licenses' }).click()
         await expect(page.getByRole('dialog', { name: 'Licenses' })).toBeVisible()
         await page.keyboard.press('Escape')
         await expect(trigger).toBeFocused()

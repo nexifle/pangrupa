@@ -215,6 +215,7 @@ test('Liquid Glass strength customizes both themes and persists across reloads',
       await page.getByRole('button', { name: 'Toggle theme' }).click()
     }
     await open.click()
+    await page.getByRole('tab', { name: 'Appearance', exact: true }).click()
     await expect(sheet).toHaveCSS('opacity', '1')
     await expect(slider).toHaveValue(theme === 'light' ? '33' : '100')
     if (theme === 'dark') {
@@ -237,6 +238,7 @@ test('Liquid Glass strength customizes both themes and persists across reloads',
     await shot(`workspace-${theme}-clear`)
 
     await open.click()
+    await page.getByRole('tab', { name: 'Appearance', exact: true }).click()
     await expect(slider).toHaveValue('0')
     await slider.fill('100')
     await expect
@@ -261,6 +263,7 @@ test('Liquid Glass strength customizes both themes and persists across reloads',
     )
     .toBe('1.00')
   await open.click()
+  await page.getByRole('tab', { name: 'Appearance', exact: true }).click()
   await expect(slider).toHaveValue('100')
   await sheet.getByRole('button', { name: 'Reset', exact: true }).click()
   await expect(slider).toHaveValue('33')

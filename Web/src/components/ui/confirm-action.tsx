@@ -14,6 +14,9 @@ export function ConfirmAction({
   destructive = false,
   disabled,
   className = '',
+  open,
+  onOpenChange,
+  finalFocus,
 }: {
   label: string
   confirm?: string
@@ -23,19 +26,24 @@ export function ConfirmAction({
   destructive?: boolean
   disabled?: boolean
   className?: string
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  finalFocus?: React.RefObject<HTMLButtonElement | null>
 }) {
   const dark = useSelector(panels, (state) => state.dark)
   const cancel = useRef<HTMLButtonElement>(null)
   return (
-    <AlertDialog.Root>
-      <AlertDialog.Trigger
-        type="button"
-        disabled={disabled}
-        className={`confirm-trigger text-action inline-flex items-center gap-1.5 font-semibold ${destructive ? 'text-danger' : ''} ${className}`}
-      >
-        <Icon icon={icon} size={15} aria-hidden />
-        {label}
-      </AlertDialog.Trigger>
+    <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
+      {open === undefined && (
+        <AlertDialog.Trigger
+          type="button"
+          disabled={disabled}
+          className={`confirm-trigger text-action inline-flex items-center gap-1.5 font-semibold ${destructive ? 'text-danger' : ''} ${className}`}
+        >
+          <Icon icon={icon} size={15} aria-hidden />
+          {label}
+        </AlertDialog.Trigger>
+      )}
       <AlertDialog.Portal className={dark ? 'dark' : ''}>
         <AlertDialog.Backdrop
           forceRender
@@ -43,6 +51,7 @@ export function ConfirmAction({
         />
         <AlertDialog.Popup
           initialFocus={cancel}
+          finalFocus={finalFocus}
           className="sheet confirm-sheet z-70 h-fit w-sm p-5"
         >
           <AlertDialog.Title className="flex items-center gap-2.5 text-heading font-bold">

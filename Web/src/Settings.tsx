@@ -1,4 +1,8 @@
 import { useRef, useLayoutEffect, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { Popover } from '@base-ui/react/popover'
+import { Tabs } from '@base-ui/react/tabs'
+import { MoreHorizontalIcon, PowerIcon, LicenseIcon } from '@hugeicons/core-free-icons'
 import type { QueryClient } from '@tanstack/react-query'
 import { catalogKey, catalogTTL, modelGroups, modelQuery } from './runtime/catalog'
 import { Switch } from '@base-ui/react/switch'
@@ -8,8 +12,9 @@ import { ConfirmAction } from './components/ui/confirm-action'
 import { ScrollArea } from './components/ui/scroll-area'
 import { GlassControl } from './GlassControl'
 import { panels } from './state'
-import { LicenseDialog } from './LicenseDialog'
+import { LicenseDialog, useWideSettings } from './LicenseDialog'
 import { VaultLock } from './VaultLock'
+import { ShutdownSwitch } from './ShutdownSwitch'
 import { ModelPicker } from './ModelPicker'
 import { Thinking } from './Thinking'
 import { normalizeReasoning, reasoningError } from './runtime/reasoning'
@@ -156,13 +161,14 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
     return (
       <Dialog.Root open>
         <Dialog.Portal className={dark ? 'dark' : ''}>
-          <Dialog.Backdrop className="sheet-backdrop fixed inset-0 z-40 bg-overlay" />
-          <Dialog.Popup className="sheet h-fit p-5">
-            <Dialog.Title className="text-heading font-bold">
+          <Dialog.Backdrop className="sheet-backdrop settings-backdrop fixed inset-0 z-40 bg-overlay" />
+          <Dialog.Popup className="sheet h-fit w-[min(21.5rem,100vw-1.75rem)] rounded-[20px] px-6 pt-5 pb-7 text-center">
+            <ShutdownSwitch />
+            <Dialog.Title className="mt-3.5 text-xl leading-tight font-bold tracking-[-0.04em] text-balance max-[375px]:text-lg">
               Pangrupa is shutting down
             </Dialog.Title>
-            <Dialog.Description className="mt-2">
-              You can close this tab. Launch Pangrupa to open a new session.
+            <Dialog.Description className="mt-2.5 text-ui leading-normal text-balance text-muted-foreground">
+              You can close this tab. Launch Pangrupa again to start a new session.
             </Dialog.Description>
           </Dialog.Popup>
         </Dialog.Portal>
@@ -186,7 +192,7 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
           inert={!open}
           data-instant={skipMotion}
           finalFocus={false}
-          className={`sheet flex h-fit flex-col overflow-clip ${unlocking ? 'vault-sheet' : ''}`}
+          className={`sheet flex flex-col overflow-clip ${unlocking ? 'vault-sheet h-fit' : 'settings-sheet'}`}
         >
           {unlocking ? (
             <>
@@ -200,26 +206,18 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
               {!data && <Dialog.Title className="sr-only">Unlock settings</Dialog.Title>}
             </>
           ) : (
-            <header className="flex shrink-0 items-center gap-3 border-b border-line px-5 py-4">
-              <Icon icon={Settings01Icon} size={19} />
-              <div className="grow">
-                <Dialog.Title className="text-heading font-bold">Settings</Dialog.Title>
-                <p className="text-xs text-muted-foreground">
-                  Pangrupa v{import.meta.env.PANGRUPA_VERSION}
-                </p>
-              </div>
-              {native && data && (
-                <span className="hidden max-w-80 truncate text-muted-foreground sm:block">
-                  {data.provider === 'acp'
-                    ? data.profiles?.find((p) => p.id === data.acpAgentID)?.name
-                    : `${providers[data.provider as Provider].name} · ${data.model}`}
-                </span>
+            <>
+              <Dialog.Title className="sr-only">Settings</Dialog.Title>
+              {(!data || error) && (
+                <header className="flex items-center gap-2 border-b border-line px-5 py-3">
+                  <Icon icon={Settings01Icon} size={21} />
+                  <span className="mr-auto text-lg font-bold">Settings</span>
+                  <button className="tool" aria-label="Close settings" onClick={close}>
+                    <Icon icon={MultiplicationSignIcon} size={16} />
+                  </button>
+                </header>
               )}
-              <LicenseDialog />
-              <button aria-label="Close settings" onClick={close} className="tool">
-                <Icon icon={MultiplicationSignIcon} size={16} />
-              </button>
-            </header>
+            </>
           )}
           {error ? (
             <p className="m-5" role="alert">
@@ -247,12 +245,7 @@ export function Settings({ open, projectId }: { open: boolean; projectId?: strin
           ) : unlocking ? (
             <div aria-busy="true" inert className="h-98" />
           ) : (
-            <div aria-busy="true" inert>
-              <div className="h-dvh sm:h-auto sm:min-h-155" />
-              <div className="border-t border-line py-3">
-                <div className="h-compact" />
-              </div>
-            </div>
+            <div aria-busy="true" inert className="flex-1" />
           )}
         </Dialog.Popup>
       </Dialog.Portal>
@@ -280,6 +273,19 @@ export function ProviderForm({
   onQuit?: () => void
 }) {
   const vault = runtime.credentials.vault
+  const [tab, setTab] = useState('Provider')
+  const options = useRef<HTMLButtonElement>(null)
+  const quitButton = useRef<HTMLButtonElement>(null)
+  const [confirmQuit, setConfirmQuit] = useState(false)
+  const wide = useWideSettings()
+  const dark = useSelector(panels, (s) => s.dark)
+  const [licenses, setLicenses] = useState(false)
+  const [menu, setMenu] = useState(false)
+  if (wide && menu) setMenu(false)
+  const viewport = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (viewport.current) viewport.current.scrollTop = 0
+  }, [tab])
   const status = vault?.state()
   const locked = status === 'locked'
   const [showPassword, setShowPassword] = useState(false)
@@ -360,6 +366,7 @@ export function ProviderForm({
             ? 'Check the API URL and model names.'
             : reasoningError(config, false)
           if (error) {
+            setTab('Provider')
             selectProvider(provider as Provider)
             throw new Error(`${providers[provider as Provider].name}: ${error}`)
           }
@@ -758,7 +765,7 @@ export function ProviderForm({
       if (remember) return 'The system key store keeps your key on this computer.'
       if (!initial.secureAvailable)
         return 'Secure storage is unavailable. The key clears when the server stops.'
-      return 'The key clears when the server stops.'
+      return 'Session only. Your API key is cleared when the server stops.'
     }
     if (status === 'unavailable')
       return 'Encryption is unavailable. Reloading this tab clears all keys.'
@@ -771,455 +778,575 @@ export function ProviderForm({
     }
     if (status === 'unlocked')
       return 'Saving removes the encrypted copy for all providers. Keys stay in this tab only.'
-    return 'Save applies to all providers. Reloading or closing this tab clears all keys.'
+    return 'Tab only. Reloading or closing this tab clears all API keys.'
   }
+  const actions = (
+    <>
+      <button
+        type="button"
+        ref={wide ? options : undefined}
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 font-semibold hover:bg-selection"
+        onClick={() => {
+          setMenu(false)
+          setLicenses(true)
+        }}
+      >
+        <Icon icon={LicenseIcon} size={16} />
+        Licenses
+      </button>
+      {runtime.quit && (
+        <button
+          type="button"
+          ref={quitButton}
+          aria-haspopup="dialog"
+          disabled={busy}
+          className={wide ? 'tool hover:text-danger' : 'text-danger'}
+          aria-label="Quit Pangrupa"
+          title="Quit Pangrupa"
+          onClick={() => {
+            setMenu(false)
+            setConfirmQuit(true)
+          }}
+        >
+          <Icon icon={PowerIcon} size={16} />
+          {!wide && 'Quit Pangrupa'}
+        </button>
+      )}
+    </>
+  )
   return (
     <form
-      className="flex min-h-0 flex-col"
+      className="flex min-h-0 flex-1 flex-col"
       autoComplete="off"
+      noValidate
       onSubmit={(e) => {
         e.preventDefault()
         if (busy) return
+        // Reveal the first invalid field before the browser tries to focus it.
+        const invalid = e.currentTarget.querySelector<HTMLInputElement>('input:invalid')
+        if (invalid) {
+          const panel = invalid.closest<HTMLElement>('[data-section]')?.dataset.section
+          if (panel && panel !== tab) flushSync(() => setTab(panel))
+          invalid.reportValidity()
+          return
+        }
         void run(async () => {
           await form.handleSubmit()
           if (!form.state.isValid) throw new Error('Check the API URL and model names.')
         })
       }}
     >
-      <ScrollArea
-        className="flex min-h-0 flex-col"
-        viewportClassName="min-h-0"
-        insetRail
-        aria-label="Settings content"
-        role="region"
+      <header
+        data-dialog-open={licenses || confirmQuit || undefined}
+        className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-3 sm:px-5"
       >
-        <fieldset disabled={busy} className="grid gap-5 px-5 py-3 sm:grid-cols-2 sm:min-h-155">
-          <div className="flex min-w-0 flex-col gap-2">
-            <h2 className="label">Provider</h2>
-            {vault && (
-              <p className="text-ui text-muted-foreground">
-                Web sends chat, scripts, text references and images directly to your API. Use the
-                Pangrupa app for agents or providers that block browsers.
-              </p>
-            )}
-            <div className="flex rounded-lg bg-track p-1">
-              {(Object.keys(providers) as Provider[]).map((p) => (
-                <button
-                  key={p}
-                  aria-pressed={value.provider === p}
-                  aria-description={vault && keyAvailable(p) ? 'API key set' : undefined}
-                  type="button"
-                  className="relative min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-accent aria-pressed:text-on-accent"
-                  onClick={() => selectProvider(p)}
-                >
-                  {providers[p].name}
-                  {vault && keyAvailable(p) && (
-                    <span
-                      aria-hidden
-                      className="absolute top-1 right-1 size-1 sm:top-1.5 sm:right-1.5 sm:size-1.5 rounded-full bg-current opacity-70"
-                    />
-                  )}
-                </button>
-              ))}
-              {native && profiles.length > 0 && (
-                <button
-                  type="button"
-                  aria-pressed={acp}
-                  className="min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-accent aria-pressed:text-on-accent"
-                  onClick={() => selectProvider('acp')}
-                >
-                  ACP
-                </button>
-              )}
-            </div>
-            {native && acp ? (
-              <div className="tile grid gap-3">
-                <Select
-                  label="Agent profile"
-                  items={profiles.map((profile) => ({ value: profile.id, label: profile.name }))}
-                  value={profile?.id ?? null}
-                  placeholder="Choose a configured profile"
-                  disabled={busy || !profiles.length}
-                  required
-                  onChange={(id) => {
-                    discardModels()
-                    setAgent(id)
-                    updateReasoning(defaultReasoning)
-                    setAgentModel(profiles.find((p) => p.id === id)?.model ?? '')
-                  }}
-                />
-                {profile?.agy && (
-                  <div className="grid min-w-0 gap-1.5">
-                    <div className="flex justify-between font-semibold">
-                      <span>Agent model</span>
-                      {fetchButton}
-                    </div>
-                    {models.length ? (
-                      <ModelPicker
-                        models={models}
-                        value={agentModel}
-                        onChange={(id) => updateReasoning({ ...defaultReasoning, acpModelID: id })}
-                        label="Agent model"
-                        standalone
-                      />
-                    ) : (
-                      <span className="wrap-anywhere">{agentModel || 'Agent default'}</span>
-                    )}
-                    {agentModel && (
-                      <button
-                        className="text-action justify-self-start font-semibold"
-                        type="button"
-                        onClick={() => updateReasoning({ ...defaultReasoning, acpModelID: '' })}
-                      >
-                        Use agent default
-                      </button>
-                    )}
-                  </div>
-                )}
-                <p className="text-muted-foreground">
-                  Only agents configured on this computer are available. Tool permissions are denied
-                  by default.
-                </p>
-              </div>
-            ) : (
-              <>
-                <div className="tile grid gap-2">
-                  <form.Field name="baseURL">
-                    {(f) => (
-                      <label className="font-semibold">
-                        <Icon icon={Globe02Icon} size={15} className="mr-2 inline" />
-                        Endpoint URL
-                        <input
-                          type="url"
-                          required
-                          aria-invalid={invalidEndpoint || undefined}
-                          aria-describedby="endpoint-hint"
-                          className="field mt-1.5"
-                          value={f.state.value}
-                          onChange={(e) => {
-                            clear()
-                            f.handleChange(e.target.value)
-                          }}
-                        />
-                      </label>
-                    )}
-                  </form.Field>
-                  <p
-                    id="endpoint-hint"
-                    role={invalidEndpoint ? 'alert' : undefined}
-                    className={`-mt-1 text-ui ${invalidEndpoint ? 'text-danger' : 'text-muted-foreground'}`}
-                  >
-                    {invalidEndpoint
-                      ? 'Enter an HTTPS or loopback URL without credentials, a query or a fragment.'
-                      : 'Use HTTPS or a loopback URL with API version.'}
-                  </p>
-                  <div className="flex items-center justify-between gap-2 font-semibold">
-                    <label htmlFor="settings-api-key">
-                      <Icon icon={Shield01Icon} size={15} className="mr-2 inline" />
-                      API key
-                    </label>
-                    {hasKey && !changed && (
-                      <button
-                        type="button"
-                        className="text-action font-semibold text-ink"
-                        onClick={() => {
-                          clear()
-                          setRemove(!remove)
-                        }}
-                      >
-                        {remove ? 'Undo' : 'Remove key'}
-                      </button>
-                    )}
-                  </div>
-                  <input
-                    key={value.provider}
-                    id="settings-api-key"
-                    ref={apiKey}
-                    type="password"
-                    autoComplete={localKeys ? 'off' : 'new-password'}
-                    placeholder={retained ? '••••••••••••' : 'Enter API key'}
-                    aria-describedby={hasKey && !typedKey ? 'key-status' : undefined}
-                    className="field"
-                    onInput={(event) => {
-                      setTypedKey(!!event.currentTarget.value.trim())
-                      setRemove(false)
-                      discardModels()
-                    }}
-                  />
-                  {hasKey && !typedKey && (
-                    <span
-                      id="key-status"
-                      className={retained ? 'sr-only' : '-mt-1 text-ui text-muted-foreground'}
-                    >
-                      {retained ? 'Saved key' : 'Existing key will be removed on save.'}
-                    </span>
-                  )}
-                  <div className="flex items-center justify-between gap-2 font-semibold">
-                    <span>
-                      <Icon icon={Chat01Icon} size={15} className="mr-2 inline" />
-                      Model
-                    </span>
-                    {fetchButton}
-                  </div>
-                  {modelInput('model')}
-                </div>
-                <div className="tile grid gap-3">
-                  <label className="flex items-center justify-between font-semibold">
-                    <span>
-                      <Icon icon={EyeIcon} size={15} className="mr-2 inline" />
-                      Separate vision model
-                    </span>
-                    <Switch.Root
-                      aria-label="Separate vision model"
-                      className="switch"
-                      checked={vision}
-                      disabled={busy}
-                      onCheckedChange={(checked) => {
-                        setVision(checked)
-                        setMessage('')
-                        if (!checked) changeModel('visionModel', '')
-                      }}
-                    >
-                      <Switch.Thumb className="switch-thumb" />
-                    </Switch.Root>
-                  </label>
-                  {vision ? (
-                    modelInput('visionModel')
-                  ) : (
-                    <p className="-mt-1 text-ui text-muted-foreground">
-                      Images use the text model.
-                    </p>
-                  )}
-                </div>
-              </>
-            )}
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                disabled={testDisabled}
-                className="action px-2"
-                onClick={() => test()}
-              >
-                Test connection
-              </button>
-              <button
-                type="button"
-                disabled={testDisabled}
-                className="action px-2"
-                onClick={() => test({ kind: 'metadata' })}
-              >
-                {native && acp ? 'Check agent' : 'Check metadata'}
-              </button>
-              {!acp && (
-                <button
-                  type="button"
-                  disabled={testDisabled}
-                  className="action px-2"
-                  onClick={() => test({ kind: 'probe', consent: true })}
-                >
-                  Test with image
-                </button>
-              )}
-            </div>
-            <p className="text-muted-foreground">
-              {native && acp
-                ? 'Check the agent’s image support without sending a prompt.'
-                : 'Connection lists models. Metadata checks image support without sending an image.'}
-            </p>
-            {notice}
-          </div>
-          <div className="flex min-w-0 flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="label">Storage</h2>
-              {vault && (
-                <ConfirmAction
-                  label="Remove all keys"
-                  icon={Key01Icon}
-                  destructive
-                  disabled={
-                    busy ||
-                    !(
-                      initial.hasKey ||
-                      initial.httpProviders?.length ||
-                      typedKey ||
-                      [...drafts.values()].some((draft) => draft.typed) ||
-                      status === 'unlocked'
-                    )
-                  }
-                  onConfirm={removeKeys}
-                >
-                  {status === 'unavailable'
-                    ? 'This clears all API keys and unsaved settings in this tab. Browser storage is unavailable, so any encrypted copy will remain. Your projects won’t change.'
-                    : 'This clears all API keys and unsaved settings in this tab and deletes the encrypted provider settings from this browser. Your projects won’t change.'}
-                </ConfirmAction>
-              )}
-            </div>
-            <div className="tile grid gap-3">
-              <label className="flex items-center justify-between gap-2 font-semibold">
-                <span>
-                  <Icon icon={SquareLock02Icon} size={15} className="mr-2 inline" aria-hidden />
-                  {storageTitle}
-                </span>
-                {canRemember && (
-                  <Switch.Root
-                    aria-label={storageTitle}
-                    aria-describedby="storage-hint"
-                    className="switch shrink-0"
-                    checked={localKeys ? remember : encrypt}
-                    disabled={busy}
-                    onCheckedChange={localKeys ? setRemember : setEncrypt}
-                  >
-                    <Switch.Thumb className="switch-thumb" />
-                  </Switch.Root>
-                )}
-              </label>
-              <p id="storage-hint" className="-mt-1 text-ui text-muted-foreground">
-                {storageHint()}
-              </p>
-              {encrypt && status !== 'unlocked' && (
-                <label className="font-semibold">
-                  Encryption password
-                  <input
-                    ref={password}
-                    className="field mt-1.5"
-                    type="password"
-                    autoComplete="new-password"
-                    minLength={12}
-                    required
-                    placeholder="At least 12 characters"
-                  />
-                </label>
-              )}
-            </div>
-            {initial.migrationPending && (
-              <div className="space-y-2">
-                <strong>Older API key found</strong>
-                <p className="text-muted-foreground">
-                  {initial.secureAvailable
-                    ? 'Move the key to system storage and remove it from settings.json after verification. This replaces session settings.'
-                    : 'Secure storage is unavailable. The original file will not be changed.'}{' '}
-                  Until then, saves last only for this session.
-                </p>
-                {initial.secureAvailable && (
-                  <button
-                    className="action"
-                    type="button"
-                    onClick={() => {
-                      if (
-                        confirm(
-                          'Move the older key into secure storage and remove it from settings.json?',
-                        )
-                      )
-                        void run(async () => {
-                          clear()
-                          await runtime.settings.migrate!()
-                          refresh()
-                        })
-                    }}
-                  >
-                    Move key securely
-                  </button>
-                )}
-              </div>
-            )}
-            <Thinking
-              config={native && acp ? { ...value, acpModelID: agentModel } : value}
-              onChange={updateReasoning}
-              disabled={busy}
-              usesVariants={!!profile?.agy && acp}
-              models={models}
-            />
-            <h2 className="label">Limits</h2>
-            <div className="tile grid grid-cols-2 gap-3">
-              {limitRows
-                .filter(([key]) => !vault || key !== 'maxSTLMB')
-                .map(([key, label, min, max]) => (
-                  <label key={key} className="font-semibold">
-                    {label}
-                    <input
-                      type="number"
-                      className="field mt-1 [appearance:textfield] tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                      min={min}
-                      max={max}
-                      required
-                      step={key === 'maxTokens' || key === 'repairMaxRounds' ? 1 : 'any'}
-                      value={Number.isFinite(value.limits[key]) ? value.limits[key] : ''}
-                      onChange={(event) =>
-                        form.setFieldValue('limits', {
-                          ...value.limits,
-                          [key]: event.target.valueAsNumber,
-                        })
-                      }
-                    />
-                  </label>
-                ))}
-              {runtime.cad && (
-                <Select
-                  label="3D renderer"
-                  disabled={busy}
-                  items={[
-                    { value: 'auto', label: 'Auto · prefer GPU' },
-                    { value: 'cpu', label: 'CPU · MeshRaster' },
-                  ]}
-                  value={value.useGPU ? 'auto' : 'cpu'}
-                  onChange={(next) => form.setFieldValue('useGPU', next === 'auto')}
-                />
-              )}
-              <p className="col-span-full text-muted-foreground">
-                {localKeys
-                  ? `Effective STL limit: ${Math.min(value.limits.maxSTLMB || 20, 20)} MiB (Local cap: 20 MiB).`
-                  : 'Use the Pangrupa app for STL attachments.'}
-              </p>
-            </div>
-            <GlassControl />
-            {initial.dataPath && initial.configPath && (
-              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 wrap-anywhere text-muted-foreground">
-                <dt className="font-semibold">Data</dt>
-                <dd>{initial.dataPath}</dd>
-                <dt className="font-semibold">Config</dt>
-                <dd>{initial.configPath}</dd>
-              </dl>
-            )}
-          </div>
-        </fieldset>
-      </ScrollArea>
-      <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-3 font-semibold sm:px-5 *:min-h-compact *:text-ui">
+        <Icon icon={Settings01Icon} size={21} />
+        <h1 className="text-lg font-bold tracking-tight">Settings</h1>
+        <span className="mr-auto text-xs text-muted-foreground">
+          Pangrupa v{import.meta.env.PANGRUPA_VERSION}
+        </span>
+        <LicenseDialog open={licenses} onOpenChange={setLicenses} finalFocus={options} />
         {runtime.quit && (
-          <button
-            type="button"
-            className="text-action text-danger"
-            onClick={() => {
-              if (
-                confirm(
-                  'Quit Pangrupa? This stops the server for all tabs, cancels active jobs and discards unsaved settings.',
-                )
-              )
-                void run(async () => {
-                  await runtime.quit!()
-                  onQuit?.()
-                })
+          <ConfirmAction
+            open={confirmQuit}
+            onOpenChange={setConfirmQuit}
+            finalFocus={wide ? quitButton : options}
+            label="Quit Pangrupa"
+            confirm="Quit"
+            icon={PowerIcon}
+            destructive
+            onConfirm={() => {
+              void run(async () => {
+                await runtime.quit!()
+                onQuit?.()
+              })
             }}
           >
-            Quit
-          </button>
+            This stops the server for all tabs, cancels active jobs and discards unsaved settings.
+          </ConfirmAction>
         )}
+        {wide ? (
+          actions
+        ) : (
+          <Popover.Root open={menu} onOpenChange={setMenu}>
+            <Popover.Trigger ref={options} className="tool" aria-label="More options">
+              <Icon icon={MoreHorizontalIcon} size={19} />
+            </Popover.Trigger>
+            <Popover.Portal className={dark ? 'dark' : ''}>
+              <Popover.Positioner align="end" sideOffset={5} className="z-60">
+                <Popover.Popup
+                  finalFocus={!licenses && !confirmQuit}
+                  className="glass-popup glass-menu text-ui text-popover-foreground grid min-w-40 rounded-xl p-1.5 font-semibold *:flex *:h-8 *:items-center *:gap-2 *:rounded-lg *:px-2 *:hover:bg-selection"
+                >
+                  {actions}
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+        )}
+        <button type="button" className="tool" aria-label="Close settings" onClick={close}>
+          <Icon icon={MultiplicationSignIcon} size={16} />
+        </button>
+      </header>
+      <Tabs.Root value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
+        <Tabs.List
+          aria-label="Settings sections"
+          className="mx-3 mt-3 flex shrink-0 gap-1 rounded-xl bg-track p-1 sm:mx-5 sm:mt-4"
+        >
+          {['Provider', 'Processing', 'Appearance'].map((name) => (
+            <Tabs.Tab
+              key={name}
+              value={name}
+              className="min-h-8 flex-1 rounded-lg text-xs font-semibold text-muted-foreground hover:bg-selection aria-selected:bg-sidebar aria-selected:text-foreground aria-selected:shadow-sm sm:text-ui"
+            >
+              {name}
+            </Tabs.Tab>
+          ))}
+        </Tabs.List>
+        <ScrollArea
+          ref={viewport}
+          className="flex min-h-0 flex-1 flex-col"
+          viewportClassName="min-h-0"
+          insetRail
+          aria-label="Settings content"
+          role="region"
+        >
+          <fieldset disabled={busy} className="px-3 py-3 sm:px-5 sm:py-4">
+            <Tabs.Panel keepMounted value="Provider" data-section="Provider">
+              <div className="flex min-w-0 flex-col gap-2">
+                <div className="flex rounded-lg bg-track p-1">
+                  {(Object.keys(providers) as Provider[]).map((p) => (
+                    <button
+                      key={p}
+                      aria-pressed={value.provider === p}
+                      aria-description={vault && keyAvailable(p) ? 'API key set' : undefined}
+                      type="button"
+                      className="relative min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-accent aria-pressed:text-on-accent"
+                      onClick={() => selectProvider(p)}
+                    >
+                      {providers[p].name}
+                      {vault && keyAvailable(p) && (
+                        <span
+                          aria-hidden
+                          className="absolute top-1 right-1 size-1 sm:top-1.5 sm:right-1.5 sm:size-1.5 rounded-full bg-current opacity-70"
+                        />
+                      )}
+                    </button>
+                  ))}
+                  {native && profiles.length > 0 && (
+                    <button
+                      type="button"
+                      aria-pressed={acp}
+                      className="min-h-compact flex-1 rounded-md text-ui font-bold aria-pressed:bg-accent aria-pressed:text-on-accent"
+                      onClick={() => selectProvider('acp')}
+                    >
+                      ACP
+                    </button>
+                  )}
+                </div>
+                {native && acp ? (
+                  <div className="tile grid gap-3">
+                    <Select
+                      label="Agent profile"
+                      items={profiles.map((profile) => ({
+                        value: profile.id,
+                        label: profile.name,
+                      }))}
+                      value={profile?.id ?? null}
+                      placeholder="Choose a configured profile"
+                      disabled={busy || !profiles.length}
+                      required
+                      onChange={(id) => {
+                        discardModels()
+                        setAgent(id)
+                        updateReasoning(defaultReasoning)
+                        setAgentModel(profiles.find((p) => p.id === id)?.model ?? '')
+                      }}
+                    />
+                    {profile?.agy && (
+                      <div className="grid min-w-0 gap-1.5">
+                        <div className="flex justify-between font-semibold">
+                          <span>Agent model</span>
+                          {fetchButton}
+                        </div>
+                        {models.length ? (
+                          <ModelPicker
+                            models={models}
+                            value={agentModel}
+                            onChange={(id) =>
+                              updateReasoning({ ...defaultReasoning, acpModelID: id })
+                            }
+                            label="Agent model"
+                            standalone
+                          />
+                        ) : (
+                          <span className="wrap-anywhere">{agentModel || 'Agent default'}</span>
+                        )}
+                        {agentModel && (
+                          <button
+                            className="text-action justify-self-start font-semibold"
+                            type="button"
+                            onClick={() => updateReasoning({ ...defaultReasoning, acpModelID: '' })}
+                          >
+                            Use agent default
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <p className="text-muted-foreground">
+                      Only agents configured on this computer are available. Tool permissions are
+                      denied by default.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid gap-1.5">
+                      <div className="flex items-center justify-between gap-2 font-semibold">
+                        <label htmlFor="settings-api-key">
+                          <Icon icon={Shield01Icon} size={15} className="mr-2 inline" />
+                          API key
+                        </label>
+                        {hasKey && !changed && (
+                          <button
+                            type="button"
+                            className="text-action font-semibold text-ink"
+                            onClick={() => {
+                              clear()
+                              setRemove(!remove)
+                            }}
+                          >
+                            {remove ? 'Undo' : 'Remove key'}
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        key={value.provider}
+                        id="settings-api-key"
+                        ref={apiKey}
+                        type="password"
+                        autoComplete={localKeys ? 'off' : 'new-password'}
+                        placeholder={retained ? '••••••••••••' : 'Enter API key'}
+                        aria-describedby={
+                          hasKey && !typedKey ? 'key-status storage-hint' : 'storage-hint'
+                        }
+                        className="field"
+                        onInput={(event) => {
+                          setTypedKey(!!event.currentTarget.value.trim())
+                          setRemove(false)
+                          discardModels()
+                        }}
+                      />
+                      {hasKey && !typedKey && (
+                        <span
+                          id="key-status"
+                          className={retained ? 'sr-only' : '-mt-1 text-ui text-muted-foreground'}
+                        >
+                          {retained ? 'Saved key' : 'Existing key will be removed on save.'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="tile grid gap-2">
+                      <form.Field name="baseURL">
+                        {(f) => (
+                          <label className="font-semibold">
+                            <Icon icon={Globe02Icon} size={15} className="mr-2 inline" />
+                            Endpoint URL
+                            <input
+                              type="url"
+                              required
+                              aria-invalid={invalidEndpoint || undefined}
+                              aria-describedby="endpoint-hint"
+                              className="field mt-1.5"
+                              value={f.state.value}
+                              onChange={(e) => {
+                                clear()
+                                f.handleChange(e.target.value)
+                              }}
+                            />
+                          </label>
+                        )}
+                      </form.Field>
+                      <p
+                        id="endpoint-hint"
+                        role={invalidEndpoint ? 'alert' : undefined}
+                        className={`-mt-1 text-ui ${invalidEndpoint ? 'text-danger' : 'text-muted-foreground'}`}
+                      >
+                        {invalidEndpoint
+                          ? 'Enter an HTTPS or loopback URL without credentials, a query or a fragment.'
+                          : 'Use HTTPS or a loopback URL with API version.'}
+                      </p>
+                      <div className="flex items-center justify-between gap-2 font-semibold">
+                        <span>
+                          <Icon icon={Chat01Icon} size={15} className="mr-2 inline" />
+                          Model
+                        </span>
+                        {fetchButton}
+                      </div>
+                      {modelInput('model')}
+                    </div>
+                    <div className="tile grid gap-3">
+                      <label className="flex items-center justify-between font-semibold">
+                        <span>
+                          <Icon icon={EyeIcon} size={15} className="mr-2 inline" />
+                          Separate vision model
+                        </span>
+                        <Switch.Root
+                          aria-label="Separate vision model"
+                          className="switch"
+                          checked={vision}
+                          disabled={busy}
+                          onCheckedChange={(checked) => {
+                            setVision(checked)
+                            setMessage('')
+                            if (!checked) changeModel('visionModel', '')
+                          }}
+                        >
+                          <Switch.Thumb className="switch-thumb" />
+                        </Switch.Root>
+                      </label>
+                      {vision ? (
+                        modelInput('visionModel')
+                      ) : (
+                        <p className="-mt-1 text-ui text-muted-foreground">
+                          Images use the text model.
+                        </p>
+                      )}
+                    </div>
+                  </>
+                )}
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={testDisabled}
+                    className="action px-2"
+                    onClick={() => test()}
+                  >
+                    Test connection
+                  </button>
+                  <button
+                    type="button"
+                    disabled={testDisabled}
+                    className="action px-2"
+                    onClick={() => test({ kind: 'metadata' })}
+                  >
+                    {native && acp ? 'Check agent' : 'Check metadata'}
+                  </button>
+                  {!acp && (
+                    <button
+                      type="button"
+                      disabled={testDisabled}
+                      className="action px-2"
+                      onClick={() => test({ kind: 'probe', consent: true })}
+                    >
+                      Test with image
+                    </button>
+                  )}
+                </div>
+                <p className="text-muted-foreground">
+                  {native && acp
+                    ? 'Check the agent’s image support without sending a prompt.'
+                    : 'Connection lists models. Metadata checks image support without sending an image.'}
+                </p>
+                {vault && (
+                  <p className="text-ui text-muted-foreground">
+                    Web sends chat, scripts, text references and images directly to your API. Use
+                    the Pangrupa app for agents or providers that block browsers.
+                  </p>
+                )}
+                {vault && (
+                  <ConfirmAction
+                    className="self-start"
+                    label="Remove all keys"
+                    icon={Key01Icon}
+                    destructive
+                    disabled={
+                      busy ||
+                      !(
+                        initial.hasKey ||
+                        initial.httpProviders?.length ||
+                        typedKey ||
+                        [...drafts.values()].some((draft) => draft.typed) ||
+                        status === 'unlocked'
+                      )
+                    }
+                    onConfirm={removeKeys}
+                  >
+                    {status === 'unavailable'
+                      ? 'This clears all API keys and unsaved settings in this tab. Browser storage is unavailable, so any encrypted copy will remain. Your projects won’t change.'
+                      : 'This clears all API keys and unsaved settings in this tab and deletes the encrypted provider settings from this browser. Your projects won’t change.'}
+                  </ConfirmAction>
+                )}
+                {initial.migrationPending && (
+                  <div className="space-y-2">
+                    <strong>Older API key found</strong>
+                    <p className="text-muted-foreground">
+                      {initial.secureAvailable
+                        ? 'Move the key to system storage and remove it from settings.json after verification. This replaces session settings.'
+                        : 'Secure storage is unavailable. The original file will not be changed.'}{' '}
+                      Until then, saves last only for this session.
+                    </p>
+                    {initial.secureAvailable && (
+                      <button
+                        className="action"
+                        type="button"
+                        onClick={() => {
+                          if (
+                            confirm(
+                              'Move the older key into secure storage and remove it from settings.json?',
+                            )
+                          )
+                            void run(async () => {
+                              clear()
+                              await runtime.settings.migrate!()
+                              refresh()
+                            })
+                        }}
+                      >
+                        Move key securely
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </Tabs.Panel>
+            <Tabs.Panel keepMounted value="Processing" data-section="Processing">
+              <div className="grid gap-3">
+                <Thinking
+                  config={native && acp ? { ...value, acpModelID: agentModel } : value}
+                  onChange={updateReasoning}
+                  disabled={busy}
+                  usesVariants={!!profile?.agy && acp}
+                  models={models}
+                />
+                <h2 className="label">Limits</h2>
+                <div className="tile grid grid-cols-2 gap-3">
+                  {limitRows
+                    .filter(([key]) => !vault || key !== 'maxSTLMB')
+                    .map(([key, label, min, max]) => (
+                      <label key={key} className="font-semibold">
+                        {label}
+                        <input
+                          type="number"
+                          className="field mt-1 [appearance:textfield] tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                          min={min}
+                          max={max}
+                          required
+                          step={key === 'maxTokens' || key === 'repairMaxRounds' ? 1 : 'any'}
+                          value={Number.isFinite(value.limits[key]) ? value.limits[key] : ''}
+                          onChange={(event) =>
+                            form.setFieldValue('limits', {
+                              ...value.limits,
+                              [key]: event.target.valueAsNumber,
+                            })
+                          }
+                        />
+                      </label>
+                    ))}
+                  {runtime.cad && (
+                    <Select
+                      label="3D renderer"
+                      disabled={busy}
+                      items={[
+                        { value: 'auto', label: 'Auto · prefer GPU' },
+                        { value: 'cpu', label: 'CPU · MeshRaster' },
+                      ]}
+                      value={value.useGPU ? 'auto' : 'cpu'}
+                      onChange={(next) => form.setFieldValue('useGPU', next === 'auto')}
+                    />
+                  )}
+                  <p className="col-span-full text-muted-foreground">
+                    {localKeys
+                      ? `Effective STL limit: ${Math.min(value.limits.maxSTLMB || 20, 20)} MiB (Local cap: 20 MiB).`
+                      : 'Use the Pangrupa app for STL attachments.'}
+                  </p>
+                </div>
+                {initial.dataPath && initial.configPath && (
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 wrap-anywhere text-muted-foreground">
+                    <dt className="font-semibold">Data</dt>
+                    <dd>{initial.dataPath}</dd>
+                    <dt className="font-semibold">Config</dt>
+                    <dd>{initial.configPath}</dd>
+                  </dl>
+                )}
+              </div>
+            </Tabs.Panel>
+            <Tabs.Panel keepMounted value="Appearance">
+              <GlassControl />
+            </Tabs.Panel>
+          </fieldset>
+        </ScrollArea>
+      </Tabs.Root>
+      {notice && <div className="max-h-16 overflow-auto px-5 pb-2 wrap-anywhere">{notice}</div>}
+      <ScrollArea
+        className="flex max-h-[38dvh] shrink-0 flex-col border-t border-line"
+        viewportClassName="min-h-0"
+        insetRail
+      >
+        <div className="grid gap-2 px-3 py-3 sm:px-5">
+          <label className="flex items-center justify-between gap-2 font-semibold">
+            <span>
+              <Icon
+                icon={SquareLock02Icon}
+                size={15}
+                className={`mr-2 inline ${acp || environment || (localKeys ? remember : encrypt) ? 'text-ink' : 'text-amber-700 dark:text-amber-300'}`}
+                aria-hidden
+              />
+              {storageTitle}
+            </span>
+            {canRemember && (
+              <Switch.Root
+                aria-label={storageTitle}
+                aria-describedby="storage-hint"
+                className="switch shrink-0"
+                checked={localKeys ? remember : encrypt}
+                disabled={busy}
+                onCheckedChange={localKeys ? setRemember : setEncrypt}
+              >
+                <Switch.Thumb className="switch-thumb" />
+              </Switch.Root>
+            )}
+          </label>
+          <p id="storage-hint" aria-live="polite" className="pl-[23px] text-xs leading-relaxed">
+            {storageHint()}
+          </p>
+          {encrypt && status !== 'unlocked' && (
+            <label className="font-semibold">
+              Encryption password
+              <input
+                ref={password}
+                className="field mt-1.5"
+                type="password"
+                autoComplete="new-password"
+                minLength={12}
+                required
+                placeholder="At least 12 characters"
+              />
+            </label>
+          )}
+        </div>
+      </ScrollArea>
+      <footer className="flex shrink-0 flex-wrap items-center justify-end gap-1 border-t border-line px-2 py-3 font-semibold sm:gap-2 sm:px-5 *:min-h-8 *:text-xs sm:*:text-ui">
         <ConfirmAction
           label="Reset to defaults"
           confirm="Reset"
           icon={RefreshCcwIcon}
-          className="mr-auto"
+          className="mr-auto text-muted-foreground"
           disabled={busy}
           onConfirm={reset}
         >
           This replaces your unsaved changes with the default settings. Saved settings and keys
           won’t change until you choose Save.
         </ConfirmAction>
-        <button type="button" className="min-w-16 rounded-lg hover:bg-selection" onClick={close}>
+        <button
+          type="button"
+          className="min-w-14 sm:min-w-20 rounded-lg hover:bg-selection"
+          onClick={close}
+        >
           Cancel
         </button>
         <button
           disabled={busy || (native && acp && !profiles.some((p) => p.id === agent))}
-          className="primary min-w-16"
+          className="primary min-w-14 sm:min-w-20"
         >
           Save
         </button>

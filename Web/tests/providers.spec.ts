@@ -196,13 +196,14 @@ local(
     await expect(model).toHaveValue('gpt-4.1')
     expect(await sheet.evaluate((node: HTMLElement) => node.offsetHeight)).toBe(height)
     await model.fill('current-model')
-    await expect(sheet.getByRole('combobox', { name: 'Thinking' })).toBeVisible()
-    await expect(sheet.getByRole('combobox', { name: 'Effort' })).toBeVisible()
     release.resolve()
     await late.promise
     await expect(model).toBeFocused()
     await expect(model).toHaveValue('current-model')
     await expect(sheet.getByRole('alert')).toHaveCount(0)
+    await sheet.getByRole('tab', { name: 'Processing' }).click()
+    await expect(sheet.getByRole('combobox', { name: 'Thinking' })).toBeVisible()
+    await expect(sheet.getByRole('combobox', { name: 'Effort' })).toBeVisible()
   },
 )
 

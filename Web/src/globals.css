@@ -1021,6 +1021,7 @@
     }
   }
   /* Preserve form state and scroll position but hide passwords behind nested dialogs. */
+  .settings-sheet:has(header[data-dialog-open]),
   .sheet:has(:is(.confirm-trigger, .license-trigger)[data-popup-open]) {
     visibility: hidden;
   }
@@ -1033,6 +1034,26 @@
   .sheet.confirm-sheet {
     --tint: var(--sidebar);
     --filter: none;
+  }
+  .sheet.settings-sheet {
+    width: min(33rem, 100vw - 1.5rem);
+    height: 48.75rem;
+    border-radius: 1.25rem;
+    & [role='tabpanel'] p {
+      font-size: 0.75rem;
+      line-height: 1.5;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      & [role='tabpanel']:not([hidden]) {
+        animation: settings-arrive 170ms ease-out;
+      }
+    }
+  }
+  @keyframes settings-arrive {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
   }
   .sheet.vault-sheet {
     width: min(22.75rem, 100vw - 1.75rem);
