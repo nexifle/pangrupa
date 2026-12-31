@@ -71,6 +71,9 @@
   --glass-travel: 210ms;
   --glass-exit: 140ms;
   --glass-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --pane-enter: 280ms;
+  --pane-exit: 240ms;
+  --pane-ease: cubic-bezier(0.32, 0.72, 0, 1);
   --glass-strength: 0.33;
   --glass-pill: rgb(255 253 252 / calc(0.24 + var(--glass-strength) * 0.58));
   --glass-pane: rgb(248 245 243 / calc(0.46 + var(--glass-strength) * 0.44));
@@ -398,9 +401,29 @@
     .inspector[inert] {
       width: var(--inspector-width, var(--spacing-inspector));
     }
+    .pane-edge {
+      pointer-events: none;
+      width: 1px;
+      right: 0;
+      & > span {
+        flex-shrink: 0;
+      }
+    }
+    .inspector .pane-edge {
+      left: 0;
+    }
+    /* Keep the toggle reachable while the Inspector slides underneath it. */
+    .workspace:has(.inspector[inert]) .model-header {
+      z-index: 11 !important;
+    }
+    .inspector[inert] > header {
+      visibility: hidden;
+      transform: translateX(calc(-1 * var(--inspector-width, var(--spacing-inspector))));
+      clip-path: inset(-1rem -1rem -1rem calc(100% - 2.5rem) round 1.25rem);
+    }
   }
   .pane {
-    --offset: -12px;
+    --offset: -100%;
     @apply relative z-10 text-ui;
     --tint: var(--glass-pane);
     background-image: linear-gradient(
@@ -421,7 +444,7 @@
     pointer-events: none;
   }
   .inspector {
-    --offset: 12px;
+    --offset: 100%;
     box-shadow: inset 1px 0 0 var(--glass-rim-hi);
   }
   .inspector[inert] {
@@ -681,7 +704,7 @@
           transition-duration: 100ms;
         }
       }
-      & :is(.sheet, .sheet-backdrop, .pane):not([data-instant]) {
+      & :is(.sheet, .sheet-backdrop):not([data-instant]) {
         transition:
           opacity var(--glass-travel) var(--glass-ease),
           transform var(--glass-travel) var(--glass-ease);
@@ -696,9 +719,37 @@
         }
       }
       & .pane:not([data-instant]) {
+        transition: transform var(--pane-enter) var(--pane-ease);
+        &[inert] {
+          opacity: 1;
+          transition-duration: var(--pane-exit);
+        }
+        @starting-style {
+          transform: translateX(var(--offset));
+        }
+        @media (width >= 51.25rem) {
+          &.inspector > header {
+            transition:
+              transform var(--pane-enter) var(--pane-ease),
+              clip-path var(--pane-enter) var(--pane-ease);
+            clip-path: inset(-1rem round 1.25rem);
+            @starting-style {
+              transform: translateX(calc(-1 * var(--inspector-width, var(--spacing-inspector))));
+              clip-path: inset(-1rem -1rem -1rem calc(100% - 2.5rem) round 1.25rem);
+            }
+          }
+          &.inspector[inert] > header {
+            clip-path: inset(-1rem -1rem -1rem calc(100% - 2.5rem) round 1.25rem);
+            transition-duration: var(--pane-exit);
+          }
+        }
+      }
+      & .model-header #show-inspector {
+        transition:
+          opacity var(--glass-exit) var(--glass-ease),
+          scale var(--glass-exit) var(--glass-ease);
         @starting-style {
           opacity: 0;
-          transform: translateX(var(--offset));
         }
       }
       & .switch-thumb {
@@ -993,9 +1044,9 @@
     }
     @media (prefers-reduced-motion: no-preference) {
       :root[data-input='pointer'] .drawer-backdrop {
-        transition: opacity var(--glass-travel) var(--glass-ease);
+        transition: opacity var(--pane-enter) var(--pane-ease);
         &:not([data-open]) {
-          transition-duration: var(--glass-exit);
+          transition-duration: var(--pane-exit);
         }
       }
     }

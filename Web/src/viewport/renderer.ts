@@ -73,8 +73,30 @@ export function renderer(
   let inspectionCap = 680
   const inspectingModel = () => Boolean(options.section || options.explode)
 
+  // The old buffer can outlive its layout by a frame (or a raster round trip).
+  // Match the camera's short-edge fit without stretching the old pixels.
+  let displayedWidth = 0,
+    displayedHeight = 0
+  function fitPrevious() {
+    if (!displayedWidth || !displayedHeight || !width || !height) return
+    const ratio = Math.min(width, height) / Math.min(displayedWidth, displayedHeight)
+    const scale = ratio / Math.min(width / displayedWidth, height / displayedHeight)
+    const x = (width - displayedWidth * ratio) * camera.current.panX
+    const y = (height - displayedHeight * ratio) * camera.current.panY
+    for (const canvas of [gpu, gl, raster, overlay]) {
+      canvas.style.transform =
+        scale === 1 && !x && !y ? '' : `translate(${x}px, ${y}px) scale(${scale})`
+    }
+  }
   function publish(next: Status) {
-    if (next === 'webgpu' || next === 'webgl2' || next === 'raster') frames++
+    if (next === 'webgpu' || next === 'webgl2' || next === 'raster') {
+      frames++
+      if (displayedWidth !== width || displayedHeight !== height) {
+        displayedWidth = width
+        displayedHeight = height
+        fitPrevious()
+      }
+    }
     if (status === next || lifetime.signal.aborted) return
     status = next
     report(next)
@@ -129,9 +151,12 @@ export function renderer(
     pending = true
     const started = performance.now()
     const appearance = options
+    const size = { width, height }
     const stale = () =>
       lifetime.signal.aborted ||
       appearance !== options ||
+      size.width !== width ||
+      size.height !== height ||
       frame.projection !== camera.current.projection ||
       (ticket !== revision && !settle && !spinning)
     try {
@@ -284,6 +309,7 @@ export function renderer(
     if (width !== nextWidth || height !== nextHeight) {
       width = nextWidth
       height = nextHeight
+      fitPrevious()
       invalidate()
     }
   })
@@ -296,7 +322,13 @@ export function renderer(
       const canvas = status === 'webgpu' ? gpu : status === 'webgl2' ? gl : raster
       return { frames, adapter: accelerated?.adapter, width: canvas.width, height: canvas.height }
     },
-    async face(x: number, y: number) {
+    async face(u: number, v: number) {
+      const width = displayedWidth,
+        height = displayedHeight
+      const scaleToFit = Math.min(raster.clientWidth / width, raster.clientHeight / height)
+      const x = width / 2 + ((u - 0.5) * raster.clientWidth) / scaleToFit
+      const y = height / 2 + ((v - 0.5) * raster.clientHeight) / scaleToFit
+      if (!width || !height || x < 0 || y < 0 || x > width || y > height) return null
       const mesh = await load()
       const frame = {
         ...options,

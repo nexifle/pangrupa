@@ -33,6 +33,7 @@ import { Bubble, CodeBlock, FilePreview, Files, lineCount } from './History'
 import { listOptions, readOptions, panel, panels, draftRename, edit, edits } from './state'
 import { Parts } from './Parts'
 import { ModelPanel, Pane } from './Model'
+import { usePanelMotion } from './panelMotion'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './components/ui/resizable'
 import { ScrollArea } from './components/ui/scroll-area'
 import { Select } from './components/ui/select'
@@ -64,6 +65,7 @@ function defaultSidebar() {
 // Keep user sizes in pixels, not percentages. A temporary constraint (narrow
 // screen, hidden panel) must not overwrite the preferred desktop widths.
 function usePanelLayout(left: boolean, right: boolean): GroupProps {
+  const animateLayout = usePanelMotion()
   const groupRef = useGroupRef()
   const preferred = useRef<{ sidebar?: number; inspector?: number }>({})
   const last = useRef({ sidebar: 0, inspector: 0 })
@@ -86,14 +88,17 @@ function usePanelLayout(left: boolean, right: boolean): GroupProps {
     // Group re-registers constraints after its child panels commit.
     let current = true
     queueMicrotask(() => {
-      if (current) restore()
+      if (current) {
+        restore()
+        animateLayout()
+      }
     })
     window.addEventListener('resize', restore)
     return () => {
       current = false
       window.removeEventListener('resize', restore)
     }
-  }, [restore])
+  }, [restore, animateLayout])
   return {
     groupRef,
     onDoubleClick(event) {

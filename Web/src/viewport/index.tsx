@@ -100,7 +100,7 @@ export function Viewport(props: Props) {
   }, [props.model, props.theme])
   if (!props.model)
     return (
-      <div className="absolute inset-0 grid place-items-center bg-background">
+      <div className="scene-motion absolute inset-0 grid place-items-center bg-background">
         <Backdrop>
           <canvas ref={empty} aria-hidden="true" className="absolute inset-0 h-full w-full" />
         </Backdrop>
@@ -155,6 +155,7 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
   // Gesture input and rendering share one pose. Only the open View menu
   // needs a React snapshot; the zoom readout changes independently.
   const pose = useRef(home)
+  const layer = useRef<HTMLDivElement>(null)
   const [camera, snapshot] = useState(home)
   const [pan, setPan] = useState(false)
   const [status, setStatus] = useState<Status>('loading')
@@ -197,6 +198,8 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
     const before = pose.current
     const after = typeof next === 'function' ? next(before) : next
     pose.current = after
+    if (layer.current && (before.panX !== after.panX || before.panY !== after.panY))
+      layer.current.style.transformOrigin = `${50 + after.panX * 100}% ${50 + after.panY * 100}%`
     pickRevision.current++
     if (zoomLabel.current && Math.round(before.zoom * 100) !== Math.round(after.zoom * 100))
       zoomLabel.current.textContent = `${Math.round(after.zoom * 100)}%`
@@ -318,94 +321,96 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
       className="absolute inset-0 select-none bg-background text-foreground"
       data-renderer={status}
     >
-      <Backdrop>
+      <div ref={layer} className="scene-motion absolute inset-0">
+        <Backdrop>
+          <canvas
+            ref={raster}
+            aria-label="Model viewport"
+            tabIndex={0}
+            className={`absolute inset-0 h-full w-full touch-none active:cursor-grabbing ${picking ? 'cursor-crosshair' : pan ? 'cursor-move' : 'cursor-grab'}`}
+            onContextMenu={(e) => e.preventDefault()}
+            onPointerDown={(e) => {
+              if (e.button > 2 || pointer.current) return
+              setSpin(false)
+              if (picking) {
+                const rect = e.currentTarget.getBoundingClientRect()
+                const ticket = ++pickRevision.current
+                void scene.current
+                  ?.face((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height)
+                  .then((n) => {
+                    if (n && ticket === pickRevision.current) align('Face', n)
+                  })
+                  .catch(() => {
+                    if (ticket === pickRevision.current) pick(false)
+                  })
+                return
+              }
+              e.currentTarget.focus({ preventScroll: true })
+              e.currentTarget.setPointerCapture(e.pointerId)
+              pointer.current = {
+                id: e.pointerId,
+                x: e.clientX,
+                y: e.clientY,
+                pan: e.shiftKey || e.button === 2 || (e.button === 1 ? !pan : pan),
+              }
+            }}
+            onLostPointerCapture={(e) => {
+              if (e.pointerId === pointer.current?.id) {
+                pointer.current = null
+                scene.current?.settleNow()
+              }
+            }}
+            onPointerMove={(e) => {
+              const p = pointer.current
+              if (!p || p.id !== e.pointerId) return
+              const dx = e.clientX - p.x,
+                dy = e.clientY - p.y
+              const { clientWidth, clientHeight } = e.currentTarget
+              p.x = e.clientX
+              p.y = e.clientY
+              setCamera((c) => drag(c, dx, dy, p.pan, clientWidth, clientHeight))
+            }}
+            onKeyDown={(e) => {
+              setSpin(false)
+              if (e.key === 'Escape' && pointer.current) {
+                e.currentTarget.releasePointerCapture(pointer.current.id)
+                pointer.current = null
+                scene.current?.settleNow()
+                return
+              }
+              const dx = e.key === 'ArrowRight' ? 20 : e.key === 'ArrowLeft' ? -20 : 0
+              const dy = e.key === 'ArrowDown' ? 20 : e.key === 'ArrowUp' ? -20 : 0
+              const { clientWidth, clientHeight } = e.currentTarget
+              if (dx || dy)
+                setCamera((c) => drag(c, dx, dy, pan || e.shiftKey, clientWidth, clientHeight))
+              else if (e.key === 'Home') setCamera(home)
+              else if (e.key === '+' || e.key === '=') setCamera((c) => zoom(c, 1.25))
+              else if (e.key === '-') setCamera((c) => zoom(c, 0.8))
+              else return
+              e.preventDefault()
+            }}
+          />
+          <canvas
+            key={`gpu-${preference}`}
+            data-backend="webgpu"
+            ref={gpu}
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 h-full w-full ${status === 'webgpu' ? '' : 'invisible'}`}
+          />
+          <canvas
+            key={`gl-${preference}`}
+            data-backend="webgl2"
+            ref={gl}
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 h-full w-full ${status === 'webgl2' ? '' : 'invisible'}`}
+          />
+        </Backdrop>
         <canvas
-          ref={raster}
-          aria-label="Model viewport"
-          tabIndex={0}
-          className={`absolute inset-0 h-full w-full touch-none active:cursor-grabbing ${picking ? 'cursor-crosshair' : pan ? 'cursor-move' : 'cursor-grab'}`}
-          onContextMenu={(e) => e.preventDefault()}
-          onPointerDown={(e) => {
-            if (e.button > 2 || pointer.current) return
-            setSpin(false)
-            if (picking) {
-              const rect = e.currentTarget.getBoundingClientRect()
-              const ticket = ++pickRevision.current
-              void scene.current
-                ?.face(e.clientX - rect.left, e.clientY - rect.top)
-                .then((n) => {
-                  if (n && ticket === pickRevision.current) align('Face', n)
-                })
-                .catch(() => {
-                  if (ticket === pickRevision.current) pick(false)
-                })
-              return
-            }
-            e.currentTarget.focus({ preventScroll: true })
-            e.currentTarget.setPointerCapture(e.pointerId)
-            pointer.current = {
-              id: e.pointerId,
-              x: e.clientX,
-              y: e.clientY,
-              pan: e.shiftKey || e.button === 2 || (e.button === 1 ? !pan : pan),
-            }
-          }}
-          onLostPointerCapture={(e) => {
-            if (e.pointerId === pointer.current?.id) {
-              pointer.current = null
-              scene.current?.settleNow()
-            }
-          }}
-          onPointerMove={(e) => {
-            const p = pointer.current
-            if (!p || p.id !== e.pointerId) return
-            const dx = e.clientX - p.x,
-              dy = e.clientY - p.y
-            const { clientWidth, clientHeight } = e.currentTarget
-            p.x = e.clientX
-            p.y = e.clientY
-            setCamera((c) => drag(c, dx, dy, p.pan, clientWidth, clientHeight))
-          }}
-          onKeyDown={(e) => {
-            setSpin(false)
-            if (e.key === 'Escape' && pointer.current) {
-              e.currentTarget.releasePointerCapture(pointer.current.id)
-              pointer.current = null
-              scene.current?.settleNow()
-              return
-            }
-            const dx = e.key === 'ArrowRight' ? 20 : e.key === 'ArrowLeft' ? -20 : 0
-            const dy = e.key === 'ArrowDown' ? 20 : e.key === 'ArrowUp' ? -20 : 0
-            const { clientWidth, clientHeight } = e.currentTarget
-            if (dx || dy)
-              setCamera((c) => drag(c, dx, dy, pan || e.shiftKey, clientWidth, clientHeight))
-            else if (e.key === 'Home') setCamera(home)
-            else if (e.key === '+' || e.key === '=') setCamera((c) => zoom(c, 1.25))
-            else if (e.key === '-') setCamera((c) => zoom(c, 0.8))
-            else return
-            e.preventDefault()
-          }}
+          ref={overlay}
+          aria-label="Model guides"
+          className="pointer-events-none absolute inset-0 h-full w-full"
         />
-        <canvas
-          key={`gpu-${preference}`}
-          data-backend="webgpu"
-          ref={gpu}
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 h-full w-full ${status === 'webgpu' ? '' : 'invisible'}`}
-        />
-        <canvas
-          key={`gl-${preference}`}
-          data-backend="webgl2"
-          ref={gl}
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 h-full w-full ${status === 'webgl2' ? '' : 'invisible'}`}
-        />
-      </Backdrop>
-      <canvas
-        ref={overlay}
-        aria-label="Model guides"
-        className="pointer-events-none absolute inset-0 h-full w-full"
-      />
+      </div>
       <div
         role="group"
         aria-label="Drag mode"

@@ -9,11 +9,11 @@ import { useSelector } from '@tanstack/react-store'
 import type { Runtime, Draft, Model } from './runtime'
 import { Viewport } from './viewport'
 import { panels } from './state'
-import { ResizablePanel, ResizableHandle } from './components/ui/resizable'
+import { ResizablePanel, ResizableHandle, ResizeGrip } from './components/ui/resizable'
 import type { OnPanelResize } from 'react-resizable-panels'
 
 // An exiting pane no longer participates in layout, but keeps its rows until
-// the opacity transition finishes. Reopening reuses the exact same aside.
+// the slide transition finishes. Reopening reuses the exact same aside.
 export function Pane({
   open,
   replacing,
@@ -46,10 +46,10 @@ export function Pane({
       previous.current = null
       setPresent(false)
     }
-    const fade = ref.current
+    const slide = ref.current
       ?.getAnimations()
-      .find((a) => 'transitionProperty' in a && a.transitionProperty === 'opacity')
-    if (fade) void fade.finished.then(remove, remove)
+      .find((a) => 'transitionProperty' in a && a.transitionProperty === 'transform')
+    if (slide) void slide.finished.then(remove, remove)
     else remove()
     return () => {
       current = false
@@ -65,6 +65,14 @@ export function Pane({
       data-instant={replacing || (open && lastReplacement.current) ? '' : undefined}
     >
       {open ? children : previous.current}
+      {!open && (
+        <div
+          aria-hidden="true"
+          className="pane-edge pointer-events-none absolute inset-y-0 flex max-split:hidden items-center justify-center bg-sidebar-border text-sidebar-muted"
+        >
+          <ResizeGrip />
+        </div>
+      )}
     </aside>
   )
 }

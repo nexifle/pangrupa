@@ -1,3 +1,6 @@
+[data-renderer] canvas {
+  object-fit: contain;
+}
 /* The canvas keeps keyboard controls without framing the scene. */
 [data-renderer] canvas:focus {
   outline: none;
