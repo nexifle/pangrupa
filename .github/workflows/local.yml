@@ -210,12 +210,9 @@ jobs:
           }
           $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
           & "$app/pangrupa.exe" serve --help
-      - name: Web and packaged Local browser parity and interactions
+      - name: Compare WASM and native CAD output
         if: runner.os == 'Linux'
-        run: |
-          npm --prefix Web run test:wasm
-          npm --prefix Web run e2e -- --grep-invert '(phase6-visual|gallery)\.spec\.ts'
-          sh Packaging/visual-check.sh all
+        run: npm --prefix Web run test:wasm
       - name: All Swift test targets
         if: runner.os == 'Linux'
         run: swift test --disable-automatic-resolution

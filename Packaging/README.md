@@ -11,7 +11,12 @@ server before switching packages. Do not restore plaintext credentials.
 
 [PR checks](../.github/workflows/local.yml) run on pull requests without publishing.
 [GitHub Release](../.github/workflows/release.yml) runs the same checks when a
-`vMAJOR.MINOR.PATCH` tag is pushed. Restrict creation, updates and deletion of
+`vMAJOR.MINOR.PATCH` tag is pushed. Both include packaged browser smoke tests
+and WASM parity. For the full browser suite, build Web and Local first, then run
+`npm --prefix Web run e2e -- --grep-invert '(phase6-visual|gallery)\.spec\.ts'`
+and `sh Packaging/visual-check.sh all` manually with Playwright Chromium installed.
+
+Restrict creation, updates and deletion of
 `v*` tags to trusted maintainers with a GitHub ruleset. Tag only a reviewed commit
 whose `Sources/PangrupaCore/AppVersion.swift` matches the version. For example:
 
