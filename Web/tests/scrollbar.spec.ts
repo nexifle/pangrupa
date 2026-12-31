@@ -137,6 +137,12 @@ local(
       await expect(last).toBeInViewport()
       await expect(first).toHaveCount(0)
       expect(await edges(last)).toEqual(compact)
+      await page.getByRole('button', { name: 'Hide parts' }).click()
+      await expect(list).toHaveCount(0)
+      await expect(page.locator('.parts-fold')).toHaveCSS('height', '0px')
+      await page.getByRole('button', { name: 'Show parts' }).click()
+      await expect(last).toBeInViewport()
+      await expect(first).toHaveCount(0)
       if (mode === 'light') await list.press('Home')
       else {
         await list.hover()

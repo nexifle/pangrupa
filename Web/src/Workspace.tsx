@@ -229,6 +229,70 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   const chat = split ? showChat : mobile !== null
   const inspector = wide ? pinned : temporary
   const drawer = split ? null : inspector ? 'inspector' : mobile
+  const sharing = split && chat && (wide || !inspector)
+  const fold = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const reading = useRef<{ log: HTMLElement; top: number; expanded: number } | null>(null)
+  useLayoutEffect(() => {
+    const node = fold.current
+    if (!node?.hasAttribute('data-motion')) return
+    const motion =
+      sharing &&
+      node
+        .getAnimations()
+        .find((a) => a instanceof CSSTransition && a.transitionProperty === 'clip-path')
+    let current = true
+    const clear = () => {
+      if (!current) return
+      const log = node.nextElementSibling?.querySelector<HTMLElement>('[role="log"]')
+      const saved = reading.current
+      const restore = saved && saved.log === log && Math.abs(log.scrollTop - saved.expanded) < 1
+      delete node.dataset.motion
+      log?.parentElement?.style.removeProperty('--reading-offset')
+      if (sharing && parts && log && restore) {
+        // The temporary clamp can fire a scroll event at the bottom. Don't let
+        // the resize observer mistake that for a request to follow new turns.
+        follow.current = false
+        log.scrollTop = saved.top
+      }
+      if (parts || !sharing) reading.current = null
+    }
+    if (!motion) return clear()
+    void motion.finished.then(clear, clear)
+    return () => {
+      current = false
+    }
+  }, [sharing, parts])
+  function toggleParts() {
+    if (!split) return changeSidebar(parts ? null : 'parts')
+    const node = fold.current
+    if (
+      sharing &&
+      node &&
+      !node.hasAttribute('data-motion') &&
+      document.documentElement.dataset.input === 'pointer' &&
+      !matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      // Lay out the full log once. During travel only its visible window changes.
+      const log = node.nextElementSibling?.querySelector<HTMLElement>('[role="log"]')
+      const top = log?.scrollTop ?? 0
+      const pinned = log && log.scrollHeight - log.clientHeight - top <= 24
+      node.dataset.motion = 'prepare'
+      if (log) {
+        const saved = reading.current
+        const resume = !parts && saved?.log === log && Math.abs(saved.expanded - top) < 1
+        if (pinned && !resume) log.scrollTop = log.scrollHeight
+        const offset = resume ? saved.top - top : pinned ? node.offsetHeight : top - log.scrollTop
+        reading.current =
+          pinned && !resume ? null : { log, top: resume ? saved.top : top, expanded: log.scrollTop }
+        log.parentElement?.style.setProperty('--reading-offset', `${offset}px`)
+      }
+      // Commit the equivalent clipped geometry before changing the toggle state.
+      void node.offsetHeight
+      node.dataset.motion = ''
+    }
+    changePane({ parts: !parts }, parts ? 'show-parts' : 'hide-parts')
+  }
   const handoff = useRef('')
   // Record focus before the media query removes either pane's controls.
   useLayoutEffect(
@@ -496,15 +560,15 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   )
   const header = (
     <>
-      {!parts && (wide || !temporary) && (
+      {(sharing || (!parts && (wide || !temporary))) && (
         <button
           className="capsule size-[calc(var(--spacing-compact)+0.5rem)] justify-center @max-md/model:mr-auto"
           aria-label="Show parts"
           id="show-parts"
+          inert={parts}
+          aria-hidden={parts}
           data-pane-toggle
-          onClick={() =>
-            split ? changePane({ parts: true }, 'hide-parts') : changeSidebar('parts')
-          }
+          onClick={toggleParts}
         >
           <Icon icon={SidebarLeftIcon} size={17} />
         </button>
@@ -587,28 +651,34 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
             replacing={!wide && inspector}
             className="pane flex h-full max-split:w-sidebar max-split:left-0 shrink-0 flex-col max-split:absolute max-split:inset-y-0 max-split:z-20"
           >
-            {parts && (
-              <Parts
-                onNewPart={newPart}
-                modelId={
-                  projects.find((p) => p.id === projectId)?.script === script
-                    ? model?.modelId
-                    : undefined
-                }
-                drawer={!split}
-                hide={() =>
-                  split ? changePane({ parts: false }, 'show-parts') : changeSidebar(null)
-                }
-                filter={filter}
-                setFilter={setFilter}
-                chat={chat}
-                projects={projects}
-                storage={runtime.storage}
-                projectId={projectId}
-              />
-            )}
+            <div
+              ref={fold}
+              className={sharing ? 'parts-fold' : 'contents'}
+              inert={!parts}
+              aria-hidden={!parts}
+            >
+              {(parts || sharing) && (
+                <Parts
+                  onNewPart={newPart}
+                  modelId={
+                    projects.find((p) => p.id === projectId)?.script === script
+                      ? model?.modelId
+                      : undefined
+                  }
+                  drawer={!split}
+                  hide={toggleParts}
+                  filter={filter}
+                  setFilter={setFilter}
+                  chat={chat}
+                  projects={projects}
+                  storage={runtime.storage}
+                  projectId={projectId}
+                />
+              )}
+            </div>
             {chat && (
               <Chat
+                follow={follow}
                 escapeStopsTurn={split && (wide || !inspector)}
                 closeDrawer={drawer === 'chat' ? () => changeSidebar(null) : undefined}
                 conversation={conversation}
@@ -802,6 +872,7 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
   )
 }
 function Chat({
+  follow,
   closeDrawer,
   escapeStopsTurn,
   conversation,
@@ -818,6 +889,7 @@ function Chat({
 }: {
   closeDrawer?: () => void
   escapeStopsTurn: boolean
+  follow: React.RefObject<boolean>
   conversation: ReturnType<typeof useConversation>
   unsaved: boolean
   projectId?: string
@@ -844,7 +916,6 @@ function Chat({
     !conversation.steering
   const turns = messages.filter((message) => message.role === 'user').length
   const list = useRef<HTMLDivElement>(null)
-  const follow = useRef(true)
   const picker = useRef<HTMLInputElement>(null)
   const composer = useRef<HTMLFormElement>(null)
   const message = useRef<HTMLTextAreaElement>(null)
@@ -892,7 +963,7 @@ function Chat({
   useLayoutEffect(() => {
     const element = list.current
     if (element && follow.current) element.scrollTop = element.scrollHeight
-  }, [messages, job, files, prompt])
+  }, [messages, job, files, prompt, follow])
   useLayoutEffect(() => {
     const element = list.current
     if (!element) return
@@ -902,7 +973,7 @@ function Chat({
     resize.observe(element)
     if (element.firstElementChild) resize.observe(element.firstElementChild)
     return () => resize.disconnect()
-  }, [hasHistory])
+  }, [hasHistory, follow])
   return (
     <section
       aria-label="Chat"

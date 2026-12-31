@@ -205,16 +205,14 @@ export function Parts({
           </Link>
         </div>
         <button
-          className="capsule"
+          className="capsule size-[calc(var(--spacing-compact)+0.5rem)] justify-center"
           aria-label={drawer ? 'Close sidebar' : 'Hide parts'}
           title={drawer ? 'Close sidebar' : 'Hide parts'}
           data-pane-toggle
           id="hide-parts"
           onClick={hide}
         >
-          <span className="tool">
-            <Icon icon={SidebarLeftIcon} size={18} />
-          </span>
+          <Icon icon={SidebarLeftIcon} size={18} />
         </button>
       </header>
       <div className="relative mt-1">

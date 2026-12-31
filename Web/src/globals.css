@@ -384,6 +384,10 @@
     .workspace:has(.inspector:not([inert])) {
       --right-extension: var(--inspector-width, var(--spacing-inspector));
     }
+    /* In dark mode the separator already paints the shared edge. */
+    .workspace.dark .pane {
+      box-shadow: none;
+    }
     .pane[inert] {
       width: var(--sidebar-width, var(--spacing-sidebar));
     }
@@ -557,7 +561,101 @@
   .sheet[data-ending-style] {
     transform: scale(0.97);
   }
+  .parts-fold {
+    flex: none;
+    height: var(--spacing-navigator);
+    overflow: clip;
+    &[inert] {
+      height: 0;
+      opacity: 0;
+    }
+  }
+  .model-header #show-parts[inert] {
+    @apply absolute left-2 @lg/model:left-4;
+    opacity: 0;
+    pointer-events: none;
+  }
+  #show-parts[inert],
+  .parts-fold[inert] #hide-parts {
+    transform: translateX(8px) scale(0.9);
+    opacity: 0;
+  }
+  #show-parts[inert] {
+    transform: translateX(-8px) scale(0.9);
+  }
   @media (prefers-reduced-motion: no-preference) {
+    /* Keep the log at its expanded size until the reveal finishes. The header
+       travels with the seam; bottom-pinned messages never move or rescale. */
+    .parts-fold[data-motion] {
+      position: relative;
+      z-index: 1;
+      height: var(--spacing-navigator);
+      margin-bottom: calc(-1 * var(--spacing-navigator));
+      clip-path: inset(0);
+      &[inert] {
+        clip-path: inset(0 0 100%);
+      }
+      & + section > [data-slot='scroll-area'] {
+        clip-path: inset(0 -1rem);
+      }
+      &:not([inert]) + section {
+        & > header {
+          transform: translateY(var(--spacing-navigator));
+        }
+        & > [data-slot='scroll-area'] {
+          --travel: calc(var(--spacing-navigator) - var(--reading-offset, 0px));
+          transform: translateY(var(--travel));
+          clip-path: inset(var(--reading-offset, 0px) -1rem var(--travel));
+        }
+      }
+    }
+    .parts-fold[data-motion=''],
+    .parts-fold[data-motion=''] + section {
+      --fold-motion: 250ms cubic-bezier(0.32, 0.72, 0, 1);
+    }
+    .parts-fold[data-motion=''][inert],
+    .parts-fold[data-motion=''][inert] + section {
+      --fold-motion: var(--glass-travel) cubic-bezier(0.32, 0.72, 0, 1);
+    }
+    .parts-fold[data-motion=''] {
+      transition:
+        clip-path var(--fold-motion),
+        opacity var(--fold-motion);
+      & + section > :is(header, [data-slot='scroll-area']) {
+        transition:
+          transform var(--fold-motion),
+          clip-path var(--fold-motion);
+      }
+    }
+    /* Reserve the toggle's slot throughout the fold. Move the whole title pill
+       by one button plus the header gap, except when it sits on its own row. */
+    @container model (width >= 28rem) {
+      .workspace:has(.parts-fold[data-motion]) .model-header #show-parts[inert] {
+        position: relative;
+        left: auto;
+        &,
+        & + .focus-field {
+          translate: calc(-1 * var(--spacing-compact) - 1rem);
+        }
+      }
+      .workspace:has(.parts-fold[data-motion='']) #show-parts + .focus-field {
+        transition: translate var(--glass-travel) var(--glass-ease);
+      }
+    }
+    .workspace:has(.parts-fold[data-motion='']) :is(#show-parts, #hide-parts) {
+      transition:
+        opacity var(--glass-exit) var(--glass-ease) 40ms,
+        translate var(--glass-travel) var(--glass-ease),
+        transform var(--glass-travel) var(--glass-ease) 40ms,
+        scale 100ms var(--glass-ease);
+    }
+    .workspace:has(.parts-fold[data-motion=''])
+      :is(#show-parts[inert], .parts-fold[inert] #hide-parts) {
+      transition:
+        translate var(--glass-travel) var(--glass-ease),
+        opacity 100ms var(--glass-ease),
+        transform 100ms var(--glass-ease);
+    }
     :root[data-input='pointer'] {
       & :is(button.tool, a.tool, .glass-button, button.capsule):not(:disabled, :focus-visible) {
         transition: scale var(--glass-exit) var(--glass-ease);
