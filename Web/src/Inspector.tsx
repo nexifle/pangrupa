@@ -1,3 +1,4 @@
+import { Pgs } from './Pgs'
 import { Accordion } from '@base-ui/react/accordion'
 import { useMutation } from '@tanstack/react-query'
 import { useSelector } from '@tanstack/react-store'
@@ -317,7 +318,7 @@ export function Inspector({
                 </button>
                 <div className="py-2">
                   <pre className="max-h-[11lh] overflow-auto px-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text">
-                    {draft.script}
+                    <Pgs source={draft.script} />
                   </pre>
                 </div>
               </Group>

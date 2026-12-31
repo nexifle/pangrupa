@@ -20,7 +20,63 @@
   src: url('../../Sources/PangrupaDesign/Resources/Fonts/Inter-700.ttf');
   font-weight: 700;
 }
+:root.dark,
+.dark,
+.bg-editor {
+  --pgs-keyword: #ffabd3;
+  --pgs-type: #83e3dc;
+  --pgs-call: #d7bdff;
+  --pgs-literal: #ffc083;
+  --pgs-string: #c1e294;
+  --pgs-label: #a7cdff;
+  --pgs-comment: #c3b9b1;
+}
+.pgs-keyword {
+  color: var(--pgs-keyword);
+}
+.pgs-type {
+  color: var(--pgs-type);
+}
+.pgs-call {
+  color: var(--pgs-call);
+}
+.pgs-literal {
+  color: var(--pgs-literal);
+}
+.pgs-string {
+  color: var(--pgs-string);
+}
+.pgs-label {
+  color: var(--pgs-label);
+}
+.pgs-comment {
+  color: var(--pgs-comment);
+}
+.pgs-input pre::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+@media (forced-colors: none) {
+  .pgs-input textarea {
+    color: transparent;
+    caret-color: var(--foreground);
+  }
+  .pgs-input textarea::selection {
+    background: color-mix(in srgb, var(--ring) 35%, transparent);
+  }
+}
+@media (forced-colors: active) {
+  .pgs-input pre {
+    display: none;
+  }
+}
 :root {
+  --pgs-keyword: #96326b;
+  --pgs-type: #006865;
+  --pgs-call: #6341a2;
+  --pgs-literal: #9a4414;
+  --pgs-string: #446221;
+  --pgs-label: #28578b;
+  --pgs-comment: #68605b;
   --background: #fffdfd;
   --foreground: #493628;
   --card: #ffffff92;

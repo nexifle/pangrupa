@@ -1,3 +1,4 @@
+import { ScriptInput } from './Pgs'
 import { useCallback, useState, useLayoutEffect, useEffect, useRef, type ReactNode } from 'react'
 import { useRouteContext, useNavigate } from '@tanstack/react-router'
 import { useSelector } from '@tanstack/react-store'
@@ -787,10 +788,9 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
                 <Icon icon={MultiplicationSignIcon} size={16} />
               </Dialog.Close>
             </header>
-            <textarea
+            <ScriptInput
               aria-label="Script"
               spellCheck={false}
-              className="min-h-0 flex-1 resize-none rounded-lg bg-background p-3 font-mono text-ui leading-relaxed inset-ring-1 inset-ring-border"
               disabled={saving}
               value={script}
               onChange={(e) => update({ script: e.target.value })}

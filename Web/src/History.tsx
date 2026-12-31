@@ -4,6 +4,7 @@ import { Collapsible } from '@base-ui/react/collapsible'
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
 import { Attachment01Icon, Copy01Icon, SparkleIcon } from '@hugeicons/core-free-icons'
 import { download, type Attachment, type Message } from './runtime'
+import { Pgs } from './Pgs'
 
 export function lineCount(script: string) {
   const count = script.trimEnd().split('\n').length
@@ -54,7 +55,11 @@ export function CodeBlock({ code, language }: { code: string; language: string }
           tabIndex={0}
           className="max-h-56 overflow-auto rounded-b-lg bg-editor p-2 font-mono text-xs text-editor-foreground"
         >
-          {code}
+          {!language || language === 'PGS' || language === 'PANGRUPA' ? (
+            <Pgs source={code} />
+          ) : (
+            code
+          )}
         </pre>
       </Collapsible.Panel>
     </Collapsible.Root>

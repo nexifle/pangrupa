@@ -1,6 +1,35 @@
 import { test, expect, build } from './fixtures'
 import type { Page } from '@playwright/test'
 
+test('PGS editor keeps native input aligned through wrapping, scrolling and edits', async ({
+  page,
+}) => {
+  const source = '// Plate dimensions\nlet part = Box(12, 20, .5).translated(z: 1e-3)\n'
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: 'Toggle theme' }).click()
+    await page.getByRole('button', { name: 'Edit script' }).click()
+    const editor = page.getByLabel('Script', { exact: true })
+    const ink = page.locator('.pgs-input pre')
+    await editor.fill(source)
+    await expect(ink.locator('.pgs-type')).toHaveText('Box')
+    if (process.env.PANGRUPA_SHOTS)
+      await page
+        .locator('.pgs-input')
+        .screenshot({ path: `${process.env.PANGRUPA_SHOTS}/pgs-${theme}.png` })
+    const long = (source + '// ' + 'wrap '.repeat(80) + '\n').repeat(30)
+    await editor.fill(long)
+    await editor.press('Control+End')
+    await editor.pressSequentially('let x = 1')
+    await expect(editor).toHaveValue(long + 'let x = 1')
+    await expect.poll(() => editor.evaluate((el) => el.scrollTop)).toBeGreaterThan(100)
+    for (const key of ['scrollHeight', 'scrollTop', 'clientWidth'] as const) {
+      await expect
+        .poll(() => ink.evaluate((el, k) => el[k], key))
+        .toBe(await editor.evaluate((el, k) => el[k], key))
+    }
+    await editor.press('Escape')
+  }
+})
 const image =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 const code = 'let part = Box(12, 20, 4)'
@@ -313,6 +342,7 @@ test('denied read retains draft, retry resends attachment, stream respects scrol
   const show = block.getByRole('button', { name: 'Show' })
   await center()
   await show.click()
+  await expect(block.locator('.pgs-type').first()).toHaveText('Box')
   job = { ...job!, sequence: 3, reply: reply + 'Checking clearance.' }
   await expect(log).toContainText('Checking clearance.')
   const offset = () =>
