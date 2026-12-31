@@ -19,7 +19,10 @@
 
 .drag-lens {
   background: var(--glass-selection);
-  box-shadow: var(--glass-inner);
+  box-shadow:
+    var(--glass-inner),
+    0 0 0 0.5px var(--glass-edge),
+    0 1px 3px var(--glass-shadow);
 }
 @media (prefers-reduced-motion: no-preference) {
   :root[data-input='pointer'] .drag-lens {

@@ -180,3 +180,99 @@ for (const width of [1440, 820]) {
     await shot('compact')
   })
 }
+
+test('Liquid Glass strength customizes both themes and persists across reloads', async ({
+  page,
+}, info) => {
+  const shot = async (name: string) =>
+    page.screenshot({
+      path: join(process.env.PANGRUPA_SHOTS ?? info.outputDir, `liquid-glass-${name}.png`),
+      animations: 'disabled',
+    })
+  const blurOf = (el: import('@playwright/test').Locator) =>
+    el.evaluate((node) => {
+      const m = getComputedStyle(node).backdropFilter.match(/blur\(([0-9.]+)px\)/)
+      return m ? Number(m[1]) : 0
+    })
+  const alphaOf = (el: import('@playwright/test').Locator) =>
+    el.evaluate((node) => {
+      const bg = getComputedStyle(node).backgroundColor
+      const m = bg.match(/rgba?\([^)]*[,/]\s*([0-9.]+)\s*\)/)
+      return m ? Number(m[1]) : 1
+    })
+
+  await page.addInitScript(disableAccelerators)
+  await page.reload()
+  await build(page)
+
+  const camera = page.getByRole('group', { name: 'Camera' })
+  const open = page.locator('#settings-trigger')
+  const sheet = page.getByRole('dialog', { name: 'Settings' })
+  const slider = sheet.getByRole('slider', { name: 'Liquid Glass' })
+
+  for (const theme of ['light', 'dark'] as const) {
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Toggle theme' }).click()
+    }
+    await open.click()
+    await expect(sheet).toHaveCSS('opacity', '1')
+    await expect(slider).toHaveValue(theme === 'light' ? '33' : '100')
+    if (theme === 'dark') {
+      await slider.fill('33')
+    }
+    await expect(slider).toHaveValue('33')
+    await shot(`settings-${theme}`)
+
+    await slider.fill('0')
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.style.getPropertyValue('--glass-strength')),
+      )
+      .toBe('0.00')
+    await shot(`settings-${theme}-clear`)
+    await page.keyboard.press('Escape')
+    await expect(sheet).toHaveCount(0)
+    const clearBlur = await blurOf(camera)
+    const clearAlpha = await alphaOf(camera)
+    await shot(`workspace-${theme}-clear`)
+
+    await open.click()
+    await expect(slider).toHaveValue('0')
+    await slider.fill('100')
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.style.getPropertyValue('--glass-strength')),
+      )
+      .toBe('1.00')
+    await page.keyboard.press('Escape')
+    await expect(sheet).toHaveCount(0)
+    const tintedBlur = await blurOf(camera)
+    const tintedAlpha = await alphaOf(camera)
+    await shot(`workspace-${theme}-tinted`)
+
+    expect(tintedBlur).toBeGreaterThan(clearBlur)
+    expect(tintedAlpha).toBeGreaterThan(clearAlpha)
+  }
+
+  await page.reload()
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.style.getPropertyValue('--glass-strength')),
+    )
+    .toBe('1.00')
+  await open.click()
+  await expect(slider).toHaveValue('100')
+  await sheet.getByRole('button', { name: 'Reset', exact: true }).click()
+  await expect(slider).toHaveValue('33')
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.style.getPropertyValue('--glass-strength')),
+    )
+    .toBe('0.33')
+  await page.reload()
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.style.getPropertyValue('--glass-strength')),
+    )
+    .toBe('0.33')
+})

@@ -15,7 +15,10 @@ for (const [name, run] of [
   run(
     `${name}: pointer surfaces release input on exit; keyboard and reduced motion snap`,
     async ({ page }) => {
-      if (name === 'Local') await build(page)
+      if (name === 'Local') {
+        await build(page)
+        await expect(page.locator('.sheet')).toHaveCount(0)
+      }
       const session = await page.context().newCDPSession(page)
       await session.send('Animation.setPlaybackRate', { playbackRate: 0.25 })
       const btn = (name: string) => page.getByRole('button', { name, exact: true })
@@ -128,4 +131,74 @@ test('glint remains local and respects live motion preferences', async ({ page }
   await expect(target).toHaveCSS('scale', 'none')
   await page.mouse.up()
   expect(await glint()).toBe(previous)
+})
+
+test('settings backdrop blur animates smoothly on pointer open/close and snaps on keyboard/reduced motion', async ({
+  page,
+}) => {
+  const session = await page.context().newCDPSession(page)
+  await session.send('Animation.setPlaybackRate', { playbackRate: 0.25 })
+  const workspace = page.locator('.workspace')
+  const backdrop = page.locator('.settings-backdrop')
+  const sheet = page.getByRole('dialog', { name: 'Settings' })
+  const open = page.locator('#settings-trigger')
+
+  const blurOf = () =>
+    workspace.evaluate((node) => {
+      const m = getComputedStyle(node).filter.match(/blur\(([0-9.]+)px\)/)
+      return m ? Number(m[1]) : 0
+    })
+
+  await hit(page, open)
+  await expect(backdrop).toBeVisible()
+  await expect(workspace).toHaveCSS('transition-property', /filter/)
+  await expect(workspace).toHaveCSS('transition-duration', '0.21s')
+  await expect(workspace).toHaveCSS('filter', /blur\([1-9]/)
+  const openBlur = await blurOf()
+  expect(openBlur).toBeGreaterThan(0)
+
+  await hit(page, sheet.getByRole('button', { name: 'Cancel' }))
+  await expect(backdrop).toHaveAttribute('data-ending-style', '')
+  await expect(workspace).toHaveCSS('transition-duration', '0.14s')
+  await expect
+    .poll(() =>
+      workspace.evaluate((node) =>
+        node
+          .getAnimations()
+          .some(
+            (animation) =>
+              'transitionProperty' in animation && animation.transitionProperty === 'filter',
+          ),
+      ),
+    )
+    .toBe(true)
+  await expect.poll(blurOf).toBeLessThan(openBlur)
+  await expect(backdrop).toHaveCount(0)
+  await expect(workspace).toHaveCSS('filter', 'none')
+
+  await hit(page, open)
+  await expect(backdrop).toBeVisible()
+  await expect(workspace).toHaveCSS('filter', /blur\([1-9]/)
+  await page.mouse.click(12, 12)
+  await expect(backdrop).toHaveAttribute('data-ending-style', '')
+  await expect(workspace).toHaveCSS('transition-duration', '0.14s')
+  await expect.poll(blurOf).toBeLessThan(openBlur)
+  await expect(backdrop).toHaveCount(0)
+  await expect(workspace).toHaveCSS('filter', 'none')
+
+  await open.focus()
+  await page.keyboard.press('Enter')
+  await expect(sheet).toBeVisible()
+  await expect(workspace).toHaveCSS('transition-duration', '0s')
+  await page.keyboard.press('Escape')
+  await expect(backdrop).toHaveCount(0)
+  await expect(workspace).toHaveCSS('filter', 'none')
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await hit(page, open)
+  await expect(sheet).toBeVisible()
+  await expect(workspace).toHaveCSS('transition-duration', '0s')
+  await hit(page, sheet.getByRole('button', { name: 'Cancel' }))
+  await expect(backdrop).toHaveCount(0)
+  await expect(workspace).toHaveCSS('filter', 'none')
 })

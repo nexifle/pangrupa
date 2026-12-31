@@ -6,6 +6,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { Select } from './components/ui/select'
 import { ConfirmAction } from './components/ui/confirm-action'
 import { ScrollArea } from './components/ui/scroll-area'
+import { GlassControl } from './GlassControl'
 import { panels } from './state'
 import { LicenseDialog } from './LicenseDialog'
 import { ModelPicker } from './ModelPicker'
@@ -1137,6 +1138,7 @@ export function ProviderForm({
                   : 'Use the Pangrupa app for STL attachments.'}
               </p>
             </div>
+            <GlassControl />
             {initial.dataPath && initial.configPath && (
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 wrap-anywhere text-muted-foreground">
                 <dt className="font-semibold">Data</dt>
