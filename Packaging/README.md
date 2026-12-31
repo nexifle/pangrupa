@@ -73,7 +73,11 @@ signed or notarized.
 
 ## Windows: `Pangrupa-Local-<version>-windows-x64.zip`
 
-Extract on local NTFS. Use `local/pangrupa.exe` directly or run
+For a local build, run `pwsh -File Packaging/windows/build-local.ps1`, then
+open `Packaging/out/local/pangrupa.exe`. Choose **Quit** in the tray before
+rebuilding. Add `-Zip` to the build command to produce a distribution archive instead.
+
+For a downloaded archive, extract on local NTFS. Use `local/pangrupa.exe` directly or run
 `./local/install-local.ps1` to create the CLI hard link and Start menu shortcut.
 Back up any existing `Pangrupa.lnk` before installing. You may specify a private
 shortcut folder with `-Programs`. A compatible Swift runtime must be on PATH;

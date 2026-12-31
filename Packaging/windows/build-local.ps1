@@ -1,5 +1,6 @@
 #Requires -Version 7.0
 # Build one executable. The Swift runtime is a system prerequisite on Windows.
+param([switch]$Zip)
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Build this package on Windows.' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -48,6 +49,52 @@ function New-IcoFile {
     $writer.Dispose()
     $stream.Dispose()
 }
+# Explorer reads RT_GROUP_ICON and RT_ICON from the executable itself.
+function Set-ExecutableIcon {
+    param([string]$Executable, [string]$Icon)
+    if (-not ('Pangrupa.IconResources' -as [type])) {
+        Add-Type -Namespace Pangrupa -Name IconResources -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
+public static extern IntPtr BeginUpdateResource(string file, bool deleteExisting);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
+public static extern bool UpdateResource(IntPtr handle, IntPtr type, IntPtr id, ushort language, byte[] data, uint size);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
+public static extern bool EndUpdateResource(IntPtr handle, bool discard);
+'@
+    }
+    $ico = [IO.File]::ReadAllBytes($Icon)
+    $count = [BitConverter]::ToUInt16($ico, 4)
+    $group = [byte[]]::new(6 + 14 * $count)
+    [Array]::Copy($ico, $group, 6)
+    $handle = [Pangrupa.IconResources]::BeginUpdateResource($Executable, $false)
+    if (!$handle) { throw [ComponentModel.Win32Exception]::new() }
+    $discard = $true
+    try {
+        for ($i = 0; $i -lt $count; $i++) {
+            # Group entries replace the ICO file offset with a 16-bit resource ID.
+            $entry = 6 + 16 * $i
+            $dest = 6 + 14 * $i
+            $id = $i + 1
+            [Array]::Copy($ico, $entry, $group, $dest, 12)
+            [BitConverter]::GetBytes([uint16]$id).CopyTo($group, $dest + 12)
+            $size = [BitConverter]::ToInt32($ico, $entry + 8)
+            $offset = [BitConverter]::ToInt32($ico, $entry + 12)
+            $png = [byte[]]::new($size)
+            [Array]::Copy($ico, $offset, $png, 0, $size)
+            if (![Pangrupa.IconResources]::UpdateResource($handle, 3, $id, 0, $png, $size)) {
+                throw [ComponentModel.Win32Exception]::new()
+            }
+        }
+        if (![Pangrupa.IconResources]::UpdateResource($handle, 14, 1, 0, $group, $group.Length)) {
+            throw [ComponentModel.Win32Exception]::new()
+        }
+        $discard = $false
+    } finally {
+        if (![Pangrupa.IconResources]::EndUpdateResource($handle, $discard)) {
+            throw [ComponentModel.Win32Exception]::new()
+        }
+    }
+}
 Push-Location $repo
 try {
     $out = Join-Path $repo 'Packaging\out'
@@ -82,12 +129,20 @@ try {
         & $helper icons --out $icons
         if ($LASTEXITCODE) { throw 'Cannot render icons' }
         New-IcoFile -SourceDir $icons -Destination (Join-Path $app 'Pangrupa.ico')
+        Set-ExecutableIcon (Join-Path $app 'pangrupa.exe') (Join-Path $app 'Pangrupa.ico')
         Copy-Item Packaging/windows/install-local.ps1 $app
-        $arch = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
-        $zip = Join-Path $out "Pangrupa-Local-$version-windows-$arch.zip"
-        Compress-Archive -Path $app -DestinationPath (Join-Path $stage 'package.zip')
-        Move-Item (Join-Path $stage 'package.zip') $zip -Force
-        Write-Host "Built $zip"
+        if ($Zip) {
+            $arch = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
+            $archive = Join-Path $out "Pangrupa-Local-$version-windows-$arch.zip"
+            Compress-Archive -Path $app -DestinationPath (Join-Path $stage 'package.zip')
+            Move-Item (Join-Path $stage 'package.zip') $archive -Force
+            Write-Host "Built $archive"
+        } else {
+            $local = Join-Path $out 'local'
+            New-Item -ItemType Directory -Path $local -Force | Out-Null
+            Copy-Item (Join-Path $app '*') -Destination $local -Force
+            Write-Host "Run: & '$(Join-Path $local 'pangrupa.exe')'"
+        }
     } finally { Remove-Item $stage -Recurse -Force }
 } finally {
     Pop-Location

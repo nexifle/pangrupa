@@ -97,7 +97,7 @@ jobs:
         run: sh Packaging/build-local.sh release
       - name: Build native Windows package
         if: runner.os == 'Windows'
-        run: pwsh -File Packaging/windows/build-local.ps1
+        run: pwsh -File Packaging/windows/build-local.ps1 -Zip
       - name: Select and checksum the package before extraction
         id: archive
         shell: bash

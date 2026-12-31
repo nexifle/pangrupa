@@ -1,12 +1,23 @@
 import Foundation
 import PangrupaCLIKit
 import PangrupaServer
+#if os(Windows)
+import WinSDK
+#endif
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 let alias = PangrupaProduct.cliName == PangrupaProduct.cliAlias
 if arguments == ["--cad-worker"] {
     exit(CADWorker.run())
 } else if !alias && (arguments.isEmpty || arguments.first == "serve") {
+    #if os(Windows)
+    // Explorer allocates a console for this CLI executable. Never detach from
+    // an existing terminal or affect explicit server/CLI invocations.
+    var pid: DWORD = 0
+    if arguments.isEmpty && GetConsoleProcessList(&pid, 1) == 1 && pid == GetCurrentProcessId() {
+        FreeConsole()
+    }
+    #endif
     #if os(macOS)
     // AppKit can stop a run-loop pass while the server is still serving.
     // Only the server task should decide when the process exits.

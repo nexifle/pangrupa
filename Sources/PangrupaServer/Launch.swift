@@ -142,21 +142,24 @@ public enum LocalServer {
         #if os(macOS)
         browser.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         #elseif os(Windows)
-        // Let Explorer resolve the default browser without invoking a shell or
-        // inheriting credentials. Do not search PATH or the working directory.
+        // Dispatch the generated loopback URL to the registered HTTP handler in
+        // a child with a filtered environment, not through Explorer or cmd.exe.
         var path = [WCHAR](repeating: 0, count: 32768)
         let capacity = UINT(path.count)
-        let length = GetWindowsDirectoryW(&path, capacity)
+        let length = GetSystemDirectoryW(&path, capacity)
         guard length > 0, length < capacity else {
-            _ = fail("Could not locate Explorer. Use --no-open --launch-file NEW_FILE.")
+            _ = fail("Could not locate the system directory. Use --no-open --launch-file NEW_FILE.")
             return
         }
-        browser.executableURL = URL(fileURLWithPath: String(decoding: path.prefix(Int(length)), as: UTF16.self))
-            .appendingPathComponent("explorer.exe")
+        let system = URL(fileURLWithPath: String(decoding: path.prefix(Int(length)), as: UTF16.self))
+        browser.executableURL = system.appendingPathComponent("rundll32.exe")
+        browser.arguments = [system.appendingPathComponent("url.dll").path + ",FileProtocolHandler", url]
         #else
         browser.executableURL = URL(fileURLWithPath: "/usr/bin/xdg-open")
         #endif
+        #if !os(Windows)
         browser.arguments = [url]
+        #endif
         browser.environment = ProcessInfo.processInfo.environment.filter { $0.key.uppercased() != "PANGRUPA_API_KEY" }
         browser.standardOutput = FileHandle.nullDevice
         browser.standardError = FileHandle.nullDevice
