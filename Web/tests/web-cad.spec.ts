@@ -187,6 +187,76 @@ web('Rebuild can be cancelled from the viewer without dropping the preview', asy
 web.describe('Viewer build', () => {
   // The offline cache can serve the worker without passing through page.route.
   web.use({ serviceWorkers: 'block' })
+  web(
+    'Cancel fades without moving the build label while the renderer catches up',
+    async ({ page }) => {
+      await page.evaluate(disableAccelerators)
+      for (const initial of [true, false]) {
+        await page.evaluate(() => {
+          const post = Worker.prototype.postMessage
+          const build = Promise.withResolvers<void>()
+          window.addEventListener('release-build', () => build.resolve(), { once: true })
+          Worker.prototype.postMessage = new Proxy(post, {
+            apply(target, self, args) {
+              if (args[0]?.type !== 'build') return Reflect.apply(target, self, args)
+              Worker.prototype.postMessage = post
+              void build.promise.then(() => Reflect.apply(target, self, args))
+            },
+          })
+          const bitmap = window.createImageBitmap
+          const gate = Promise.withResolvers<void>()
+          window.addEventListener('release-frame', () => gate.resolve(), { once: true })
+          window.createImageBitmap = new Proxy(bitmap, {
+            async apply(target, self, args) {
+              await gate.promise
+              window.createImageBitmap = bitmap
+              return Reflect.apply(target, self, args)
+            },
+          })
+        })
+        await button(page, 'Edit script').click()
+        await page
+          .getByLabel('Script', { exact: true })
+          .fill(`let part = Box(40,30,${initial ? 10 : 20})`)
+        await button(page, 'Build').click()
+        await button(page, 'Close editor').click()
+        const label = page.getByText(initial ? 'Building model' : 'Rebuilding', { exact: true })
+        const action = page.locator('.build-action')
+        await expect(action).toBeVisible()
+        await action.locator('button').focus()
+        const box = await label.boundingBox()
+        const fades = await page.evaluateHandle(() => {
+          const seen: string[] = []
+          document.addEventListener('transitionrun', (event) => {
+            const el = event.target
+            if (event.propertyName !== 'opacity' || !(el instanceof HTMLElement)) return
+            if (el.closest('.revision-intro, .revision-status')) seen.push(el.classList[0])
+          })
+          return seen
+        })
+        await page.evaluate(() => window.dispatchEvent(new Event('release-build')))
+        await expect(action).toHaveAttribute('inert', '', { timeout: 30000 })
+        await expect(action).toHaveCSS('opacity', '0')
+        await expect(page.locator('[data-renderer]')).toBeFocused()
+        expect(await label.boundingBox()).toEqual(box)
+        await expect(
+          page.getByTestId('model').getByRole('button', { name: 'Cancel build' }),
+        ).toHaveCount(0)
+        await page.evaluate(() => window.dispatchEvent(new Event('release-frame')))
+        await expect(action).toHaveCount(0)
+        await expect(page.locator('.revision-intro')).toHaveCount(0)
+        expect(await fades.jsonValue()).toEqual(
+          expect.arrayContaining(
+            initial
+              ? ['build-action', 'build-copy', 'build-illustration', 'build-grid']
+              : ['build-action'],
+          ),
+        )
+        await expect(page.locator('[data-renderer]')).toHaveAttribute('data-renderer', 'raster')
+        if (initial) await button(page, 'Toggle theme').click()
+      }
+    },
+  )
   web('Web CAD: cancel from the viewer while the kernel loads', async ({ page }) => {
     const gate = Promise.withResolvers<void>()
     await page.route('**/cad.worker-*.js', async (route) => {

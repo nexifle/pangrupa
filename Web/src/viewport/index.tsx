@@ -101,15 +101,25 @@ function Backdrop({ children }: { children: ReactNode }) {
   )
 }
 
+function restoreBuildFocus(node: HTMLElement | null) {
+  if (!node?.contains(document.activeElement)) return
+  const surface = node.closest('.model-surface')
+  const next = surface?.querySelector<HTMLElement>(
+    '.build-idle:not([inert]) button, [data-renderer]',
+  )
+  next?.focus({ preventScroll: true })
+}
 // Keep only the outgoing pixels, not focus or hit targets. A reversal
 // cancels the pending removal and lets CSS retarget the current opacity.
 function Fade({
   visible,
   className,
+  exitTarget,
   children,
 }: {
   visible: boolean
   className: string
+  exitTarget?: string
   children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -123,8 +133,13 @@ function Fade({
     }
     const node = ref.current
     if (!node) return
+    restoreBuildFocus(node)
     let current = true
-    void Promise.allSettled(node.getAnimations().map((a) => a.finished)).then(() => {
+    // The intro's background outlasts its copy and illustration. Never wait
+    // for the looping SVG animation or the independent panel transforms.
+    const target = exitTarget ? node.querySelector(exitTarget) : node
+    const animations = target?.getAnimations() ?? []
+    void Promise.allSettled(animations.map((a) => a.finished)).then(() => {
       if (current) {
         last.current = null
         setPresent(false)
@@ -133,10 +148,16 @@ function Fade({
     return () => {
       current = false
     }
-  }, [visible, children])
+  }, [visible, children, exitTarget])
   if (!visible && !present) return null
   return (
-    <div ref={ref} inert={!visible} className={className} data-exiting={!visible ? '' : undefined}>
+    <div
+      ref={ref}
+      inert={!visible}
+      aria-hidden={!visible || undefined}
+      className={className}
+      data-exiting={!visible ? '' : undefined}
+    >
       {visible ? children : last.current}
     </div>
   )
@@ -160,13 +181,31 @@ export function Viewport(props: Props) {
           onError={setRenderFailed}
         />
       )}
-      <Fade visible={starting} className="revision-intro absolute inset-0">
+      <Fade visible={starting} className="revision-intro absolute inset-0" exitTarget=".build-grid">
         <Empty {...props} />
       </Fade>
     </>
   )
 }
 
+// Keep the action's footprint until its entire build group leaves. The
+// kernel can finish well before the renderer delivers the first frame.
+function BuildAction({ cancel }: { cancel?: () => void }) {
+  const [reserved, setReserved] = useState(!!cancel)
+  const slot = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (cancel) setReserved(true)
+    else restoreBuildFocus(slot.current)
+  }, [cancel])
+  if (!reserved && !cancel) return null
+  return (
+    <div ref={slot} className="build-action" inert={!cancel} aria-hidden={!cancel || undefined}>
+      <button className="capsule justify-center px-3 text-ui font-bold" onClick={cancel}>
+        <span className="flex h-compact items-center">Cancel build</span>
+      </button>
+    </div>
+  )
+}
 function Empty(props: Props) {
   const building = props.buildState === 'building' || !!props.model
   const empty = useRef<HTMLCanvasElement>(null)
@@ -196,32 +235,45 @@ function Empty(props: Props) {
     return () => observer.disconnect()
   }, [props.theme])
   return (
-    <div className="scene-motion absolute inset-0 grid place-items-center bg-background">
-      <Backdrop>
-        <canvas ref={empty} aria-hidden="true" className="absolute inset-0 h-full w-full" />
-      </Backdrop>
-      <div className="relative flex flex-col items-center gap-3">
-        {building ? <BuildStack /> : <Emblem />}
-        <div className="text-center">
+    <div className="scene-motion absolute inset-0">
+      <div className="build-grid absolute inset-0 bg-background">
+        <Backdrop>
+          <canvas ref={empty} aria-hidden="true" className="absolute inset-0 h-full w-full" />
+        </Backdrop>
+      </div>
+      <Fade
+        visible={building}
+        className="build-group absolute inset-0 flex flex-col items-center justify-center gap-3"
+      >
+        <div className="build-illustration">
+          <BuildStack />
+        </div>
+        <div className="build-copy text-center">
           <h2 className="text-base font-bold" role="status">
-            {building ? 'Building model' : props.onEditScript ? 'Modeling script' : 'No model yet.'}
+            Building model
           </h2>
           <p className="max-w-xs text-ui text-muted-foreground">
-            {building
-              ? 'You can keep editing during the build.'
-              : props.onEditScript
-                ? 'Edit a script or try an example to build a 3D model in this browser.'
-                : 'Describe a part in Conversation or edit a script.'}
+            You can keep editing during the build.
           </p>
         </div>
-        {props.cancelBuild ? (
-          <button
-            className="capsule mt-1 justify-center px-3 text-ui font-bold"
-            onClick={props.cancelBuild}
-          >
-            <span className="flex h-compact items-center">Cancel build</span>
-          </button>
-        ) : building ? null : props.onEditScript ? (
+        <BuildAction cancel={props.cancelBuild} />
+      </Fade>
+      <Fade
+        visible={!building}
+        className="build-idle absolute inset-0 flex flex-col items-center justify-center gap-3"
+      >
+        <Emblem />
+        <div className="text-center">
+          <h2 className="text-base font-bold" role="status">
+            {props.onEditScript ? 'Modeling script' : 'No model yet.'}
+          </h2>
+          <p className="max-w-xs text-ui text-muted-foreground">
+            {props.onEditScript
+              ? 'Edit a script or try an example to build a 3D model in this browser.'
+              : 'Describe a part in Conversation or edit a script.'}
+          </p>
+        </div>
+        {props.onEditScript ? (
           <button className="primary mt-1" onClick={props.onEditScript}>
             Open editor
           </button>
@@ -232,7 +284,7 @@ function Empty(props: Props) {
             </button>
           )
         )}
-      </div>
+      </Fade>
     </div>
   )
 }
@@ -286,9 +338,8 @@ function Scene({
     return () => clearTimeout(timer)
   }, [busy])
   const rebuilding = !!displayed && busy && delayed
-  const message = rebuilding
-    ? 'Rebuilding'
-    : !active && !busy
+  const message =
+    !active && !busy
       ? buildState === 'failed'
         ? 'Build failed · Previous preview'
         : buildState === 'cancelled'
@@ -892,26 +943,23 @@ function Scene({
         {tool('Grid', Grid2x2Icon, () => dispatch('showGrid'), view.showGrid)}
         {tool('Guides', RulerIcon, () => dispatch('showGuides'), view.showGuides)}
       </div>
-      <Fade
-        visible={!!message}
-        className="revision-status pointer-events-none absolute bottom-16 left-1/2 flex w-max max-w-full -translate-x-1/2 items-center gap-2"
-      >
-        <span
-          role="status"
-          className={`capsule gap-1 pr-4 text-ui font-semibold ${rebuilding ? 'pl-2' : 'pl-4'}`}
+      <div className="pointer-events-none absolute inset-x-0 bottom-16 grid justify-items-center">
+        <Fade
+          visible={rebuilding}
+          className="revision-status col-start-1 row-start-1 flex max-w-full items-center gap-2"
         >
-          {rebuilding && <BuildStack />}
-          <span className="flex h-compact items-center">{message}</span>
-        </span>
-        {rebuilding && cancelBuild && (
-          <button
-            className="capsule pointer-events-auto px-3 text-ui font-bold"
-            onClick={cancelBuild}
-          >
-            <span className="flex h-compact items-center">Cancel build</span>
-          </button>
-        )}
-      </Fade>
+          <span role="status" className="capsule gap-1 pr-4 pl-2 text-ui font-semibold">
+            <BuildStack />
+            <span className="flex h-compact items-center">Rebuilding</span>
+          </span>
+          <BuildAction cancel={cancelBuild} />
+        </Fade>
+        <Fade visible={!!message} className="revision-status col-start-1 row-start-1">
+          <span role="status" className="capsule px-4 text-ui font-semibold">
+            <span className="flex h-compact items-center">{message}</span>
+          </span>
+        </Fade>
+      </div>
       {status === 'error' && (
         <p role="alert" className="absolute inset-x-2 bottom-16 text-center text-sm">
           Could not render the model.{' '}

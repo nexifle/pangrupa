@@ -239,6 +239,8 @@ test('View presets and automatic rotation can be interrupted', async ({ page }) 
 
 test('View and the drag lens follow input modality, not popup autofocus', async ({ page }) => {
   await build(page)
+  // Dimensions can arrive while the toolbar is still inert. Click as soon as the first frame lands.
+  await expect(renderer(page)).not.toHaveAttribute('data-preview', '')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const view = button('View')
   const popup = page.locator('.glass-popup[role="dialog"]')

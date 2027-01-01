@@ -18,10 +18,29 @@
   }
 }
 .revision-status[data-exiting],
-.revision-intro[data-exiting],
+.build-group[data-exiting],
+.build-idle[data-exiting],
+.revision-intro[data-exiting] :is(.build-grid, .build-copy, .build-idle, .build-illustration),
+.revision-intro[data-exiting] .build-action,
+.build-action[inert],
 .revision-tint,
 .revision-cover[data-reveal] {
   opacity: 0;
+}
+.revision-intro[data-exiting],
+.build-group[data-exiting],
+.build-idle[data-exiting],
+.build-action[inert] {
+  pointer-events: none;
+}
+.build-action {
+  display: flex;
+}
+.build-group .build-action {
+  margin-top: 0.25rem;
+}
+.revision-status:not([inert]) .build-action:not([inert]) {
+  pointer-events: auto;
 }
 .revision-status .build-stack {
   width: 34px;
@@ -40,11 +59,37 @@
     transition: opacity var(--glass-travel) var(--glass-ease);
   }
   @starting-style {
+    .build-group,
+    .build-idle,
     .revision-status {
       opacity: 0;
     }
   }
-  .revision-intro,
+  .build-grid {
+    transition: opacity 250ms var(--glass-ease);
+  }
+  .build-copy {
+    transition: opacity 180ms var(--glass-ease);
+  }
+  .build-illustration {
+    transition:
+      opacity var(--glass-travel) var(--glass-ease),
+      transform var(--glass-travel) var(--glass-ease);
+  }
+  .revision-intro[data-exiting] .build-illustration {
+    transform: scale(0.95);
+  }
+  .build-action {
+    transition:
+      opacity 160ms var(--glass-ease),
+      transform 160ms var(--glass-ease);
+  }
+  .revision-intro[data-exiting] .build-action,
+  .build-action[inert] {
+    transform: scale(0.97);
+  }
+  .build-group,
+  .build-idle,
   .revision-status,
   .revision-tint,
   [data-renderer] > .capsule {
