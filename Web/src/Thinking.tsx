@@ -32,12 +32,11 @@ export function reasoningValue(config: Configuration, agy: boolean) {
   if (!supportsReasoning(config)) return
   const { thinking = 'default', effort = 'default' } = config
   if (thinking === 'off') return 'off'
-  if (effort === 'default') return thinking
-  return thinking === 'on' || (native && config.provider === 'acp') ? effort : 'custom'
+  return effort === 'default' ? thinking : effort
 }
 export function reasoningLabel(config: Configuration, agy: boolean) {
   const value = reasoningValue(config, agy)
-  return value && { ...effortLabel, off: 'Off', on: 'On', custom: 'Custom' }[value]
+  return value && { ...effortLabel, off: 'Off', on: 'On' }[value]
 }
 export function Thinking({
   config,
@@ -67,7 +66,7 @@ export function Thinking({
     if (!value) return null
     return (
       <>
-        <Select<Reasoning['effort'] | Reasoning['thinking'] | 'custom'>
+        <Select<Reasoning['effort'] | Reasoning['thinking']>
           compact
           side="top"
           label={
@@ -82,19 +81,9 @@ export function Thinking({
             ...(!agy ? [{ value: 'default' as const, label: 'Default' }] : []),
             ...off,
             ...(!choices.length || value === 'on' ? [{ value: 'on' as const, label: 'On' }] : []),
-            ...(value === 'custom'
-              ? [
-                  {
-                    value: 'custom' as const,
-                    label: `Settings · ${effortLabel[effort]}`,
-                    disabled: true,
-                  },
-                ]
-              : []),
             ...effortItems,
           ]}
           onChange={(next) => {
-            if (next === 'custom') return
             if (next === 'default') return onChange(defaultReasoning)
             if (next === 'off' || next === 'on')
               return onChange({ thinking: next, effort: 'default' })

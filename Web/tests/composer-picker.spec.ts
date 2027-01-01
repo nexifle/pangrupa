@@ -207,8 +207,8 @@ test('grouped picker reuses ACP discovery across opens and selection until refre
     hasKey: http.hasKey,
     baseURL: http.baseURL,
     revision: 'first',
-    thinking: 'on',
-    effort: 'high',
+    thinking: 'default',
+    effort: 'xhigh',
     profiles: [agent, { id: 'generic', name: 'Workshop', agy: false, model: '' }],
     httpProviders: [http],
   }
@@ -222,6 +222,7 @@ test('grouped picker reuses ACP discovery across opens and selection until refre
     model: '',
     acpAgentID: agent.id,
     acpModelID: variant,
+    thinking: 'on',
     effort: 'xhigh',
     profiles: [{ ...agent, model: variant }, initial.profiles[1]],
   }
@@ -283,7 +284,19 @@ test('grouped picker reuses ACP discovery across opens and selection until refre
   }
   await expect(neon).toBeVisible()
   await expect(picker.getByRole('group', { name: 'Workshop' })).toBeVisible()
-  await expect(reasoning).toHaveText('High')
+  await expect(trigger).toContainText('Extra high')
+  await expect(reasoning).toHaveText('Extra high')
+  await reasoning.press('Enter')
+  await expect(page.getByRole('option')).toHaveText([
+    'Default',
+    'Off',
+    'Low',
+    'Medium',
+    'High',
+    'Extra high',
+  ])
+  await page.keyboard.press('Escape')
+  await expect(picker.getByRole('button', { name: 'Apply' })).toBeDisabled()
   await aligned(picker)
   await shot('light')
   await page.keyboard.press('Escape')
