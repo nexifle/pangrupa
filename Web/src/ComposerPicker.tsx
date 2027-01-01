@@ -6,11 +6,11 @@ import { HugeiconsIcon as Icon } from '@hugeicons/react'
 import {
   ChevronDownIcon,
   Refresh01Icon,
-  Search01Icon,
   Settings01Icon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons'
 import { useRef, useState } from 'react'
+import { SearchField } from './components/ui/search-field'
 import { panels } from './state'
 import { Thinking, reasoningLabel } from './Thinking'
 import {
@@ -332,32 +332,29 @@ function PickerContent({
         </button>
       </div>
       <div className="grid gap-1">
-        <label className="glass-search focus-field flex h-8 items-center gap-2 rounded-lg px-2">
-          <Icon icon={Search01Icon} size={15} aria-hidden />
-          <input
-            className="min-w-0 grow"
-            ref={search}
-            aria-label="Search models"
-            placeholder="Search providers and models"
-            value={query}
-            onChange={(e) => {
-              // The popup grows upward. Keep the search field still as results narrow.
-              const node = list.current!
-              if (!query) setListHeight(node.clientHeight)
-              setQuery(e.target.value)
-              node.scrollTop = 0
-            }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
-              if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === 'ArrowUp') {
-                e.preventDefault()
-                const matches = rows()
-                if (e.key === 'Enter') matches[0]?.click()
-                else matches.at(e.key === 'ArrowUp' ? -1 : 0)?.focus()
-              }
-            }}
-          />
-        </label>
+        <SearchField
+          className="rounded-lg"
+          ref={search}
+          aria-label="Search models"
+          placeholder="Search providers and models"
+          value={query}
+          onChange={(e) => {
+            // The popup grows upward. Keep the search field still as results narrow.
+            const node = list.current!
+            if (!query) setListHeight(node.clientHeight)
+            setQuery(e.target.value)
+            node.scrollTop = 0
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+            if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              const matches = rows()
+              if (e.key === 'Enter') matches[0]?.click()
+              else matches.at(e.key === 'ArrowUp' ? -1 : 0)?.focus()
+            }
+          }}
+        />
         <div
           ref={list}
           style={{ minHeight: query ? listHeight : undefined }}

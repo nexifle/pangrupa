@@ -644,7 +644,8 @@
       --filter: var(--glass-menu-filter);
     }
     /* Controls sharing a diffuse parent borrow its backdrop, never filter it twice. */
-    :is(.pane, .sheet) :is(.capsule, .glass-search) {
+    :is(.pane, .sheet) :is(.capsule, .glass-search),
+    .glass-menu .glass-search {
       --filter: none;
     }
     .glass-preview .capsule {

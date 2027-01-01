@@ -157,7 +157,8 @@ function useInputMode() {
 function useCatchlight() {
   const main = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
-    const root = main.current!
+    // The model picker portals its search field outside the workspace.
+    const root = main.current!.ownerDocument
     const enabled = matchMedia(
       '(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (not (prefers-reduced-transparency: reduce)) and (not (prefers-contrast: more)) and (forced-colors: none)',
     )
@@ -184,7 +185,7 @@ function useCatchlight() {
         !(event.target instanceof Element)
       )
         return cancel()
-      target = event.target.closest('.capsule:not(:disabled),.glass-search')
+      target = event.target.closest('.workspace .capsule:not(:disabled), .glass-search')
       if (!target) return cancel()
       x = event.clientX
       y = event.clientY

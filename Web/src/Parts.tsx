@@ -5,6 +5,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useSelector } from '@tanstack/react-store'
 import { RelativeTime } from './RelativeTime'
 import { ScrollArea } from './components/ui/scroll-area'
+import { SearchField } from './components/ui/search-field'
 import { home } from './viewport/camera'
 import { readArchive } from './runtime/portable'
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
@@ -14,7 +15,6 @@ import {
   Tick02Icon,
   FolderOpenIcon,
   CubeIcon,
-  Search01Icon,
   Settings01Icon,
   SidebarLeftIcon,
 } from '@hugeicons/core-free-icons'
@@ -272,16 +272,11 @@ export function Parts({
           <Icon icon={SidebarLeftIcon} size={18} />
         </button>
       </header>
-      <div className="relative mt-1">
-        <Icon
-          icon={Search01Icon}
-          size={15}
-          className="pointer-events-none absolute top-1/2 -translate-y-1/2 left-2.5 text-muted-foreground"
-        />
-        <input
+      <div className="mt-1">
+        <SearchField
           aria-label="Search parts"
           placeholder="Search parts"
-          className="h-compact w-full rounded-full glass-search pl-8"
+          className="rounded-full"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
