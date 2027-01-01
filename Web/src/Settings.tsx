@@ -894,7 +894,7 @@ export function ProviderForm({
       <Tabs.Root value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
         <Tabs.List
           aria-label="Settings sections"
-          className="mx-3 mt-3 flex shrink-0 gap-1 rounded-xl bg-track p-1 sm:mx-5 sm:mt-4"
+          className="mx-3 my-3 flex shrink-0 gap-1 rounded-xl bg-track p-1 sm:mx-5 sm:my-4"
         >
           {['Provider', 'Processing', 'Appearance'].map((name) => (
             <Tabs.Tab
@@ -914,7 +914,7 @@ export function ProviderForm({
           aria-label="Settings content"
           role="region"
         >
-          <fieldset disabled={busy} className="px-3 py-3 sm:px-5 sm:py-4">
+          <fieldset disabled={busy} className="px-3 pb-3 sm:px-5 sm:pb-4">
             <Tabs.Panel keepMounted value="Provider" data-section="Provider">
               <div className="flex min-w-0 flex-col gap-2">
                 <div className="flex rounded-lg bg-track p-1">

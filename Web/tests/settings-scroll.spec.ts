@@ -47,6 +47,11 @@ for (const [label, test] of [
         expect(rail.y + rail.height).toBeLessThanOrEqual(footer.y + 1)
         await page.mouse.wheel(0, 100)
         await expect.poll(top).toBeGreaterThan(0)
+        const tabs = (await sheet
+          .getByRole('tablist', { name: 'Settings sections' })
+          .boundingBox())!
+        const viewport = (await view.boundingBox())!
+        expect(viewport.y - tabs.y - tabs.height).toBe(width < 640 ? 12 : 16)
         const before = await top()
         const rect = (await thumb.boundingBox())!
         const x = rect.x + rect.width / 2
