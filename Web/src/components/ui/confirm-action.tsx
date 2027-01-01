@@ -10,6 +10,7 @@ export function ConfirmAction({
   confirm = label,
   icon,
   children,
+  details,
   onConfirm,
   destructive = false,
   disabled,
@@ -22,6 +23,7 @@ export function ConfirmAction({
   confirm?: string
   icon: IconSvgElement
   children: string
+  details?: React.ReactNode
   onConfirm: () => void
   destructive?: boolean
   disabled?: boolean
@@ -52,6 +54,7 @@ export function ConfirmAction({
           className="sheet-backdrop fixed inset-0 z-60 backdrop-blur-xs"
         />
         <AlertDialog.Popup
+          inert={open === false}
           initialFocus={cancel}
           finalFocus={finalFocus}
           className="sheet confirm-sheet z-70 h-fit w-sm p-5"
@@ -67,6 +70,7 @@ export function ConfirmAction({
           <AlertDialog.Description className="mt-3 text-sm leading-relaxed text-muted-foreground">
             {children}
           </AlertDialog.Description>
+          {details}
           <div className="mt-5 flex flex-wrap justify-end gap-2">
             <AlertDialog.Close
               ref={cancel}

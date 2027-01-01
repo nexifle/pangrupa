@@ -59,6 +59,7 @@ export async function localRuntime(code?: string): Promise<Runtime> {
       export: (id) => json(project(id) + '/export'),
       import: (archive) => json('/projects/import', archive),
       save: (draft) => json('/projects', draft),
+      delete: (targets) => json('/projects/delete', targets),
     },
     cad: {
       build: (script, jobId) => admit(() => json('/build', { script, jobId })),

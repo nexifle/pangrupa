@@ -15,6 +15,13 @@ const composers = createStore<Record<string, Entry>>({})
 function update(id: string, change: (entry: Entry) => Entry) {
   composers.setState((state) => ({ ...state, [id]: change(state[id] ?? empty) }))
 }
+export function discardComposers(ids: string[]) {
+  composers.setState((state) => {
+    const next = { ...state }
+    for (const id of ids) delete next[id]
+    return next
+  })
+}
 export function moveComposer(id: string) {
   composers.setState(({ new: source, ...state }) => (source ? { ...state, [id]: source } : state))
 }

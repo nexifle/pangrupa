@@ -246,6 +246,39 @@ export function browserProjects(): TurnStore {
           .catch(() => {})
       }
     },
+    async delete(targets) {
+      const files = await run('readwrite', (tx) => {
+        const projects = tx.objectStore('projects')
+        const histories = tx.objectStore('histories')
+        const retired: string[] = []
+        let remaining = targets.length
+        for (const { id, updatedAt } of targets) {
+          const current = projects.get(id)
+          current.onsuccess = () => {
+            // Issue no deletes until every revision matches in this transaction.
+            if (!current.result || current.result.updatedAt !== updatedAt || --remaining) return
+            for (const target of targets) {
+              const record = histories.get(target.id)
+              record.onsuccess = () => {
+                if (record.result?.file) retired.push(record.result.file)
+              }
+              projects.delete(target.id)
+              histories.delete(target.id)
+            }
+          }
+        }
+        return () => {
+          if (remaining) throw new Error('A selected part changed. Reload before deleting.')
+          return retired
+        }
+      })
+      // OPFS is outside the transaction. Only retire files after IDB commits.
+      if (files.length) {
+        const folder = await directory().catch(() => undefined)
+        await Promise.allSettled(files.map((file) => folder?.removeEntry(file)))
+      }
+      return targets.map(({ id }) => id)
+    },
     async import(archive) {
       const { messages, references, ...fields } = portable(archive)
       const id = crypto.randomUUID()

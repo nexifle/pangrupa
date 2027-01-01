@@ -95,6 +95,7 @@ export interface ProjectService {
   list(): Promise<Project[]>
   read(id: string): Promise<Project>
   save(draft: Draft): Promise<Project>
+  delete(targets: Pick<Project, 'id' | 'updatedAt'>[]): Promise<string[]>
   history(id: string): Promise<History>
   export(id: string): Promise<Archive>
   import(archive: Archive): Promise<Project>

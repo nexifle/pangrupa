@@ -122,6 +122,27 @@ extension ServerTests {
         XCTAssertEqual(history.job?.sequence, replay.sequence)
     }
 
+    func testDeleteChecksAllLeasesAndRetiresOnlySelectedReceipts() async throws {
+        let vault = try Vault(directory())
+        let projects = Projects(vault)
+        let first = try await projects.save(Save(id: nil, name: "One", script: "", updatedAt: nil))
+        let second = try await projects.save(Save(id: nil, name: "Two", script: "", updatedAt: nil))
+        let targets = [first, second].map { ProjectRevision(id: $0.id, updatedAt: $0.updatedAt) }
+        let jobs = [first, first, second].map { Job(jobId: UUID().uuidString.lowercased(), projectId: $0.id, message: "Private") }
+        for job in jobs { try vault.write(job, to: job.filename) }
+        let lease = try vault.acquire(second.id)
+        defer { withExtendedLifetime(lease) {} }
+        do {
+            _ = try await projects.delete(targets)
+            XCTFail("Deleted while another writer held the lease")
+        } catch let error as Failure { XCTAssertEqual(error.code, "conflict") }
+        let current = try await projects.get(first.id)
+        XCTAssertEqual(current, first)
+        _ = try await projects.delete([targets[0]])
+        for job in jobs.prefix(2) { XCTAssertNil(try vault.read(job.filename, as: Job.self)) }
+        XCTAssertNotNil(try vault.read(jobs[2].filename, as: Job.self))
+    }
+
     func testCancellationAndOrphanedReceiptNeverReplay() async throws {
         let vault = try Vault(directory())
         let projects = Projects(vault)

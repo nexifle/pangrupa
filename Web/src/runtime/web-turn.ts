@@ -40,6 +40,22 @@ export function webTurns(projects: TurnStore, active: () => Session): { jobs: Jo
   const receipts = new Map<string, Job>()
   const listeners = new Set<(job: Job) => void>()
   const unrecorded = new WeakMap<Job, number>()
+  const remove = projects.delete
+  projects.delete = async (targets) => {
+    const releases: (() => void)[] = []
+    try {
+      for (const { id } of targets) {
+        if (flights.has(id))
+          throw new Error('Wait for the active request to finish before deleting.')
+        releases.push(await lease(id))
+      }
+      const removed = await remove(targets)
+      for (const [key, job] of receipts) if (removed.includes(job.projectId)) receipts.delete(key)
+      return removed
+    } finally {
+      for (const release of releases) release()
+    }
+  }
   const history = projects.history.bind(projects)
   projects.history = async (id) => {
     const latest = () => Array.from(receipts.values()).findLast((j) => j.projectId === id)

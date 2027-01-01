@@ -10,6 +10,8 @@ import { readArchive } from './runtime/portable'
 import { HugeiconsIcon as Icon } from '@hugeicons/react'
 import {
   Add01Icon,
+  Delete02Icon,
+  Tick02Icon,
   FolderOpenIcon,
   CubeIcon,
   Search01Icon,
@@ -17,7 +19,9 @@ import {
   SidebarLeftIcon,
 } from '@hugeicons/core-free-icons'
 import type { Project } from './runtime'
-import { draftRename, edits, panel } from './state'
+import { draftRename, edit, edits, panel } from './state'
+import { discardComposers } from './conversation'
+import { ConfirmAction } from './components/ui/confirm-action'
 import { Emblem } from './Emblem'
 
 // A list row may reuse an already built part, never trigger a script build.
@@ -123,15 +127,67 @@ export function Parts({
   setFilter: (value: string) => void
 }) {
   const drafts = useSelector(edits)
-  const results = projects
-    .map((project) => {
-      const name = draftRename(drafts[project.id])
-      return name ? { ...project, name } : project
-    })
-    .filter((p) => p.name.toLowerCase().includes(filter.toLowerCase()))
+  const named = projects.map((project) => {
+    const name = draftRename(drafts[project.id])
+    return name ? { ...project, name } : project
+  })
+  const results = named.filter((p) => p.name.toLowerCase().includes(filter.toLowerCase()))
   const { runtime, queryClient } = useRouteContext({ from: '__root__' })
   const navigate = useNavigate()
   const picker = useRef<HTMLInputElement>(null)
+  const [selection, setSelection] = useState<Set<string> | null>(null)
+  const selected = named.filter((p) => selection?.has(p.id))
+  const [targets, setTargets] = useState<Project[]>([])
+  const [confirming, setConfirming] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const select = useRef<HTMLButtonElement>(null)
+  const remove = useMutation({
+    gcTime: 0,
+    mutationFn: (parts: Project[]) =>
+      runtime.projects.delete(
+        // Remove the current part last: a partial filesystem failure keeps this dialog mounted.
+        parts
+          .map(({ id, updatedAt }) => ({ id, updatedAt }))
+          .sort((a, b) => Number(a.id === projectId) - Number(b.id === projectId)),
+      ),
+    onSuccess: async (ids, parts) => {
+      const deleted = new Set(ids)
+      await queryClient.cancelQueries({ queryKey: ['projects'] })
+      queryClient.setQueryData<Project[]>(['projects'], (list) =>
+        list?.filter((p) => !deleted.has(p.id)),
+      )
+      if (projectId && deleted.has(projectId)) {
+        panel({ selected: '' })
+        await navigate({ to: '/', replace: true })
+      }
+      for (const id of ids) edit(id)
+      discardComposers(ids)
+      queryClient.removeQueries({
+        predicate: ({ queryKey: [kind, id], state }) =>
+          kind === 'turn'
+            ? deleted.has((state.data as { projectId: string } | undefined)?.projectId ?? '')
+            : typeof id === 'string' &&
+              deleted.has(id) &&
+              ['project', 'history', 'admission', 'build', 'job', 'thumbnail'].includes(
+                String(kind),
+              ),
+      })
+      void queryClient.invalidateQueries({ queryKey: ['storage-warning'] })
+      if (deleted.size !== parts.length) {
+        setTargets(parts.filter((p) => !deleted.has(p.id)))
+        throw new Error('Some parts could not be deleted. Only the remaining parts are listed.')
+      }
+      trigger.current = select.current
+      setConfirming(false)
+      setSelection(null)
+    },
+  })
+  function ask(parts: Project[], button: HTMLButtonElement) {
+    trigger.current = button
+    remove.reset()
+    setTargets(parts)
+    setConfirming(true)
+  }
   const { data: warning } = useQuery({
     queryKey: ['storage-warning'],
     queryFn: async () => (await runtime.projects.quotaWarning?.()) ?? null,
@@ -230,11 +286,35 @@ export function Parts({
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
-      <div className="mt-2 flex items-center justify-between px-1 py-2 text-muted-foreground">
-        <h3 className="font-semibold">Parts</h3>
-        <span className="text-xs">
-          {projects.length} · Stored {storage === 'on this computer' ? 'locally' : storage}
-        </span>
+      <div className="mt-1 flex h-10 shrink-0 items-center gap-2 pl-1 text-muted-foreground">
+        <h3 className="shrink-0 font-semibold" aria-live="polite">
+          {selection ? `${selected.length} selected` : 'Parts'}
+        </h3>
+        {!selection && (
+          <span className="truncate text-xs">
+            {projects.length} · Stored {storage === 'on this computer' ? 'locally' : storage}
+          </span>
+        )}
+        <div className="ml-auto flex shrink-0 items-center">
+          {selection && (
+            <button
+              className="part-action text-danger"
+              disabled={!selected.length}
+              onClick={(e) => ask(selected, e.currentTarget)}
+            >
+              <Icon icon={Delete02Icon} size={15} /> Delete
+            </button>
+          )}
+          {!!projects.length && (
+            <button
+              ref={select}
+              className="part-action text-foreground"
+              onClick={() => setSelection(selection ? null : new Set())}
+            >
+              {selection ? 'Cancel' : 'Select'}
+            </button>
+          )}
+        </div>
       </div>
       {warning && (
         <p role="status" className="px-1 pb-2 text-xs leading-relaxed text-muted-foreground">
@@ -253,25 +333,112 @@ export function Parts({
       )}
       <Rows
         items={results}
-        render={(p) => (
-          <Link
-            title={p.name}
-            aria-label={p.name}
-            to="/projects/$projectId"
-            params={{ projectId: p.id }}
-            onClick={() => panel({ selected: '' })}
-            className={`flex items-center gap-2 rounded-lg p-1.5 hover:bg-selection ${projectId === p.id ? 'bg-selection' : ''}`}
-          >
-            <Thumbnail key={p.id} project={p} modelId={p.id === projectId ? modelId : undefined} />
-            <span className="min-w-0 leading-4">
-              <span className="line-clamp-2 font-bold wrap-anywhere">{p.name}</span>
-              <span className="text-xs text-muted-foreground">
-                <RelativeTime timestamp={p.updatedAt} />
+        render={(p) => {
+          const checked = selection?.has(p.id)
+          const content = (
+            <>
+              <Thumbnail
+                key={p.id}
+                project={p}
+                modelId={p.id === projectId ? modelId : undefined}
+              />
+              <span className="min-w-0 leading-4">
+                <span className="line-clamp-2 font-bold wrap-anywhere">{p.name}</span>
+                <span className="text-xs text-muted-foreground">
+                  <RelativeTime timestamp={p.updatedAt} />
+                </span>
               </span>
-            </span>
-          </Link>
-        )}
+            </>
+          )
+          return (
+            <div
+              key={p.id}
+              className={`part-row relative rounded-lg hover:bg-selection ${(selection ? checked : projectId === p.id) ? 'bg-selection' : ''}`}
+            >
+              {selection ? (
+                <button
+                  role="checkbox"
+                  aria-checked={checked}
+                  aria-label={p.name}
+                  className="flex w-full items-center gap-2 rounded-lg p-1.5 text-left"
+                  onClick={() => {
+                    const next = new Set(selection)
+                    if (checked) next.delete(p.id)
+                    else next.add(p.id)
+                    setSelection(next)
+                  }}
+                >
+                  {content}
+                  <span
+                    className={`part-check ml-auto mr-2 grid size-5 shrink-0 place-items-center rounded-full ${checked ? 'bg-primary text-primary-foreground' : 'border border-muted-foreground'}`}
+                  >
+                    <Icon icon={Tick02Icon} size={14} strokeWidth={3} aria-hidden />
+                  </span>
+                </button>
+              ) : (
+                <>
+                  <Link
+                    title={p.name}
+                    aria-label={p.name}
+                    to="/projects/$projectId"
+                    params={{ projectId: p.id }}
+                    onClick={() => panel({ selected: '' })}
+                    className="flex items-center gap-2 rounded-lg p-1.5 pr-10"
+                  >
+                    {content}
+                  </Link>
+                  <button
+                    aria-label={`Delete ${p.name}`}
+                    title="Delete part"
+                    className="part-delete tool absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground hover:text-danger"
+                    onClick={(e) => ask([p], e.currentTarget)}
+                  >
+                    <Icon icon={Delete02Icon} size={16} />
+                  </button>
+                </>
+              )}
+            </div>
+          )
+        }}
       />
+      <ConfirmAction
+        label={targets.length === 1 ? 'Delete part' : `Delete ${targets.length} parts`}
+        confirm={remove.isPending ? 'Deleting…' : 'Delete'}
+        icon={Delete02Icon}
+        destructive
+        open={confirming}
+        disabled={remove.isPending}
+        finalFocus={trigger}
+        onOpenChange={(open) => {
+          if (!remove.isPending) setConfirming(open)
+        }}
+        onConfirm={() => remove.mutate(targets)}
+        details={
+          <>
+            <ScrollArea className="mt-3" viewportClassName="max-h-[28dvh]">
+              <ul className="divide-y divide-border rounded-xl bg-selection px-3">
+                {targets.map((p) => (
+                  <li
+                    key={p.id}
+                    className="flex items-center gap-2 py-2 font-semibold wrap-anywhere"
+                  >
+                    <Icon icon={CubeIcon} size={16} className="shrink-0 text-muted-foreground" />
+                    {p.name}
+                  </li>
+                ))}
+              </ul>
+            </ScrollArea>
+            {remove.error && (
+              <p className="mt-3 text-danger" role="alert">
+                {remove.error.message}
+              </p>
+            )}
+          </>
+        }
+      >
+        Scripts, unsaved edits, conversations and attachments will be permanently deleted. This
+        can’t be undone.
+      </ConfirmAction>
     </section>
   )
 }

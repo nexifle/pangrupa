@@ -206,6 +206,8 @@ struct API: Sendable {
             return try await json(providers.vision(decode(request, ProviderInput.self), probe: path.hasSuffix("/probe")))
         case (true, "/api/v1/provider/migrate"):
             return try await json(providers.migrate(decode(request, MigrationInput.self)))
+        case (true, "/api/v1/projects/delete"):
+            return try await json(projects.delete(decode(request, [ProjectRevision].self)))
         case (true, "/api/v1/projects/import"):
             return try await json(projects.importProject(decode(request, Portable.self, limit: Document.limit)))
         case (true, "/api/v1/jobs"):

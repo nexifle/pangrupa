@@ -694,6 +694,38 @@
   .sheet[data-ending-style] {
     transform: scale(0.97);
   }
+  .part-action {
+    @apply inline-flex h-8 items-center gap-1 rounded-full px-2 text-xs font-semibold disabled:opacity-45;
+  }
+  .part-row [aria-checked='false'] .part-check svg {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .part-action:enabled:hover {
+      background: var(--selection);
+    }
+    .part-row:not(:hover, :focus-within) .part-delete {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-input='pointer'] {
+      & .part-action {
+        transition: transform var(--glass-exit) var(--glass-ease);
+        &:enabled:active {
+          transform: scale(0.97);
+        }
+      }
+      & .part-check svg,
+      & .part-row .part-delete.tool {
+        transition:
+          opacity var(--glass-exit) var(--glass-ease),
+          transform var(--glass-exit) var(--glass-ease),
+          scale 100ms var(--glass-ease);
+      }
+    }
+  }
   .parts-fold {
     flex: none;
     height: var(--spacing-navigator);

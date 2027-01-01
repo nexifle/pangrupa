@@ -77,6 +77,30 @@ final class Vault: Sendable {
         return FileLease(lock)
         #endif
     }
+    func removeProject(_ id: String) throws {
+        guard UUID(uuidString: id)?.uuidString.lowercased() == id else { throw Failure.invalid }
+        try removeFile(id + ".json")
+    }
+
+    // Previous turns have independent retry receipts, not just the latest one in Document.
+    func removeReceipts(for ids: Set<String>) {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        for name in names where name.hasPrefix("job-") && name.hasSuffix(".json") {
+            guard let job = try? read(name, as: Job.self, limit: 4 << 20),
+                  job.filename == name, ids.contains(job.projectId) else { continue }
+            try? removeFile(name)
+        }
+    }
+
+    private func removeFile(_ name: String) throws {
+        #if os(Windows)
+        do { try FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
+        catch { throw Failure.storage }
+        #else
+        guard unlinkat(fd, name, 0) == 0 else { throw Failure.storage }
+        #endif
+    }
+
     func projectNames() throws -> [String] {
         let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         return names.filter { $0.hasSuffix(".json") && UUID(uuidString: String($0.dropLast(5))) != nil }
@@ -146,6 +170,11 @@ struct Save: Decodable {
     var schemaVersion: Int? = nil
 }
 
+struct ProjectRevision: Decodable {
+    let id: String
+    let updatedAt: Int64
+}
+
 actor Projects {
     let vault: Vault
     var stopping = false
@@ -168,6 +197,35 @@ actor Projects {
 
     func all() throws -> [Project] {
         try vault.projectNames().map { try get(String($0.dropLast(5))) }.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    func delete(_ targets: [ProjectRevision]) throws -> [String] {
+        guard !stopping, (1...256).contains(targets.count),
+              Set(targets.map(\.id)).count == targets.count else { throw Failure.invalid }
+        // Hold every lease through preflight and removal, including against CLI writers.
+        var leases: [FileLease] = []
+        defer { withExtendedLifetime(leases) {} }
+        for target in targets {
+            guard active[target.id] == nil else {
+                throw Failure("conflict", "Wait for the active request to finish before deleting.")
+            }
+            leases.append(try vault.acquire(target.id))
+            guard try get(target.id).updatedAt == target.updatedAt else {
+                throw Failure("conflict", "A selected part changed. Reload before deleting.")
+            }
+        }
+        // Filesystem removals are independent. Report exactly what was removed on I/O failure.
+        var removed: [String] = []
+        for target in targets {
+            do { try vault.removeProject(target.id) }
+            catch {
+                if removed.isEmpty { throw error }
+                break
+            }
+            removed.append(target.id)
+        }
+        vault.removeReceipts(for: Set(removed))
+        return removed
     }
 
     func save(_ input: Save, importing portable: Portable? = nil) throws -> Project {

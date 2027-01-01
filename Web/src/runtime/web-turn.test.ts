@@ -221,6 +221,7 @@ it.each(['cancel', 'lock'])(
     )
     await jobs.start(turn)
     await entered.promise
+    await expect(store.delete([{ id: 'p', updatedAt: 1 }])).rejects.toThrow('active request')
     if (kind === 'cancel') await jobs.cancel(turn.jobId)
     else session.abort()
     expect((await end).state).toBe('cancelled')
