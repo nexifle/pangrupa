@@ -4,6 +4,37 @@ import { join } from 'node:path'
 import { web } from './web'
 import { provider } from './web-provider'
 
+web('AI revision preserves the viewer pose between successful turns', async ({ page }) => {
+  let width = 30
+  await provider(
+    (req, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      if (req.method === 'GET') return res.end('{"data":[]}')
+      const content = 'Updated.\n```pgs\nlet part = Box(' + width + ',20,10)\n```'
+      res.end(JSON.stringify({ choices: [{ message: { content } }] }))
+    },
+    async (endpoint) => {
+      await page.locator('#settings-trigger').click()
+      const sheet = page.getByRole('dialog', { name: 'Settings' })
+      await sheet.getByLabel('Endpoint URL').fill(endpoint)
+      await sheet.getByLabel('API key').fill('web-turn-fixture-only')
+      await sheet.getByRole('button', { name: 'Save', exact: true }).click()
+      const message = page.getByLabel('Message', { exact: true })
+      await message.fill('Make a box')
+      await message.press('Enter')
+      const viewer = page.locator('[data-renderer]:not([data-preview])')
+      await expect(viewer).toBeVisible({ timeout: 30000 })
+      await page.getByRole('button', { name: 'Zoom in' }).click()
+      const original = await viewer.elementHandle()
+      width = 36
+      await message.fill('Widen the box')
+      await message.press('Enter')
+      await expect(page.getByTestId('dimensions')).toHaveText('36.0 × 20.0 × 10.0 mm')
+      await expect(viewer).toContainText('116%')
+      expect(await original!.evaluate((node) => node.isConnected)).toBe(true)
+    },
+  )
+})
 web(
   'Web turns: steer, repair via WASM and reject a stale attachment commit across tabs',
   async ({ page, context }) => {

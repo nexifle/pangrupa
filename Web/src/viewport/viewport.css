@@ -1,7 +1,68 @@
+.build-stack {
+  height: min(152px, 30dvh);
+  filter: drop-shadow(0 9px 14px #47240224);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .build-stack use {
+    animation: assemble 2.35s cubic-bezier(0.45, 0, 0.24, 1) infinite;
+  }
+}
+@keyframes assemble {
+  0%,
+  85%,
+  100% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(var(--lift));
+  }
+}
+.revision-status[data-exiting],
+.revision-intro[data-exiting],
+.revision-tint,
+.revision-cover[data-reveal] {
+  opacity: 0;
+}
+.revision-status .build-stack {
+  width: 34px;
+  height: var(--spacing-compact);
+  translate: 0 -1px;
+  filter: drop-shadow(0 1px 2px #47240224);
+}
+[data-rebuilding] .revision-tint {
+  opacity: 0.28;
+}
+[data-preview] > .capsule[inert] {
+  opacity: 0.6;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .revision-cover[data-reveal] {
+    transition: opacity var(--glass-travel) var(--glass-ease);
+  }
+  @starting-style {
+    .revision-status {
+      opacity: 0;
+    }
+  }
+  .revision-intro,
+  .revision-status,
+  .revision-tint,
+  [data-renderer] > .capsule {
+    transition: opacity var(--glass-exit) var(--glass-ease);
+  }
+}
+@media (forced-colors: active) {
+  [data-preview] > .capsule[inert] {
+    opacity: 1;
+    color: GrayText;
+    transition: none;
+  }
+}
 [data-renderer] canvas {
   object-fit: contain;
 }
-/* The canvas keeps keyboard controls without framing the scene. */
+/* Focus can move from the canvas to the viewer during a rebuild. */
+[data-renderer]:focus,
 [data-renderer] canvas:focus {
   outline: none;
 }

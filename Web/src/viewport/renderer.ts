@@ -56,6 +56,7 @@ export function renderer(
       }
     | undefined
   let frames = 0
+  let lastDraw: { frame: Frame; lines: Float32Array<ArrayBuffer> | undefined } | undefined
   let options: Options = { dark: false }
   let status: Status = 'loading'
   let skipOptionalMesh = false
@@ -287,6 +288,7 @@ export function renderer(
       try {
         const lines = paintGuides(overlay, model, frame, width, height, parts, vertices, true)
         accelerated.draw(frame, lines)
+        lastDraw = { frame, lines }
         if (!accelerated) return
         if (raster.width || raster.height) {
           raster.width = 0
@@ -318,6 +320,31 @@ export function renderer(
 
   return {
     retry: invalidate,
+    // Capture only on revision, never on orbit. GPU drawing buffers may be
+    // discarded after presentation, so redraw and copy in the same task.
+    freeze(target: HTMLCanvasElement, remaining: number) {
+      if (!frames || status === 'loading' || status === 'error') return false
+      const source = status === 'webgpu' ? gpu : status === 'webgl2' ? gl : raster
+      if (!source.width || !source.height) return false
+      if (accelerated && lastDraw) accelerated.draw(lastDraw.frame, lastDraw.lines)
+      const ctx = target.getContext('2d')!
+      // Flatten an interrupted fade in place, without a third full-size layer.
+      if (remaining > 0 && target.width && target.height) {
+        ctx.globalCompositeOperation = 'destination-in'
+        ctx.globalAlpha = remaining
+        ctx.fillRect(0, 0, target.width, target.height)
+        ctx.globalAlpha = 1
+        ctx.globalCompositeOperation = 'destination-over'
+      } else {
+        target.width = source.width
+        target.height = source.height
+        ctx.globalCompositeOperation = 'destination-over'
+      }
+      if (overlay.width && overlay.height) ctx.drawImage(overlay, 0, 0, target.width, target.height)
+      ctx.drawImage(source, 0, 0, target.width, target.height)
+      ctx.globalCompositeOperation = 'source-over'
+      return true
+    },
     stats() {
       const canvas = status === 'webgpu' ? gpu : status === 'webgl2' ? gl : raster
       return { frames, adapter: accelerated?.adapter, width: canvas.width, height: canvas.height }

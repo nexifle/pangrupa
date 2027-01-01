@@ -716,6 +716,15 @@ export function Workspace({ projectId, children }: { projectId?: string; childre
           split={split}
           obscured={!!drawer}
           cancelBuild={canStop ? cancelBuild : undefined}
+          buildState={
+            job.isFetching
+              ? 'building'
+              : cancelled === script
+                ? 'cancelled'
+                : job.isError
+                  ? 'failed'
+                  : 'idle'
+          }
           trackWidth={trackWidth}
           header={header}
           runtime={runtime}

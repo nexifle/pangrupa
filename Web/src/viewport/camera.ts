@@ -99,3 +99,33 @@ export function projection({ min, max }: Pick<Model, 'min' | 'max'>, frame: Fram
   }
   return { right, up, eye, scale, center, radius, invDistance, shift, near, project }
 }
+
+// Projection already normalizes the bounds. Only reframe a drastic size
+// change when the old pose would clip the replacement.
+type Bounds = Pick<Model, 'min' | 'max'>
+export function revisionCamera(
+  camera: Camera,
+  previous: Bounds,
+  next: Bounds,
+  width: number,
+  height: number,
+) {
+  const diagonal = ({ min, max }: Bounds) => Math.hypot(...max.map((v, i) => v - min[i]))
+  const ratio = diagonal(next) / Math.max(1e-9, diagonal(previous))
+  if (!width || !height || (ratio > 0.5 && ratio < 2)) return camera
+  const { project } = projection(next, {
+    ...camera,
+    width,
+    height,
+    zoom: camera.zoom * fit,
+    dark: false,
+  })
+  for (const x of [next.min[0], next.max[0]])
+    for (const y of [next.min[1], next.max[1]])
+      for (const z of [next.min[2], next.max[2]]) {
+        const p = project(x, y, z)
+        if (!p || p.x < 0 || p.x > width || p.y < 0 || p.y > height)
+          return { ...camera, panX: 0, panY: 0, zoom: 1 }
+      }
+  return camera
+}

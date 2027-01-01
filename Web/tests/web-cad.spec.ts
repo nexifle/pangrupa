@@ -23,6 +23,70 @@ async function download(page: Page, label: string, name: string) {
   return data
 }
 
+web(
+  'PGS revision keeps a frozen preview and camera until the replacement is painted',
+  async ({ page }) => {
+    await page.evaluate(disableAccelerators)
+    const edit = button(page, 'Edit script')
+    const script = page.getByLabel('Script', { exact: true })
+    const scene = page.locator('[data-renderer]')
+    const cover = page.locator('.revision-cover')
+    await edit.click()
+    await script.fill('let part = Box(40,30,20)')
+    await script.press('Control+Enter')
+    await expect(scene).toHaveAttribute('data-renderer', 'raster', { timeout: 30000 })
+    await button(page, 'Zoom in').click()
+    const toolbar = page.getByRole('group', { name: 'Camera' })
+    const bounds = await toolbar.boundingBox()
+    await edit.click()
+    await script.fill('let x = 1')
+    await button(page, 'Build').click()
+    await expect(page.getByRole('alert')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(cover).toBeVisible()
+    await expect(page.getByText('Build failed · Previous preview')).toBeVisible()
+    await expect(page.getByTestId('dimensions')).toHaveCount(0)
+    expect(
+      await cover
+        .locator('canvas')
+        .evaluate(
+          (c: HTMLCanvasElement) =>
+            c.getContext('2d')!.getImageData(c.width / 2, c.height / 2, 1, 1).data[3],
+        ),
+    ).toBe(255)
+    await page.evaluate(() => {
+      const original = window.createImageBitmap.bind(window)
+      const gate = Promise.withResolvers<void>()
+      window.addEventListener('release-frame', () => gate.resolve(), { once: true })
+      window.createImageBitmap = new Proxy(original, {
+        async apply(target, self, args) {
+          await gate.promise
+          return Reflect.apply(target, self, args)
+        },
+      })
+    })
+    await edit.click()
+    await script.fill('let part = Box(46,30,20)')
+    await script.press('Control+Enter')
+    await expect(scene).toHaveAttribute('data-rebuilding', '')
+    await expect(cover).toBeVisible()
+    await capture(page, 'rebuilding')
+    await button(page, 'Toggle theme').click()
+    await capture(page, 'rebuilding-other')
+    await page.evaluate(() => window.dispatchEvent(new Event('release-frame')))
+    await expect(cover).toBeHidden()
+    await expect(toolbar).toContainText('116%')
+    expect(await toolbar.boundingBox()).toEqual(bounds)
+    await expect(page.getByTestId('dimensions')).toHaveText('46.0 × 30.0 × 20.0 mm')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await edit.click()
+    await script.fill('let part = Box(42,30,20)')
+    await expect(cover).toBeVisible()
+    await script.press('Control+Enter')
+    await expect(cover).toBeHidden()
+    await expect(toolbar).toContainText('116%')
+  },
+)
 web('Web CAD: script errors, cube, save, reload, raster and portable project', async ({ page }) => {
   const requests: string[] = []
   page.on('request', (request) => requests.push(request.url()))
@@ -88,6 +152,73 @@ web('Web CAD: script errors, cube, save, reload, raster and portable project', a
   expect(requests.filter((url) => url.includes('/api/v1/'))).toEqual([])
 })
 
+web('Rebuild can be cancelled from the viewer without dropping the preview', async ({ page }) => {
+  await page.evaluate(disableAccelerators)
+  await button(page, 'Edit script').click()
+  const script = page.getByLabel('Script', { exact: true })
+  await script.fill('let part = Box(32,24,10)')
+  await script.press('Control+Enter')
+  await expect(page.locator('[data-renderer]')).toHaveAttribute('data-renderer', 'raster', {
+    timeout: 30000,
+  })
+  await page.evaluate(() => {
+    Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
+      apply(target, self, args) {
+        if (args[0]?.type !== 'build') return Reflect.apply(target, self, args)
+      },
+    })
+  })
+  await button(page, 'Edit script').click()
+  await script.fill('let part = Box(32,24,16)')
+  await button(page, 'Build').click()
+  await button(page, 'Close editor').click()
+  const cancel = page.getByTestId('model').getByRole('button', { name: 'Cancel build' })
+  await expect(cancel).toBeVisible()
+  await capture(page, 'revision-cancel')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button(page, 'Close sidebar').click()
+  await expect(page.locator('.model-surface[inert]')).toHaveCount(0)
+  await expect(cancel).toBeInViewport()
+  await capture(page, 'revision-narrow')
+  await cancel.click()
+  await expect(page.getByText('Build cancelled · Previous preview')).toBeVisible()
+  await expect(page.locator('.revision-cover')).toBeVisible()
+})
+web.describe('Viewer build', () => {
+  // The offline cache can serve the worker without passing through page.route.
+  web.use({ serviceWorkers: 'block' })
+  web('Web CAD: cancel from the viewer while the kernel loads', async ({ page }) => {
+    const gate = Promise.withResolvers<void>()
+    await page.route('**/cad.worker-*.js', async (route) => {
+      await gate.promise
+      await route.continue()
+    })
+    try {
+      await button(page, 'Edit script').click()
+      await button(page, 'Build').click()
+      await button(page, 'Close editor').click()
+      const stack = page.locator('.build-stack use').first()
+      await expect(page.getByRole('dialog')).toBeHidden()
+      const cancel = page.getByTestId('model').getByRole('button', { name: 'Cancel build' })
+      await expect(stack).toHaveCSS('animation-name', 'assemble')
+      await expect(cancel).toHaveCSS(
+        'height',
+        await button(page, 'Export').evaluate((el) => getComputedStyle(el).height),
+      )
+      await capture(page, 'stack-light')
+      await button(page, 'Toggle theme').click()
+      await cancel.hover()
+      await capture(page, 'stack-dark')
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await expect(stack).toHaveCSS('animation-name', 'none')
+      await cancel.click()
+      await expect(stack).toHaveCount(0)
+      await expect(button(page, 'Open editor')).toBeVisible()
+    } finally {
+      gate.resolve()
+    }
+  })
+})
 web(
   'Web CAD: interrupt an adapter build, recover the script and export all formats',
   async ({ page }) => {

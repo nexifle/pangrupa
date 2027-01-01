@@ -85,6 +85,7 @@ export function ModelPanel({
   editScript,
   onNewPart,
   cancelBuild,
+  buildState,
   header,
   children,
   inspector,
@@ -102,6 +103,7 @@ export function ModelPanel({
   dirty: boolean
   editScript: () => void
   cancelBuild?: () => void
+  buildState: 'building' | 'failed' | 'cancelled' | 'idle'
   onNewPart: () => void
   header: ReactNode
   children: ReactNode
@@ -222,6 +224,7 @@ export function ModelPanel({
                 onNewPart={onNewPart}
                 onEditScript={runtime.offline ? editScript : undefined}
                 cancelBuild={cancelBuild}
+                buildState={buildState}
               />
             ) : (
               <div className="absolute inset-0 grid content-center justify-items-center gap-3 text-center">

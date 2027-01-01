@@ -24,13 +24,14 @@ import {
   MultiplicationSignIcon,
 } from '@hugeicons/core-free-icons'
 import type { CADService, Model } from '../runtime'
-import { drag, fit, home, zoom, elevation, type Camera } from './camera'
+import { drag, fit, home, zoom, elevation, revisionCamera, type Camera } from './camera'
 import { plane } from './inspection'
 import { availableModes, defaultView, effectiveMode, faces, viewReducer } from './viewPolicy'
 import { useRendererPreference } from './preference'
 import { renderer, type Status } from './renderer'
 import { Popover } from '@base-ui/react/popover'
 import { Emblem } from '../Emblem'
+import { BuildStack } from './BuildStack'
 import { grid } from './grid'
 import './viewport.css'
 import { RendererIndicator } from './RendererIndicator'
@@ -85,6 +86,7 @@ interface Props {
   onNewPart?: () => void
   onEditScript?: () => void
   cancelBuild?: () => void
+  buildState: 'building' | 'failed' | 'cancelled' | 'idle'
 }
 
 // Only extend the rendered scene. The camera, input target, text and controls
@@ -99,7 +101,74 @@ function Backdrop({ children }: { children: ReactNode }) {
   )
 }
 
+// Keep only the outgoing pixels, not focus or hit targets. A reversal
+// cancels the pending removal and lets CSS retarget the current opacity.
+function Fade({
+  visible,
+  className,
+  children,
+}: {
+  visible: boolean
+  className: string
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const last = useRef<ReactNode>(null)
+  const [present, setPresent] = useState(visible)
+  useLayoutEffect(() => {
+    if (visible) {
+      last.current = children
+      setPresent(true)
+      return
+    }
+    const node = ref.current
+    if (!node) return
+    let current = true
+    void Promise.allSettled(node.getAnimations().map((a) => a.finished)).then(() => {
+      if (current) {
+        last.current = null
+        setPresent(false)
+      }
+    })
+    return () => {
+      current = false
+    }
+  }, [visible, children])
+  if (!visible && !present) return null
+  return (
+    <div ref={ref} inert={!visible} className={className} data-exiting={!visible ? '' : undefined}>
+      {visible ? children : last.current}
+    </div>
+  )
+}
+
 export function Viewport(props: Props) {
+  // Workspace is keyed by project. Never feed this fallback into CAD or exports.
+  const [displayed, setDisplayed] = useState<Model | null>(null)
+  const model = props.model ?? displayed
+  const [renderFailed, setRenderFailed] = useState(false)
+  const starting = !displayed && (!props.model || !renderFailed)
+  return (
+    <>
+      {model && (
+        <Scene
+          {...props}
+          model={model}
+          active={!!props.model}
+          displayed={displayed}
+          onFrame={setDisplayed}
+          onError={setRenderFailed}
+        />
+      )}
+      <Fade visible={starting} className="revision-intro absolute inset-0">
+        <Empty {...props} />
+      </Fade>
+    </>
+  )
+}
+
+function Empty(props: Props) {
+  const building = props.buildState === 'building' || !!props.model
   const empty = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => {
     const canvas = empty.current
@@ -125,53 +194,71 @@ export function Viewport(props: Props) {
     observer.observe(canvas)
     paint()
     return () => observer.disconnect()
-  }, [props.model, props.theme])
-  if (!props.model)
-    return (
-      <div className="scene-motion absolute inset-0 grid place-items-center bg-background">
-        <Backdrop>
-          <canvas ref={empty} aria-hidden="true" className="absolute inset-0 h-full w-full" />
-        </Backdrop>
-        <div className="relative flex flex-col items-center gap-3">
-          <Emblem />
-          <div className="text-center">
-            <h2 className="text-base font-bold" role="status">
-              {props.cancelBuild
-                ? 'Building model'
-                : props.onEditScript
-                  ? 'Modeling script'
-                  : 'No model yet.'}
-            </h2>
-            <p className="max-w-xs text-ui text-muted-foreground">
-              {props.cancelBuild
-                ? 'You can keep editing while the model builds.'
-                : props.onEditScript
-                  ? 'Edit a script or try an example to build a 3D model in this browser.'
-                  : 'Describe a part in Conversation or edit a script.'}
-            </p>
-          </div>
-          {props.cancelBuild ? (
-            <button className="primary mt-1" onClick={props.cancelBuild}>
-              Cancel build
-            </button>
-          ) : props.onEditScript ? (
-            <button className="primary mt-1" onClick={props.onEditScript}>
-              Open editor
-            </button>
-          ) : (
-            props.onNewPart && (
-              <button className="primary mt-1" onClick={props.onNewPart}>
-                New part
-              </button>
-            )
-          )}
+  }, [props.theme])
+  return (
+    <div className="scene-motion absolute inset-0 grid place-items-center bg-background">
+      <Backdrop>
+        <canvas ref={empty} aria-hidden="true" className="absolute inset-0 h-full w-full" />
+      </Backdrop>
+      <div className="relative flex flex-col items-center gap-3">
+        {building ? <BuildStack /> : <Emblem />}
+        <div className="text-center">
+          <h2 className="text-base font-bold" role="status">
+            {building ? 'Building model' : props.onEditScript ? 'Modeling script' : 'No model yet.'}
+          </h2>
+          <p className="max-w-xs text-ui text-muted-foreground">
+            {building
+              ? 'You can keep editing during the build.'
+              : props.onEditScript
+                ? 'Edit a script or try an example to build a 3D model in this browser.'
+                : 'Describe a part in Conversation or edit a script.'}
+          </p>
         </div>
+        {props.cancelBuild ? (
+          <button
+            className="capsule mt-1 justify-center px-3 text-ui font-bold"
+            onClick={props.cancelBuild}
+          >
+            <span className="flex h-compact items-center">Cancel build</span>
+          </button>
+        ) : building ? null : props.onEditScript ? (
+          <button className="primary mt-1" onClick={props.onEditScript}>
+            Open editor
+          </button>
+        ) : (
+          props.onNewPart && (
+            <button className="primary mt-1" onClick={props.onNewPart}>
+              New part
+            </button>
+          )
+        )}
       </div>
-    )
-  return <Scene key={props.model.modelId} {...props} model={props.model} />
+    </div>
+  )
 }
 
-function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) {
+function Scene({
+  model,
+  active,
+  displayed,
+  onFrame,
+  onError,
+  theme,
+  cad,
+  selectedPartId,
+  buildState,
+  cancelBuild,
+}: Props & {
+  model: Model
+  active: boolean
+  displayed: Model | null
+  onFrame: (model: Model) => void
+  onError: (error: boolean) => void
+}) {
+  const cover = useRef<HTMLDivElement>(null)
+  const still = useRef<HTMLCanvasElement>(null)
+  const previous = useRef<Model | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
   const raster = useRef<HTMLCanvasElement>(null)
   const gpu = useRef<HTMLCanvasElement>(null)
   const gl = useRef<HTMLCanvasElement>(null)
@@ -187,10 +274,32 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
   const [camera, snapshot] = useState(home)
   const [pan, setPan] = useState(false)
   const [status, setStatus] = useState<Status>('loading')
+  const ready = active && displayed === model && status !== 'loading' && status !== 'error'
+  const busy = buildState === 'building' || (active && !ready && status !== 'error')
+  const [delayed, setDelayed] = useState(false)
+  useLayoutEffect(() => {
+    if (!busy) {
+      setDelayed(false)
+      return
+    }
+    const timer = window.setTimeout(() => setDelayed(true), 180)
+    return () => clearTimeout(timer)
+  }, [busy])
+  const rebuilding = !!displayed && busy && delayed
+  const message = rebuilding
+    ? 'Rebuilding'
+    : !active && !busy
+      ? buildState === 'failed'
+        ? 'Build failed · Previous preview'
+        : buildState === 'cancelled'
+          ? 'Build cancelled · Previous preview'
+          : 'Previous preview'
+      : ''
   const [view, dispatch] = useReducer(viewReducer, defaultView)
   const guideMode = effectiveMode(view.guideMode, selectedPartId)
   const [inspection, inspect] = useState<'Section' | 'Explode' | null>(null)
-  const multiple = model.parts.length > 1 || model.printability.components > 1
+  const controls = displayed ?? model
+  const multiple = controls.parts.length > 1 || controls.printability.components > 1
   const [position, setPosition] = useState(50)
   const [axis, setAxis] = useState('Y')
   const [normal, setNormal] = useState([0, 1, 0])
@@ -252,10 +361,34 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
     setCamera((c) => zoom(c, Math.exp(-dy * 0.0015), anchor))
   })
 
+  const prepare = useEffectEvent((canvas: HTMLCanvasElement) => {
+    if (previous.current && previous.current !== model) {
+      const next = revisionCamera(
+        pose.current,
+        previous.current,
+        model,
+        canvas.clientWidth,
+        canvas.clientHeight,
+      )
+      setCamera(next)
+      snapshot(next)
+    }
+  })
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   useLayoutEffect(() => {
     setStatus('loading')
-    if (preference === 'loading') return
+    onError(false)
+    if (!active || preference === 'loading') return
     const canvas = raster.current!
+    const image = still.current!
+    const mask = cover.current!
+    prepare(canvas)
     const current = renderer(
       gpu.current!,
       gl.current!,
@@ -265,20 +398,65 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
       cad,
       model,
       pose,
-      setStatus,
+      (next) => {
+        setStatus(next)
+        onError(next === 'error')
+        if (next !== 'loading' && next !== 'error') {
+          previous.current = model
+          onFrame(model)
+        }
+      },
     )
     scene.current = current
     canvas.addEventListener('wheel', wheel, { passive: false })
     return () => {
       pickRevision.current++
       canvas.removeEventListener('wheel', wheel)
+      if (mounted.current) {
+        const alpha = mask.hidden ? 0 : Number(getComputedStyle(mask).opacity)
+        try {
+          if (current.freeze(image, alpha)) {
+            mask.hidden = false
+            mask.removeAttribute('data-reveal')
+          }
+        } catch {
+          // Context loss must not prevent renderer disposal or a fresh build.
+          mask.hidden = true
+        }
+        const root = mask.closest<HTMLElement>('[data-renderer]')
+        if (root?.contains(document.activeElement)) root.focus({ preventScroll: true })
+        if (pointer.current && canvas.hasPointerCapture(pointer.current.id))
+          canvas.releasePointerCapture(pointer.current.id)
+        pointer.current = null
+        setSpin(false)
+        setPicking(false)
+        inspect(null)
+        setMenuOpen(false)
+      }
       current.dispose()
       scene.current = null
     }
-  }, [model, cad, preference])
+  }, [active, model, cad, preference, onFrame, onError])
+  useLayoutEffect(() => {
+    const mask = cover.current!
+    if (!ready || mask.hidden) return
+    let cancelled = false
+    const frame = requestAnimationFrame(() => {
+      mask.setAttribute('data-reveal', '')
+      void Promise.allSettled(mask.getAnimations().map((a) => a.finished)).then(() => {
+        if (cancelled) return
+        mask.hidden = true
+        still.current!.width = 0
+      })
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(frame)
+    }
+  }, [ready, model])
   useLayoutEffect(() => {
     scene.current?.spin(spin)
-  }, [spin, model, cad, preference])
+  }, [spin, model, cad, preference, active])
   useLayoutEffect(() => {
     scene.current?.update({
       dark: theme === 'dark',
@@ -295,6 +473,7 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
   }, [
     theme,
     selectedPartId,
+    active,
     model,
     cad,
     view,
@@ -350,8 +529,14 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
     <div
       className="absolute inset-0 select-none bg-background text-foreground"
       data-renderer={status}
+      data-preview={!ready ? '' : undefined}
+      tabIndex={-1}
+      data-rebuilding={rebuilding ? '' : undefined}
+      onPointerDownCapture={() => {
+        if (ready) cover.current?.getAnimations().forEach((a) => a.finish())
+      }}
     >
-      <div ref={layer} className="scene-motion absolute inset-0">
+      <div ref={layer} inert={!ready} className="scene-motion absolute inset-0">
         <Backdrop>
           <canvas
             ref={raster}
@@ -440,15 +625,29 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
           aria-label="Model guides"
           className="pointer-events-none absolute inset-0 h-full w-full"
         />
+        <div
+          ref={cover}
+          hidden
+          aria-hidden="true"
+          className="revision-cover pointer-events-none absolute inset-0 bg-background"
+        >
+          <Backdrop>
+            <canvas ref={still} className="absolute inset-0 h-full w-full" />
+          </Backdrop>
+          <div className="revision-tint absolute inset-0 bg-background" />
+        </div>
       </div>
       <div
         role="group"
         aria-label="Drag mode"
+        inert={!ready}
         className="capsule absolute top-header left-1/2 @max-md/model:top-28 -translate-x-1/2 gap-px text-ui font-bold"
       >
         <Popover.Root
+          open={ready && menuOpen}
           onOpenChange={(open) => {
             if (open) snapshot(pose.current)
+            setMenuOpen(open)
           }}
         >
           <Popover.Trigger className={`${nav} flex items-center gap-1.5 pr-2!`}>
@@ -675,6 +874,7 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
       <div
         role="group"
         aria-label="Camera"
+        inert={!ready}
         className="capsule absolute bottom-[15px] left-1/2 -translate-x-1/2 gap-[3px]"
       >
         {tool('Rotate left', UndoIcon, () => turn(-15))}
@@ -692,6 +892,26 @@ function Scene({ model, theme, cad, selectedPartId }: Props & { model: Model }) 
         {tool('Grid', Grid2x2Icon, () => dispatch('showGrid'), view.showGrid)}
         {tool('Guides', RulerIcon, () => dispatch('showGuides'), view.showGuides)}
       </div>
+      <Fade
+        visible={!!message}
+        className="revision-status pointer-events-none absolute bottom-16 left-1/2 flex w-max max-w-full -translate-x-1/2 items-center gap-2"
+      >
+        <span
+          role="status"
+          className={`capsule gap-1 pr-4 text-ui font-semibold ${rebuilding ? 'pl-2' : 'pl-4'}`}
+        >
+          {rebuilding && <BuildStack />}
+          <span className="flex h-compact items-center">{message}</span>
+        </span>
+        {rebuilding && cancelBuild && (
+          <button
+            className="capsule pointer-events-auto px-3 text-ui font-bold"
+            onClick={cancelBuild}
+          >
+            <span className="flex h-compact items-center">Cancel build</span>
+          </button>
+        )}
+      </Fade>
       {status === 'error' && (
         <p role="alert" className="absolute inset-x-2 bottom-16 text-center text-sm">
           Could not render the model.{' '}

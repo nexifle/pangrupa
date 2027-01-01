@@ -68,6 +68,48 @@ test('dense raster previews preserve edges during orbit and restore full resolut
   }
   await expect.poll(size).toEqual([width, height])
 })
+const backends = ['raster', 'webgl2']
+if (process.env.PANGRUPA_TEST_GPU === '1') backends.push('webgpu')
+for (const backend of backends) {
+  test(`PGS revision on ${backend}: interrupt a reveal without losing the last frame`, async ({
+    page,
+  }) => {
+    if (backend === 'raster') await page.evaluate(disableAccelerators)
+    else if (backend === 'webgl2') {
+      await page.evaluate(() => Object.defineProperty(navigator, 'gpu', { value: undefined }))
+      await page.evaluate(allowSoftwareGL)
+    }
+    await build(page)
+    await expect(renderer(page)).toHaveAttribute('data-renderer', backend)
+    await drag(page, 32, 10, 3)
+    const cover = page.locator('.revision-cover')
+    await page.addStyleTag({
+      content: '.revision-cover[data-reveal]{transition-duration:5s !important}',
+    })
+    await build(page, 'let part = Box(42,25,20)')
+    await expect(cover).toHaveAttribute('data-reveal', '')
+    await cover.evaluate((node) => {
+      const [fade] = node.getAnimations()
+      fade.pause()
+      fade.currentTime = 1500
+    })
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await build(page, 'let part = Box(48,26,20)')
+    await expect(cover).toHaveAttribute('data-reveal', '')
+    expect(
+      await cover
+        .locator('canvas')
+        .evaluate(
+          (node: HTMLCanvasElement) =>
+            node.getContext('2d')!.getImageData(node.width / 2, node.height / 2, 1, 1).data[3],
+        ),
+    ).toBe(255)
+    await drag(page, 16, 4, 3)
+    await expect(cover).toBeHidden()
+    await expect(renderer(page)).toHaveAttribute('data-renderer', backend)
+    await expect(page.getByTestId('dimensions')).toHaveText('48.0 × 26.0 × 20.0 mm')
+  })
+}
 test('Swift fallback: orbit, pan, zoom, fit, theme, selection', async ({ page }) => {
   await page.evaluate(disableAccelerators)
   const cameras: {
